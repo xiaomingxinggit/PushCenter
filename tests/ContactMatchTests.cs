@@ -1,0 +1,71 @@
+using System;
+
+class VerifyContacts {
+    static void Must(bool valid) { if (!valid) throw new Exception("联系人核验错误"); }
+    static void Main() {
+        const string nick = "小林", name = "林测试", role = "运营主管";
+        Must(ContactMatch.Candidate("小林（姓名：林测试）",nick,name,true));
+        Must(ContactMatch.Candidate("小林 ( 姓名 林测试",nick,name,true));
+        Must(ContactMatch.Candidate("小林名：林测试）",nick,name,false));
+        Must(!ContactMatch.Candidate("小林名：林其他）",nick,name,false));
+        Must(ContactMatch.Candidate("小林 姓名 林测试",nick,name,false));
+        Must(!ContactMatch.Candidate("聊天中的小林",nick,name,true));
+        Must(!ContactMatch.Candidate("小林（姓名：林其他）",nick,name,true));
+        Must(!ContactMatch.Candidate("林测试",nick,name,false));
+        Must(!ContactMatch.Candidate("小马（姓名：林测试）",nick,name,true));
+        Must(!ContactMatch.Candidate("小林同事林测试",nick,name,true));
+        Must(!ContactMatch.Candidate("小林",nick,name,true));
+        Must(ContactMatch.DepartmentLabel("测公司一运营部一一组c","测试公司-运营部-一组C"));
+        Must(!ContactMatch.DepartmentLabel("测公司一运一部一一组C","测试公司-运营部-一组C"));
+        Must(!ContactMatch.DepartmentLabel("测公司一运营部一组X","测试公司-运营部-一组C"));
+        Must(ContactMatch.DepartmentLabel("测公司_运营部_一组C","测试公司-运营部-一组C"));
+        Must(!ContactMatch.DepartmentLabel("测试公司运营部一组","测试公司-运营部-一组C"));
+        Must(!ContactMatch.DepartmentLabel("测公司运营部一组A","测试公司-运营部-一组C"));
+        Must(!ContactMatch.DepartmentLabel("测公司运作部一组C","测试公司-运营部-一组C"));
+        Must(!ContactMatch.DepartmentLabel("测试公司研发部一组C","测试公司-运营部-一组C"));
+        Must(ContactMatch.DepartmentLabel("测试公司运营部一组C","测试公司-运营部-一组C"));
+        Must(ContactMatch.DepartmentLabel("测试公可-运营部一组C","测试公司-运营部-一组C"));
+        Must(!ContactMatch.DepartmentLabel("测试公司-运营部-一组E","测试公司-运营部-一组C"));
+        Must(!ContactMatch.DepartmentLabel("仅群聊中出现一组C","测试公司-运营部-一组C"));
+        Must(!ContactMatch.DepartmentLabel("一组C","测试公司-运营部-一组C"));
+        Must(!ContactMatch.DepartmentLabel("测试公司-运营部",""));
+        Must(ContactMatch.Candidate("林测试 林测试",name,name,true));
+        Must(!ContactMatch.Candidate("林测试 林测试",name,name,false));
+        Must(ContactMatch.Candidate("林测试",name,name,true));
+        Must(!ContactMatch.Candidate("林测试",name,name,false));
+        Must(ContactMatch.Conversation(name,"林测试(公司-事业部C | 运营主管)",name,name,role,"公司-事业部C"));
+        Must(!ContactMatch.Conversation(name,"林测试(公司-事业部A | 运营主管)",name,name,role,"公司-事业部C"));
+        Must(!ContactMatch.Conversation(name,"林测试(其他公司-事业部C | 运营主管)",name,name,role,"公司-事业部C"));
+        Must(ContactMatch.ClipboardMatches(3,3,new byte[]{1,2},new byte[]{1,2}));
+        Must(!ContactMatch.ClipboardMatches(3,3,new byte[]{1,2},new byte[]{1,3}));
+        Must(!ContactMatch.ClipboardMatches(3,4,new byte[]{1,2},new byte[]{1,2}));
+        Must(!ContactMatch.ClipboardMatches(0,0,new byte[]{1,2},new byte[]{1,2}));
+        Must(ContactMatch.Composer("",false,false));
+        Must(!ContactMatch.Composer("草稿",true,false));
+        Must(!ContactMatch.Composer("",true,false));
+        Must(ContactMatch.Composer("\uFFFC",true,true));
+        Must(ContactMatch.Composer("\uFFFC\n",true,true));
+        Must(ContactMatch.Composer("\uFFFC\r",true,true));
+        Must(ContactMatch.Composer("\uFFFC\u2029",true,true));
+        Must(!ContactMatch.Composer("\uFFFC\n\n",true,true));
+        Must(!ContactMatch.Composer("\uFFFC\n文字",true,true));
+        Must(!ContactMatch.Composer("\uFFFC\n\uFFFC",true,true));
+        Must(!ContactMatch.Composer("\uFFFC\n",false,true));
+        Must(!ContactMatch.Composer("\uFFFC\uFFFC",true,true));
+        Must(!ContactMatch.Composer("\uFFFC内容",true,true));
+        Must(!ContactMatch.Composer(null,false,false));
+        Must(ContactMatch.Attachment("直播间-日报.png"));
+        Must(ContactMatch.Attachment("抖店-周报.png"));
+        Must(ContactMatch.Attachment("月报.html"));
+        Must(ContactMatch.Attachment("主播业绩日报_2026-12-16.html"));
+        Must(ContactMatch.Attachment("抖店运营周报_2026-12-14.html"));
+        Must(!ContactMatch.Attachment("../月报.html"));
+        Must(!ContactMatch.Attachment("日报.png"));
+        Must(!ContactMatch.Attachment("抖店-日报.png.exe"));
+        Must(!ContactMatch.Attachment("直播间-日报.png\n"));
+        Must(ContactMatch.Conversation("小林","林测试（公司-直播组 | 运营主管）",nick,name,role));
+        Must(!ContactMatch.Conversation("小林","林测试（公司-直播组 | 运营专员）",nick,name,role));
+        Must(!ContactMatch.Conversation("小林","林测试甲（公司-直播组 | 运营主管）",nick,name,role));
+        Must(!ContactMatch.Conversation("小林的群","林测试（公司-直播组 | 运营主管）",nick,name,role));
+    }
+}

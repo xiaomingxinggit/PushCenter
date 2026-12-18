@@ -1,0 +1,28 @@
+{
+  "appId": "local.pushcenter.app",
+  "productName": "PushCenter",
+  "asar": true,
+  "afterPack": "./scripts/desktop-brand.cjs",
+  "directories": {
+    "output": "release"
+  },
+  "files": [
+    "dist/desktop/**",
+    "dist-electron/**",
+    "electron/collector/**"
+  ],
+  "win": {
+    "extraResources": [
+      { "from": "dist/native/ReadRoster.exe", "to": "native/ReadRoster.exe" }
+    ],
+    "target": "nsis",
+    "signAndEditExecutable": false,
+    "icon": "src/assets/LOGO.ico"
+  },
+  "mac": {
+    "target": "zip"
+  },
+  "linux": {
+    "target": "AppImage"
+  }
+}

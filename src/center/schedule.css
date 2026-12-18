@@ -1,0 +1,31 @@
+.center-sidebar { display:grid; min-width:0; gap:16px; }
+.daily-card {
+  background:var(--panel); border:1px solid var(--line); border-radius:16px; min-width:0;
+  box-shadow:0 3px 14px #182e5c05; padding:18px clamp(18px,2.15vw,32px) 22px;
+}
+.daily-card > header, .daily-card > header h2, .daily-time { display:flex; gap:8px; align-items:center; }
+.daily-card > header { justify-content:space-between; }
+.daily-card > header h2 { font-size:16px; }
+.daily-card > header svg { color:var(--accent); }
+.daily-card > header button { margin-right:-7px; }
+.daily-time { margin-top:8px; }
+.daily-time strong { font-size:26px; font-weight:680; letter-spacing:-.5px; }
+.daily-time span, .daily-time b { color:var(--sub); font-size:12px; }
+.daily-time b { font-weight:600; margin-left:auto; background:var(--raised); padding:3px 9px; border-radius:20px; }
+.daily-time b.is-active { background:var(--tint); color:var(--accent); }
+.daily-card > p { margin:4px 0 14px; line-height:1.6; }
+.daily-card dl { display:grid; grid-template-columns:auto 1fr; gap:8px 12px; font-size:13px; margin:12px 0 0; }
+.daily-card dt { color:var(--sub); }
+.daily-card dd { min-width:0; font-weight:550; margin:0; text-align:right; overflow-wrap:anywhere; }
+.daily-card > small { display:block; border-top:1px solid var(--line); margin-top:14px; padding-top:12px; line-height:1.7; }
+.daily-last { display:grid; gap:2px; font-size:12px; padding:10px 12px; border-radius:9px; margin-top:14px; background:var(--raised); overflow-wrap:anywhere; }
+.daily-last:is(.failed,.uncertain,.missed),.daily-card > [role=alert] { color:var(--amber); background:var(--peach); }
+.daily-modal .daily-toggle { display:flex; gap:8px; align-items:center; margin:16px 0; min-height:32px; cursor:pointer; }
+.daily-modal .daily-clock { display:flex; justify-content:space-between; }
+.daily-modal .daily-clock input { min-width:140px; font-size:15px; }
+.daily-modal .daily-note { background:var(--raised); border-radius:8px; padding:10px 12px; }
+.daily-modal .dispatch-contacts label:has(:disabled) { opacity:.65; cursor:default; }
+@media(max-width:600px){
+  .daily-card { padding:12px 16px 16px; }
+  .daily-time { margin-top:2px; }
+}

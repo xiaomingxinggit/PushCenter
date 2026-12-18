@@ -1,0 +1,45 @@
+export const clean = (text: string) => text.replace(/\u00b7/g, ' ').replace(/\s+/g, ' ').trim()
+
+export function todayShanghai(now = new Date()) {
+  return new Date(now.getTime() + 8 * 3600000).toISOString().slice(0, 10)
+}
+
+export function validDay(value: string) {
+  return /^\d{4}-\d\d-\d\d$/.test(value) && Number.isFinite(Date.parse(value))
+    && new Date(value).toISOString().slice(0, 10) === value
+}
+
+export function addDays(value: string, delta: number) {
+  return new Date(Date.parse(value) + delta * 86400000).toISOString().slice(0, 10)
+}
+
+export type Period = 'day' | 'week' | 'month'
+export type Range = { start: string; end: string }
+
+export function periodRange(value: string, period: Period): Range {
+  if (!validDay(value)) throw new Error('请选择有效日期。')
+  const date = new Date(value)
+  if (period === 'week') {
+    const start = addDays(value, -(date.getUTCDay() + 6) % 7)
+    return { start, end: addDays(start, 6) }
+  }
+  if (period === 'month') {
+    date.setUTCMonth(date.getUTCMonth() + 1, 0)
+    return { start: value.slice(0, 7) + '-01', end: date.toISOString().slice(0, 10) }
+  }
+  return { start: value, end: value }
+}
+
+export const titles = { day: '日报', week: '周报', month: '月报' } as const
+export const periods = Object.keys(titles) as Period[]
+
+export function rangeFor(date: string, period: Period, today = todayShanghai()): Range | null {
+  if (!validDay(date) || !periods.includes(period)) return null
+  const { start, end } = periodRange(date, period)
+  if (start >= today) return null
+  return { start, end: end >= today ? addDays(today, -1) : end }
+}
+
+export function intervalLabel({start,end}: Range) {
+  return start === end ? start : start + ' 至 ' + end
+}

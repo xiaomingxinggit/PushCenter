@@ -1,0 +1,10 @@
+{
+  "version": 1,
+  "shops": [
+    { "name": "示例官方旗舰店", "label": "官方旗舰店", "compassId": "替换为店铺编号1", "liveName": "示例官方旗舰店" },
+    { "name": "示例鞋类旗舰店", "label": "鞋类旗舰店", "compassId": "替换为店铺编号2", "liveName": "示例鞋类旗舰店" },
+    { "name": "示例女鞋旗舰店", "label": "女鞋旗舰店", "compassId": "替换为店铺编号3", "liveName": "示例女鞋旗舰店-6" }
+  ],
+  "time": "08:55",
+  "contacts": []
+}

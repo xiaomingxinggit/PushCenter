@@ -1,0 +1,90 @@
+import { bindPreview, type DesktopRuntime, type Preview } from './runtime.ts'
+import type { ScheduleResult } from './modules/host-performance/runtime.ts'
+import { downloadFile } from './center/save.ts'
+
+// 仅由本机服务提供会话。普通静态页面继续使用文件导入，Electron 继续用预加载桥。
+function localRuntime(token: string): DesktopRuntime {
+  async function call<T>(path: string, body: unknown = null): Promise<T> {
+    const response = await fetch('/api/' + path, {
+      method: 'POST', mode: 'same-origin', credentials: 'omit', redirect: 'error',
+      headers: { 'Content-Type':'application/json', 'X-PushCenter':token },
+      body: JSON.stringify(body),
+    }).catch(() => { throw new Error('本机服务连接失败，请检查服务是否运行。') })
+    const result = await response.json()
+    if (!response.ok || result.error) throw new Error(result.error || '本机操作未完成。')
+    return result.data as T
+  }
+
+  const listeners = new Set<(message: string) => void>()
+  async function schedule(action: 'sync' | 'saved', request?: unknown) {
+    const timer = action === 'sync' ? window.setInterval(async () => {
+      const message = await call<string>('roi/progress').catch(() => '')
+      if (message && active) listeners.forEach(handler => handler(message))
+    }, 600) : undefined
+    let active = true
+    try {
+      const saved = await call<Omit<ScheduleResult,'bytes'> & {bytes:string} | null>('roi/' + action, request)
+      return saved && { ...saved, bytes: Uint8Array.from(atob(saved.bytes), c => c.charCodeAt(0)) }
+    } finally {
+      active = false
+      window.clearInterval(timer)
+    }
+  }
+
+  async function sync(request?: unknown) {
+    const result = await schedule('sync', request)
+    if (!result) throw new Error('未取得最新排班。')
+    return result
+  }
+
+  function report(request: Preview) {
+    const { bytes, ...rest } = bindPreview(request)
+    return { ...rest, html: new TextDecoder().decode(bytes) }
+  }
+
+  return {
+    platform:'win32', electron:'', localWeb:true,
+    dailyTask: () => call('center/daily-task'),
+    saveDailyTask: settings => call('center/save-daily-task',settings),
+    contacts: () => call('center/contacts'),
+    saveContact: contact => call('center/save-contact', contact),
+    sendDingTalk: request => call('center/send-dingtalk', report(request)),
+    prepareDingTalk: request => call('center/prepare-dingtalk', report(request)),
+    savePictures: request => call('center/save-pictures', report(request)),
+    openPictures: folder => call('center/open-pictures',folder),
+    saveExport: downloadFile,
+    modules: {
+      operations: {
+        list: () => call('operations/list'),
+        status: () => call('operations/status'),
+        collect: input => call('operations/collect', input),
+        stop: id => call('operations/stop',id),
+      },
+      hostPerformance: {
+        savedSchedule: () => schedule('saved'),
+        syncSchedule: () => sync(),
+        syncAndCollect: (range, operations) => sync({range, operations}),
+        loadHours: () => call('roi/hours'),
+        collect: range => call('roi/collect',range),
+        collectionStatus: () => call('roi/status'),
+        resume: id => call('roi/resume',id),
+        stop: id => call('roi/stop',id),
+        connection: () => call('roi/connection'),
+        configure: patch => call('roi/configure',patch),
+        importConnection: () => call('roi/import-connection'),
+        openFolder: () => call('roi/folder'),
+        onProgress: handler => {
+          listeners.add(handler)
+          return () => { listeners.delete(handler) }
+        },
+      },
+    },
+  }
+}
+
+const meta = document.querySelector<HTMLMetaElement>('meta[name="pushcenter-session"]')
+if (meta && !window.desktopRuntime && location.hostname === '127.0.0.1' && window.top === window) {
+  const runtime = localRuntime(meta.content)
+  meta.remove()
+  Object.defineProperty(window, 'desktopRuntime', {value: runtime})
+}
