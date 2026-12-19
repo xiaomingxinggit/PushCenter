@@ -4,6 +4,7 @@ import { chromium } from 'playwright-core'
 import { preview } from 'vite'
 import ExcelJS from 'exceljs'
 import { checkLocalWeb } from './web-flow.mjs'
+import trade from './trade-fixture.cjs'
 import { mkdir, readFile } from 'node:fs/promises'
 
 const server = await preview({ preview: { host: '127.0.0.1', port: 0, open: false } })
@@ -144,20 +145,30 @@ try {
   await link('运营汇总')
   await page.getByLabel('运营日期', {exact:true}).fill(today)
   const row = (factor) => ({
-    income_amt:1000*factor,pay_amt:900,pay_cnt:50*factor,pay_ucnt:30,per_usr_pay_amt:30,net_income_amt:950,net_pay_cnt:41,
+    ...Object.fromEntries(trade.indicators.map(m=>[m.key,0])),
+    income_amt:1000*factor,pay_amt:900,pay_cnt:50*factor,pay_ucnt:30,per_usr_pay_amt:30,net_income_amt:950*factor,net_pay_cnt:41,
     refund_amt_pay_time:200,rfndsuc_amt_pay_time:90,refund_amt_rate:.1,refund_amt_one_hour_pay_time:50,
     refund_order_cnt_one_hour_pay_time:9,refund_order_cnt_pay_time:12,product_click_ucnt:600,product_click_pay_ucnt_ratio:.05,
-    ad_costed_amt:160,ad_costed_expense_ratio_without_refund:.2,cost_amt:240,
-    overall_ad_costed_expense_ratio_without_refund:.3,settlement_amt_pay_time:800,real_commission:30,shop_serv_amt:50,
+    ad_cost:160,ad_costed_amt:80,ad_expense_ratio_without_refund:.2,
+    overall_ad_expense_ratio_without_refund:.3,settlement_amt_pay_time:800,gpm:123.45*factor,
   })
-  const batch = {start:today,end:today,collectedAt:today+'T16:00:00Z',shops:[store,otherStore,'示例女鞋旗舰店'].map((shop,i) =>
-    ({shop,current:row(i+1),previous:row(1)}))}
+  const batch = {source:'trade_shop_trade_overview',start:today,end:today,collectedAt:today+'T16:00:00Z',shops:[store,otherStore,'示例女鞋旗舰店'].map((shop,i) =>
+    ({shop,indicators:trade.indicators,current:row(i+1),previous:row(1)}))}
   const importOps = async value => page.getByLabel('导入运营归档').setInputFiles(file('三店.json',Buffer.from(JSON.stringify(value))))
+  await importOps({...batch,source:undefined})
+  await page.getByText(/仅支持.*成交概览/).waitFor()
+  assert.equal(await page.locator('.ops-shop').count(),0)
   await importOps(batch)
   await page.locator('.ops-shop').first().waitFor()
   assert.equal(await page.locator('.ops-shop').count(),3)
+  await page.getByText('查看成交概览全部指标',{exact:false}).click()
+  assert.equal(await page.locator('.ops-overview tbody tr').count(),58)
+  assert.deepEqual(await page.locator('.ops-overview tr').filter({hasText:'千次曝光用户支付金额'}).locator('td').allTextContents(),['246.90','123.45','370.35'])
+  await page.getByText('查看成交概览全部指标',{exact:false}).click()
   await page.getByText('查看 20 项字段来源').click()
   assert.equal(await page.locator('.ops-fields li').count(),20)
+  assert.match(await page.locator('.ops-fields li').nth(5).innerText(),/净成交金额[\s\S]*直接读取/)
+  assert.match(await page.locator('.ops-shop').first().innerText(),/净成交金额\s+1,900\.00/)
   await click('预览日报')
   assert.equal(await page.getByLabel('推送模板').inputValue(),'operations/day')
   const ops = preview.locator('.op-store')
@@ -165,9 +176,16 @@ try {
   assert.equal(await ops.count(),3)
   assert.equal(await preview.locator('.op-table').count(),3)
   assert.deepEqual(await preview.locator('.op-table').first().locator('thead th').allTextContents(),
-    ['经营概览','官方旗舰店','鞋类旗舰店','女鞋旗舰店'])
+    ['成交概览','官方旗舰店','鞋类旗舰店','女鞋旗舰店'])
   assert.deepEqual(await preview.locator('[data-metric="orders"] td').allTextContents(),['100','50','150'])
-  assert.deepEqual(await preview.locator('[data-metric="gsv"] td').allTextContents(),['1,800.00','800.00','2,800.00'])
+  const verifyNet = async () => {
+    assert.equal(await preview.locator('[data-metric="gsv"] th').textContent(),'净成交金额')
+    assert.deepEqual(await preview.locator('[data-metric="ad"] td').allTextContents(),['160.00','160.00','160.00'])
+    assert.match(await preview.locator('.op-page footer').innerText(),/店铺绑定/)
+    assert.deepEqual(await preview.locator('[data-metric="gsv"] td').allTextContents(),['1,900.00','950.00','2,850.00'])
+    assert.deepEqual(await preview.locator('[data-metric="afterRoi"] td').allTextContents(),['11.88','5.94','17.81'])
+  }
+  await verifyNet()
   assert.equal(await preview.locator('.op-rate td small').count(),9)
   assert.equal(await preview.locator('.pc-people').isVisible(),false)
   await preview.getByText('主播业绩',{exact:true}).first().click()
@@ -188,6 +206,7 @@ try {
   await click('复制文本')
   await page.getByText('已复制推送文本。', { exact:true }).waitFor()
   assert.match(await page.evaluate(()=>window.copied),/女鞋旗舰店[\s\S]*小林/)
+  assert.match(await page.evaluate(()=>window.copied),/净成交金额 1,900\.00[\s\S]*退后 ROI 11\.88/)
   await page.evaluate(()=>{window.desktopRuntime={platform:'win32',modules:{},prepareDingTalk:async req=>{
     window.testDispatch={name:req.name,contact:req.contact,format:req.format,images:req.images,html:new TextDecoder().decode(req.bytes)}
   }}})
@@ -220,6 +239,7 @@ try {
     await page.getByLabel('推送模板').selectOption(template)
     const doc=await page.locator('iframe').getAttribute('srcdoc')
     assert.equal(doc,delivered.images[i].html)
+    if (kind==='shop') await verifyNet()
     assert.doesNotMatch(doc,/id="show-ops"|id="show-hosts"/)
     await click('钉钉推送')
     assert.equal(await page.getByRole('radio').count(),2)
@@ -243,6 +263,7 @@ try {
     await importOps({...batch,start:start.toISOString().slice(0,10)})
     await click('预览'+name)
     await ops.first().waitFor()
+    await verifyNet()
     const [item]=await Promise.all([page.waitForEvent('download'),click('导出 HTML')])
     assert.equal(item.suggestedFilename(),name+'.html')
     const content=await readFile(await item.path(),'utf8')

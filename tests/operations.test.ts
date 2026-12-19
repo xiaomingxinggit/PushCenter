@@ -6,22 +6,26 @@ import { OperationsArchive } from '../electron/main/operations-archive.ts'
 import { mkdtemp, rm, readFile, readdir, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { tmpdir } from 'node:os'
+import { createRequire } from 'node:module'
 
 const date = '2026-06-03'
+const {indicators}=createRequire(import.meta.url)('./trade-fixture.cjs')
 function sample(scale: number, ad: number): Values {
   return {
+    ...Object.fromEntries(indicators.map(({key}:{key:string})=>[key,0])),
     income_amt:1000*scale, pay_amt:900*scale, pay_cnt:60*scale, pay_ucnt:30*scale, per_usr_pay_amt:30,
     net_income_amt:950*scale, net_pay_cnt:55*scale, refund_amt_pay_time:200*scale, rfndsuc_amt_pay_time:135*scale,
     refund_amt_rate:.15, refund_amt_one_hour_pay_time:50*scale, refund_order_cnt_one_hour_pay_time:5*scale,
-    refund_order_cnt_pay_time:12*scale, product_click_ucnt:600*scale, product_click_pay_ucnt_ratio:.05, ad_costed_amt:ad,
-    ad_costed_expense_ratio_without_refund:ad/(800*scale), cost_amt:ad+70*scale,
-    overall_ad_costed_expense_ratio_without_refund:(ad+70*scale)/(800*scale), settlement_amt_pay_time:800*scale,
-    real_commission:20*scale, shop_serv_amt:50*scale,
+    refund_order_cnt_pay_time:12*scale, product_click_ucnt:600*scale, product_click_pay_ucnt_ratio:.05, ad_costed_amt:900,
+    ad_cost:ad,ad_expense_ratio_without_refund:ad/(800*scale),
+    overall_ad_expense_ratio_without_refund:(ad+70*scale)/(800*scale), settlement_amt_pay_time:800*scale,
+    shop_bound_efficiency_ratio_without_refund:3.47,
   }
 }
 const batch = () => ({
+  source:'trade_shop_trade_overview',
   start:date,end:date,collectedAt:'2026-06-04T08:05:00Z',
-  shops:shopNames.map((shop,i)=>({shop,current:sample(i+1,160),previous:sample(i+1,80)})),
+  shops:shopNames.map((shop,i)=>({shop,indicators,current:sample(i+1,160),previous:sample(i+1,80)})),
 })
 
 test('日报、自然周、自然月只用已结束的北京时间业务日', () => {
@@ -34,26 +38,65 @@ test('日报、自然周、自然月只用已结束的北京时间业务日', ()
   assert.equal(rangeFor('2026-02-30','month',now),null)
 })
 
-test('三店同板块逐店展示平台原值，每个店铺单独计算 GSV 和 ROI，不能出现跨店合计', () => {
+test('三店逐店读取罗盘净成交金额，退后 ROI 使用后台原值，费比与退款各自保留原口径', () => {
   const data = batch()
-  Object.assign(data.shops[2].current, {pay_ucnt:45, per_usr_pay_amt:60, rfndsuc_amt_pay_time:270,refund_amt_rate:.1})
+  Object.assign(data.shops[2].current, {pay_ucnt:45, per_usr_pay_amt:60, rfndsuc_amt_pay_time:270,refund_amt_rate:.1,
+    net_income_amt:2847.13})
   const report = evaluateReport(parseBatch(data))
   assert.equal('total' in report,false)
   assert.deepEqual(report.shops.map(r=>r.values.orders),[60,120,180])
   const {values:v,previous} = report.shops[2]
   assert.equal(v.gmv,3000)
-  assert.equal(v.net,2850)
-  assert.equal(v.gsv,2400)
+  assert.equal(v.gsv,2847.13)
+  assert.equal(v.refund,600)
   assert.equal(v.orders,180)
   assert.equal(v.netOrders,165)
   assert.equal(v.ticket,60)
   assert.equal(v.refundRate,.1)
+  assert.equal(v.ad,160)
   assert.equal(v.adRate,160/2400)
   assert.equal(v.totalRate,370/2400)
   assert.equal(v.roi,3000/160)
-  assert.equal(v.afterRoi,2400/160)
+  assert.equal(v.afterRoi,2847.13/160)
+  assert.equal(previous.gsv,2850)
+  assert.equal(previous.afterRoi,2850/80)
   assert.equal(previous.adRate,80/2400)
   assert.equal(report.shops[0].values.adRate,.2)
+})
+
+test('店铺绑定消耗未出数时，不能用店铺被投消耗或后台的投放效率填充 ROI',()=>{
+  const data=batch()
+  data.shops[0].current.ad_cost=null
+  const {values:v}=evaluateReport(parseBatch(data)).shops[0]
+  assert.deepEqual([v.ad,v.roi,v.afterRoi,v.adRate,v.totalRate],[null,null,null,.2,230/800])
+})
+
+test('全部成交概览指标按店归档，包含不在日报中的字段，缺少必需指标或混合来源时拒收',()=>{
+  const data=batch()
+  const extra={key:'future_amount',label:'新增指标',group:'交易指标',unit:'price'}
+  data.shops[0].indicators=[...indicators,extra]
+  data.shops[0].current.future_amount=12.34
+  data.shops[0].previous.future_amount=0
+  const copy=parseBatch(data)
+  assert.deepEqual(copy,data)
+  assert.equal(copy.shops[1].current.future_amount,undefined)
+  delete data.shops[0].current.future_amount
+  assert.throws(()=>parseBatch(data),/指标/)
+  data.shops[0].indicators=indicators.filter((item:{key:string})=>item.key!=='ad_cost')
+  assert.throws(()=>parseBatch(data),/指标/)
+  delete data.shops[0].indicators
+  assert.throws(()=>parseBatch(data),/来源|指标/)
+})
+
+test('净成交金额缺失不反推，零值保留，成交退款暂缺也可读取后台净额', () => {
+  const data = batch()
+  data.shops[0].current.net_income_amt = null
+  data.shops[1].current.net_income_amt = 0
+  data.shops[2].current.refund_amt_pay_time = null
+  const report = evaluateReport(parseBatch(data))
+  assert.deepEqual(report.shops.map(({values:v})=>[v.gsv,v.afterRoi]),[
+    [null,null], [0,0], [2850,2850/160],
+  ])
 })
 
 test('真实零值保留，未出数与缺店不能被当作 0 或混批', () => {
@@ -61,7 +104,7 @@ test('真实零值保留，未出数与缺店不能被当作 0 或混批', () =>
   data.shops[0].current.pay_cnt = null
   const report = evaluateReport(parseBatch(data))
   assert.equal(report.shops[0].values.orders,null)
-  for(const row of data.shops) row.current.ad_costed_amt = 0
+  for(const row of data.shops) row.current.ad_cost = 0
   assert.equal(evaluateReport(parseBatch(data)).shops[1].values.afterRoi,null)
   assert.throws(() => parseBatch({...data, shops:data.shops.slice(1)}),/三店/)
   assert.throws(() => parseBatch({...data, shops:[data.shops[0],data.shops[0],data.shops[1]]}),/店铺/)
@@ -158,7 +201,7 @@ test('整店关键指标未出数时不覆盖旧归档，真实零成交可以�
   assert.deepEqual((await archive.summary()).batches,[older])
   row.income_amt=0
   row.pay_cnt=0
-  row.ad_costed_amt=0
+  row.ad_cost=0
   await archive.save(next)
   assert.deepEqual((await archive.summary()).batches,[next])
 })

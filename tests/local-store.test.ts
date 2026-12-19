@@ -7,32 +7,53 @@ import { tmpdir } from 'node:os'
 import { PerformanceCollection } from '../electron/main/collection.ts'
 import { LocalStore } from '../electron/main/local-store.ts'
 import { stores, type Snapshot } from '../src/modules/host-performance/roi.ts'
-import { shopNames } from '../src/modules/operations/model.ts'
+import { createRequire } from 'node:module'
+import { parseBatch, shopNames } from '../src/modules/operations/model.ts'
 
 const day = '2026-06-02'
 const at = '2026-06-03T08:05:00Z'
 const next = '2026-06-03T08:06:00Z'
 const record: Snapshot = { shop: stores[0], collectedAt: at, data: { startDate:day, endDate:day,
   rows:[{date:day,time:'09:00:00',cost:20,gmv:100}] } }
-const values = {
-  income_amt:1000, pay_amt:900, pay_cnt:60, pay_ucnt:30, per_usr_pay_amt:30, net_income_amt:950,
-  net_pay_cnt:55, refund_amt_pay_time:200, rfndsuc_amt_pay_time:135, refund_amt_rate:.15,
-  refund_amt_one_hour_pay_time:50, refund_order_cnt_one_hour_pay_time:5, refund_order_cnt_pay_time:12,
-  product_click_ucnt:600, product_click_pay_ucnt_ratio:.05, ad_costed_amt:30, ad_costed_expense_ratio_without_refund:.3,
-  cost_amt:100, overall_ad_costed_expense_ratio_without_refund:.5, settlement_amt_pay_time:800,real_commission:20,shop_serv_amt:50,
-}
-const batch = { start:day, end:day, collectedAt:at, shops:shopNames.map(shop=>({shop,current:values,previous:values})) }
+const {indicators}=createRequire(import.meta.url)('./trade-fixture.cjs')
+const values=Object.fromEntries(indicators.map(({key}:{key:string})=>[key,1]))
+const batch = { source:'trade_shop_trade_overview', start:day, end:day, collectedAt:at,
+  shops:shopNames.map(shop=>({shop,indicators,current:values,previous:values})) }
+
+test('旧首页归档不能导入、预览或定时发送，同一天可以重新采集成交概览',async t=>{
+  const dir=await mkdtemp(join(tmpdir(),'pc-only-trade-'))
+  t.after(()=>rm(dir,{recursive:true,force:true,maxRetries:5}))
+  const old={...batch,source:undefined}
+  assert.throws(()=>parseBatch(old),/成交概览/)
+  await mkdir(join(dir,'operations'))
+  const oldFile=join(dir,'operations',day+'_'+day+'.json')
+  await writeFile(oldFile,JSON.stringify(old))
+  const db=await LocalStore.open(dir)
+  try {
+    const raw=new DatabaseSync(join(dir,'pushcenter.sqlite'))
+    raw.prepare("INSERT INTO reports VALUES ('shop','',?,?,?,?)").run(day,day,Date.parse(at),JSON.stringify(old))
+    raw.close()
+    assert.deepEqual(await db.operations.summary(),{batches:[],unreadable:[]})
+    for(const shop of stores) await db.performance.save({...record,shop})
+    assert.throws(()=>db.dailySources(day,0),/不完整|成交概览/)
+    await assert.rejects(db.operations.save(old),/成交概览/)
+    await db.operations.save({...batch,collectedAt:next})
+    assert.deepEqual(db.dailySources(day,0).batch.shops[0].current,values)
+    assert.equal((await db.operations.summary()).batches.length,1)
+    assert.equal(await readFile(oldFile,'utf8'),JSON.stringify(old))
+  } finally { db.close() }
+})
 
 test('SQLite 仅迁移有效归档，关闭后保留最新版本、进度及联系人，原文件不变', async t => {
   const dir = await mkdtemp(join(tmpdir(), 'pc-local-'))
   t.after(()=>rm(dir,{recursive:true,force:true,maxRetries:5}))
   await mkdir(join(dir,'records'))
-  await mkdir(join(dir,'operations'))
+  await mkdir(join(dir,'trade_shop_trade_overview'))
   const source=join(dir,'records','0_'+day+'_'+day+'.json')
   await writeFile(source,JSON.stringify(record))
   await writeFile(join(dir,'records','1_'+day+'_'+day+'.json'),JSON.stringify(record))
-  await writeFile(join(dir,'operations',day+'_'+day+'.json'),JSON.stringify(batch))
-  await writeFile(join(dir,'operations','2026-06-01_2026-06-01.json'),'{')
+  await writeFile(join(dir,'trade_shop_trade_overview',day+'_'+day+'.json'),JSON.stringify(batch))
+  await writeFile(join(dir,'trade_shop_trade_overview','2026-06-01_2026-06-01.json'),'{')
   const contact={nickname:'测试昵称',realName:'测试姓名',role:'运营主管'}
   let db=await LocalStore.open(dir)
   try {

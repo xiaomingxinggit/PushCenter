@@ -130,7 +130,7 @@ export function Sources({ data, range, close, future }: { data: Data; range: Ran
       </div>
     </>}
     <ExtraExports data={data} range={range} close={close} />
-    {data.api && <Settings data={data} />}
+    {data.api?.connection && <Settings data={data} />}
     <footer>
       <div role="status" className={data.error ? 'warn' : ''}>{clean(data.busy || data.error || data.message)}</div>
       <button className="primary" onClick={close}>完成</button>

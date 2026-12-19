@@ -74,7 +74,7 @@ export function useData() {
       const results = await Promise.allSettled([
         api.savedSchedule().then(saved => active && saved ? loadRoster(saved) : undefined),
         api.loadHours().then(data => { if (active) setArchive(data) }),
-        api.connection().then(data => { if (active) setConnection(data) }),
+        api.connection?.().then(data => { if (active) setConnection(data) }),
         api.collectionStatus().then(data => { if (active) setState(data) }),
       ])
       if (!active) return
@@ -86,15 +86,20 @@ export function useData() {
   }, [])
 
   useEffect(() => {
-    if (!api || !running) return
+    if (!api || !state || (!running && !window.desktopRuntime?.dailyTask)) return
     let active = true
     let timer: number
     async function check() {
-      if (!api) return
+      if (!api || !state) return
       try {
         const next = await api.collectionStatus()
         if (!active) return
-        if (state?.syncing && !next.syncing && !roster.manual) {
+        if (!running && (locked.current || (next.id===state.id && next.state===state.state))) {
+          timer=window.setTimeout(check,4000)
+          return
+        }
+        // 后台的排班同步可能在两次轮询之间已完成。不要覆盖用户手动导入的文件。
+        if (!next.syncing && !roster.manual && (state.syncing || state.id!==next.id)) {
           try {
             await replaceSource('roster', async () => {
               const saved = await api.savedSchedule()
@@ -120,7 +125,7 @@ export function useData() {
       } catch (e) { if (active) setError(describe(e)) }
       if (active) timer = window.setTimeout(check, 1200)
     }
-    timer = window.setTimeout(check, 400)
+    timer = window.setTimeout(check, running ? 400 : 4000)
     return () => { active = false; clearTimeout(timer) }
   }, [running, state?.id, state?.completed, state?.state, state?.syncing, roster.manual])
 
@@ -193,7 +198,7 @@ export function useData() {
 
   function settings(patch?: ConnectionPatch) {
     return run('正在保存连接', async () => {
-      if (!api) return
+      if (!api?.configure || !api.importConnection) return
       setConnection(patch ? await api.configure(patch) : await api.importConnection())
       setMessage('Chrome 连接设置已更新。')
     })

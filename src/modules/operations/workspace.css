@@ -28,6 +28,14 @@
 .ops-fields li { display:grid; grid-template-columns:minmax(145px,22%) 86px 1fr; align-items:baseline; padding-block:10px; border-top:1px solid var(--line); }
 .ops-fields p { margin:0; }
 .ops-fields span { color:var(--accent); font-size:12px; }
+.ops-overview p { margin-top:12px; color:var(--sub); }
+.ops-table-wrap { overflow-x:auto; }
+.ops-overview table { table-layout:fixed; width:100%; min-width:570px; border-collapse:collapse; font-variant-numeric:tabular-nums; }
+.ops-overview caption { text-align:left; color:var(--accent); font-weight:620; padding:20px 0 8px; }
+.ops-overview th,.ops-overview td { padding:9px 10px; text-align:right; border-bottom:1px solid var(--line); font-size:14px; overflow-wrap:anywhere; }
+.ops-overview thead th { background:var(--tint); }
+.ops-overview th:first-child { width:36%; text-align:left; }
+.ops-overview tbody th { font-weight:500; }
 .ops-notice { color:var(--accent); background:var(--tint); border-radius:10px; margin-bottom:14px; padding:12px 15px; }
 .ops-notice.is-error { color:var(--amber); background:var(--peach); }
 @media(max-width:900px) {

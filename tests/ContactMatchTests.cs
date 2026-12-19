@@ -67,5 +67,27 @@ class VerifyContacts {
         Must(!ContactMatch.Conversation("小林","林测试（公司-直播组 | 运营专员）",nick,name,role));
         Must(!ContactMatch.Conversation("小林","林测试甲（公司-直播组 | 运营主管）",nick,name,role));
         Must(!ContactMatch.Conversation("小林的群","林测试（公司-直播组 | 运营主管）",nick,name,role));
+        const string group = "直播测试群", company = "测试公司";
+        Must(!ContactMatch.AmbiguousGroup(new[]{"直播测试群（12）内部群保密", "其他直播测试群(11)"}, group));
+        Must(ContactMatch.AmbiguousGroup(new[]{"直播测试群（12）内部群保密", "直播测试群(11)"}, group));
+        Must(ContactMatch.AmbiguousGroup(new[]{"直播测试群（12）", "直播测试群（12）"}, group));
+        Must(ContactMatch.GroupCandidate("直播测试群（12）内部群保密",group,12));
+        Must(ContactMatch.GroupCandidate("直播测试群 (12)",group,12));
+        Must(ContactMatch.GroupCandidate("直播测试群（12）（种@00",group,12));
+        Must(!ContactMatch.GroupCandidate("直播测试群（12）（123）",group,12));
+        Must(!ContactMatch.GroupCandidate("直播测试群(112)",group,12));
+        Must(!ContactMatch.GroupCandidate("直播测试群(12)二群",group,12));
+        Must(!ContactMatch.GroupCandidate("其他直播测试群(12)",group,12));
+        Must(!ContactMatch.GroupCandidate("直播测试群",group,12));
+        Must(ContactMatch.GroupHeader(group,"归属于 测试公司","内部群, 保密,",group,company));
+        Must(!ContactMatch.GroupHeader("直播测试群2","归属于 测试公司","内部群, 保密,",group,company));
+        Must(!ContactMatch.GroupHeader(group,"归属于 测试公司分部","内部群, 保密,",group,company));
+        Must(!ContactMatch.GroupHeader(group,"归属于 测试公司","内部群,",group,company));
+        Must(!ContactMatch.GroupHeader(group,"归属于 测试公司","外部群, 保密,",group,company));
+        Must(!ContactMatch.GroupHeader(group,"小林（测试公司 | 运营主管）","",group,company));
+        Must(ContactMatch.StudioPicture("直播间-日报.png"));
+        Must(!ContactMatch.StudioPicture("抖店-日报.png"));
+        Must(!ContactMatch.StudioPicture("直播间-周报.png"));
+        Must(!ContactMatch.StudioPicture("日报.html"));
     }
 }

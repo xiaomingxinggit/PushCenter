@@ -52,6 +52,11 @@
 .center-actions { display: flex; flex-wrap: wrap; gap: 9px; margin: 24px 0 12px; }
 .center-actions button { flex: 1; min-height: 42px; }
 .center-options small { min-height: 20px; overflow-wrap: anywhere; }
+.studio-group { display:grid; min-width:0; gap:6px; border-top:1px solid var(--line); margin-top:16px; padding-top:16px; }
+.studio-group strong { min-width:0; overflow-wrap:anywhere; color:var(--ink); text-align:right; }
+.studio-group > p { margin:0; overflow-wrap:anywhere; font-size:13px; line-height:1.6; }
+.studio-group > button { min-height:40px; margin-top:4px; }
+.studio-group > [role=alert] { color:var(--amber); }
 .center-preview { min-width: 0; overflow: hidden; }
 .center-tools { padding: 13px 22px; min-height: 62px; border-bottom: 1px solid var(--line); }
 .center-tools h2 { font-size: 16px; }

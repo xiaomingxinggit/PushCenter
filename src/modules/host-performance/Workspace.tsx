@@ -68,7 +68,7 @@ export function Workspace() {
         <div className="actions">
           <button onClick={open}><Icon name="data" />数据来源</button>
           {data.api && <button className="primary" onClick={() => data.update(range)} disabled={!canUpdate}
-            title="自动打开钉钉刷新排班，并通过 Chrome 采集三店千川业绩"><Icon name="refresh" />一键更新</button>}
+            title="自动打开钉钉刷新排班，并采集三店千川业绩"><Icon name="refresh" />一键更新</button>}
         </div>
       </header>
       <section className="intro">
@@ -110,7 +110,8 @@ export function Workspace() {
       </section>
       <div className="hint">
         <Icon name="info" />
-        <span>{manual && data.api ? '当前使用手动明细，在数据来源中还原后可采集。' : data.api ?
+        <span>{manual && data.api ? '当前使用手动明细，在数据来源中还原后可采集。' : window.desktopRuntime?.browser ?
+          '一键更新会刷新钉钉排班，使用内置浏览器逐店采集千川数据。请先分别登录三家抖店。' : data.api ?
           '一键更新会刷新钉钉排班，并在 Chrome 采集三店数据。采完保留最后一家店。' : '从数据来源导入排班表和各店千川明细，即可在本机计算。'}
           {conflicts > 0 && ' 有 ' + conflicts + ' 个班次重叠，争议分钟未计入。'}
           {data.colorWarning && ' ' + data.colorWarning}</span>

@@ -17,9 +17,9 @@ export interface HostRuntime {
   collectionStatus(): Promise<Collection>
   resume(id: string): Promise<Collection>
   stop(id: string): Promise<Collection>
-  connection(): Promise<Connection>
-  configure(patch: ConnectionPatch): Promise<Connection>
-  importConnection(): Promise<Connection>
+  connection?(): Promise<Connection>
+  configure?(patch: ConnectionPatch): Promise<Connection>
+  importConnection?(): Promise<Connection>
   openFolder(): Promise<void>
   onProgress(handler: (status: string) => void): () => void
 }

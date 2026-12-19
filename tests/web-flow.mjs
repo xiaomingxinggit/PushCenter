@@ -7,6 +7,7 @@ import { addDays, todayShanghai } from '../src/center/common.ts'
 import { scheduleName } from '../src/modules/host-performance/workbooks.ts'
 import { desktopSchedule } from '../electron/main/fresh.ts'
 import { createLocalService } from '../electron/main/local-service.ts'
+import { StudioGroupBlocked } from '../electron/main/dingtalk.ts'
 import { renderDaily } from '../dist/report/daily-preview.js'
 import { localWebPlugin } from '../web/plugin.ts'
 
@@ -26,6 +27,9 @@ export async function checkLocalWeb(browser, book, batch) {
   let verifying = false
   const calls = []
   const deliveries = []
+  const group={name:'直播测试群',organization:'测试公司',members:12}
+  const groupPictures=[]
+  let draftInChat=true
   const captures = []
   const first = Promise.withResolvers()
   let stopAt = 0
@@ -34,6 +38,11 @@ export async function checkLocalWeb(browser, book, batch) {
     renderDaily, appDir:dir, appData:dir, temp:dir, scheduleDir:dir, native:'', openFolder:unexpected, capture:async html=>{captures.push(html);return Buffer.from('example')},
     adapters:{
       now:()=>now,
+      group:async (_exe,target,file)=>{
+        assert.deepEqual(target,group)
+        if (file && draftInChat) throw new StudioGroupBlocked('群聊输入框有草稿，未提交。')
+        if (file) groupPictures.push(file.filename)
+      },
       contact:async (_native,_id,filename,contact,mode)=>{
         deliveries.push([mode,contact.nickname,filename])
         if(deliveries.length===1) await first.promise
@@ -68,7 +77,7 @@ export async function checkLocalWeb(browser, book, batch) {
           await verification.promise
         }
         signal.throwIfAborted()
-        return { ...range, collectedAt:new Date().toISOString(), shops:batch.shops }
+        return { ...range, source:batch.source, collectedAt:new Date().toISOString(), shops:batch.shops }
       },
     },
   })
@@ -171,13 +180,39 @@ export async function checkLocalWeb(browser, book, batch) {
     await recipient('小林').waitFor()
     assert.ok(await page.getByRole('dialog',{name:'钉钉推送'}).evaluate(el=>el.scrollWidth<=el.clientWidth+1))
     await button('取消').click()
+    await service.actions.get('center:save-studio-group')(group)
     for (const [template,expected] of [['operations/shop-day',['shop']],['host-performance/daily',['sync','host']]]) {
       calls.length = 0
       await page.getByLabel('推送模板').selectOption(template)
       await button('启动采集').click()
       await button('钉钉推送').waitFor()
       assert.deepEqual(calls,expected)
+      if (template==='operations/shop-day') assert.equal(await page.getByText(group.name,{exact:true}).count(),0)
     }
+    const target=page.getByRole('region',{name:'主播日报群推送'})
+    await target.getByText(group.name,{exact:true}).waitFor()
+    await target.getByRole('button',{name:'核对群推送'}).click()
+    const confirmation=page.getByRole('dialog',{name:'核对群推送'})
+    await confirmation.getByText(/12 人/).waitFor()
+    assert.ok((await confirmation.innerText()).includes(date))
+    assert.ok(await confirmation.evaluate(el=>el.scrollWidth<=el.clientWidth+1))
+    await page.keyboard.press('Escape')
+    await confirmation.waitFor({state:'hidden'})
+    assert.deepEqual(groupPictures,[])
+    await target.getByRole('button',{name:'核对群推送'}).click()
+    await confirmation.getByRole('button',{name:'确认发送 1 张'}).click()
+    await target.getByText(/有草稿/).waitFor()
+    assert.deepEqual(groupPictures,[])
+    draftInChat=false
+    await target.getByRole('button',{name:'核对群推送'}).click()
+    await confirmation.getByRole('button',{name:'确认发送 1 张'}).click()
+    await target.getByText(/已提交/).waitFor()
+    assert.deepEqual(groupPictures,['直播间-日报.png'])
+    await page.getByLabel('推送模板').selectOption('operations/shop-day')
+    await page.getByLabel('推送模板').selectOption('host-performance/daily')
+    await target.getByText(/已发起/).waitFor()
+    assert.equal(await target.getByRole('button',{name:'核对群推送'}).count(),0)
+    assert.equal(service.daily.view().next,null)
     // 页面上选择其他模板和日期，不应影响独立运行的昨天日报。
     await button('定时设置').click()
     const panel=page.getByRole('dialog',{name:'定时任务设置'})

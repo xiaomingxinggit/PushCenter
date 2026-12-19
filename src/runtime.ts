@@ -1,9 +1,12 @@
 import type { DailySettings, DailyStatus } from './center/schedule.ts'
+import type { ShopBrowserRuntime } from './center/browser.ts'
 import type { Format, Picture, PictureSource } from './center/attachments.ts'
 import type { OperationsRuntime } from './modules/operations/runtime.ts'
 import type { HostRuntime } from './modules/host-performance/runtime.ts'
 
 export type Contact = { nickname: string; realName: string; role: string; department?: string }
+export type StudioGroup = { name:string; organization:string; members:number }
+export type StudioGroupStatus = { group:StudioGroup; started:number|null }
 export type Preview = { name: string; bytes: Uint8Array; images: PictureSource[] }
 export type Delivery = Preview & { contact: Contact; format: Format }
 
@@ -11,6 +14,7 @@ export type PictureBatch = Preview & { batchId: string; contacts: Contact[]; for
 export type BatchResult = { submitted: number; error?: string }
 
 export interface DesktopRuntime {
+  readonly browser?: ShopBrowserRuntime
   readonly shopLabels?: string
   readonly localWeb?: boolean
   readonly platform: string
@@ -23,6 +27,8 @@ export interface DesktopRuntime {
   saveContact?(contact: Contact): Promise<Contact[]>
   savePictures?(preview: Preview): Promise<string[]>
   sendDingTalk?(request: PictureBatch): Promise<BatchResult>
+  studioGroupStatus?(date:string): Promise<StudioGroupStatus|null>
+  sendStudioGroup?(request:Preview & {group:StudioGroup}): Promise<BatchResult>
   prepareDingTalk?(request: Delivery): Promise<void>
   saveExport(name: string, bytes: Uint8Array): Promise<boolean>
 }

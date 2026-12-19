@@ -2,7 +2,7 @@ import { randomUUID } from 'node:crypto'
 import { rangeFor } from '../../src/center/common.ts'
 import { inProgress, type Request } from '../../src/modules/operations/runtime.ts'
 import type { OperationJobs } from './operations-jobs.ts'
-import type { Activity, LocalConfig, RegisterAction } from './local-service.ts'
+import type { Activity, CollectorConfig, RegisterAction } from './local-service.ts'
 import type { LocalStore } from './local-store.ts'
 import { mkdir } from 'node:fs/promises'
 import { join } from 'node:path'
@@ -20,12 +20,13 @@ export type Collector = Driver & {
   importConnection(root: string): Promise<Connection>
 }
 
-export async function registerHostPerformance(handle: RegisterAction, config: LocalConfig, db: LocalStore,
+export async function registerHostPerformance(handle: RegisterAction, config: CollectorConfig, db: LocalStore,
   activity: Activity, operations: OperationJobs) {
   const { scheduleDir: dir, native, appData, appDir } = config
   const storage = join(appData, 'PushCenter')
-  const driver: Collector = config.adapters?.host ??
-    createRequire(import.meta.url)(join(appDir, 'electron/collector/index.cjs')).createDriver(storage)
+  const collector = config.adapters?.host ? undefined : createRequire(import.meta.url)(join(appDir, 'electron/collector/index.cjs'))
+  const driver: Driver | Collector = config.adapters?.host ?? (config.browser
+    ? collector.createEmbeddedDriver(config.browser) : collector.createDriver(storage))
   const download = config.adapters?.download ?? downloadRoster
   const archive = db.performance
   const collection = new PerformanceCollection(archive, driver)
@@ -39,15 +40,17 @@ export async function registerHostPerformance(handle: RegisterAction, config: Lo
       ...collection.view(), id:task.id, ...task.range, state:'running', syncing:true, completed:0, shop:'', message:task.message,
     } : collection.view()
   })
-  handle('connection', () => driver.settings())
-  handle('configure', async (patch) => {
-    if (activity.sync || collecting()) throw new Error('请在采集结束后更新连接。')
-    return driver.configure(patch as ConnectionPatch)
-  })
-  handle('import-connection', async () => {
-    if (activity.sync || collecting()) throw new Error('请在采集结束后导入连接。')
-    return driver.importConnection(appData)
-  })
+  if ('settings' in driver) {
+    handle('connection', () => driver.settings())
+    handle('configure', async (patch) => {
+      if (activity.sync || collecting()) throw new Error('请在采集结束后更新连接。')
+      return driver.configure(patch as ConnectionPatch)
+    })
+    handle('import-connection', async () => {
+      if (activity.sync || collecting()) throw new Error('请在采集结束后导入连接。')
+      return driver.importConnection(appData)
+    })
+  }
   handle('resume', async (id) => {
     activity.requireShops()
     if (activity.sync) throw new Error('排班同步中，请稍后继续。')
@@ -80,7 +83,10 @@ export async function registerHostPerformance(handle: RegisterAction, config: Lo
         if (!match || match.start !== range.start || match.end !== range.end) throw new Error('两份报告的采集日期必须一致。')
       }
     }
-    const task = { id:randomUUID(), message:'正在打开钉钉', range, paired:!!shops }
+    // 完全退出要等原生助手交还钉钉和排班文件，避免重启后同时操作。
+    let finish!:()=>void
+    const finished=new Promise<void>(resolve=>{finish=resolve})
+    const task = { id:randomUUID(), message:'正在打开钉钉', range, paired:!!shops, finished }
     activity.sync = task
     try {
       const saved = await download(native, dir, message => {
@@ -95,6 +101,7 @@ export async function registerHostPerformance(handle: RegisterAction, config: Lo
       return saved
     } finally {
       activity.sync = undefined
+      finish()
     }
   }
   handle('sync', (input,notify) => sync(input,notify), rosterError)

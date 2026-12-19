@@ -4,18 +4,21 @@ import { modulePath, type Catalog, type PushModule, type WorkspaceProps } from '
 import { addDays, clean, todayShanghai, validDay } from './common.ts'
 import { Icon } from './Icon.tsx'
 import { DailySchedule } from './DailySchedule.tsx'
+import { ShopBrowserPanel } from './ShopBrowserPanel.tsx'
 import { DingTalk } from './DingTalk.tsx'
+import { StudioGroupTask } from './StudioGroupTask.tsx'
 import { saveFile } from './save.ts'
 
-function Navigation({ catalog, active }: { catalog: Catalog; active?: PushModule }) {
+function Navigation({ catalog, active, browsing }: { catalog: Catalog; active?: PushModule; browsing:boolean }) {
   return <header className="topbar">
     <div className="wrap">
       <a className="brand" href="#/"><img src={logo} alt="" width="35" height="35" />PushCenter</a>
       <nav aria-label="主导航">
-        <a href="#/" aria-current={!active ? 'page' : undefined}>推送中心</a>
+        <a href="#/" aria-current={!active && !browsing ? 'page' : undefined}>推送中心</a>
         {catalog.modules.map(m => <a key={m.id} href={modulePath(m)} aria-current={active === m ? 'page' : undefined}>
           {clean(m.name)}
         </a>)}
+        {window.desktopRuntime?.browser && <a href="#/browser" aria-current={browsing?'page':undefined}>内置浏览器</a>}
       </nav>
     </div>
   </header>
@@ -115,6 +118,9 @@ function Composer({ catalog, item, select, date, setDate }: ComposerProps) {
         {ready && <p>{clean(draft.message)}</p>}
         {catalog.Collection && template.scope && template.period && <catalog.Collection
           date={date} scope={template.scope} period={template.period} />}
+        {window.desktopRuntime?.browser && <a className="shop-access" href="#/browser">
+          <Icon name="shop" />管理店铺登录<Icon name="right" />
+        </a>}
       </div>
       <div className={'center-actions' + (pictures ? ' with-pictures' : '')}>
         <button className="primary" disabled={!ready || saving} onClick={() => output('html')}><Icon name="download" />导出 HTML</button>
@@ -130,6 +136,8 @@ function Composer({ catalog, item, select, date, setDate }: ComposerProps) {
           pictures ? template.scope === 'bundle' ? 'HTML 包含两个标签页。图片分为直播间、抖店两张，分别发送。' :
             '可导出独立 HTML 或手机长图，支持钉钉多人推送。' :
             '仅在本机预览和导出，不会自动发送。'}</small>
+      {template.scope==='studio' && template.period==='day' && validDay(date) &&
+        <StudioGroupTask key={date} date={date} draft={draft} />}
     </div>
     <DailySchedule />
     </div>
@@ -157,11 +165,13 @@ function Composer({ catalog, item, select, date, setDate }: ComposerProps) {
 export function PushCenter({ catalog }: { catalog: Catalog }) {
   const [hash, setHash] = useState(window.location.hash)
   const [selected, select] = useState(() => {
-    const combined = window.desktopRuntime?.localWeb && catalog.templates.find(t => t.template.scope === 'bundle' && t.template.period === 'day')
+    const combined = window.desktopRuntime?.dailyTask && catalog.templates.find(t => t.template.scope === 'bundle' && t.template.period === 'day')
     return combined ? combined.key : catalog.templates[0]?.key
   })
   const [date, setDate] = useState(() => addDays(todayShanghai(), -1))
   const active = catalog.active(hash)
+  const browser=window.desktopRuntime?.browser
+  const browsing=!!browser && hash==='#/browser'
   const item = catalog.templates.find(t => t.key === selected) ?? catalog.templates[0]
   useEffect(() => {
     const update = () => setHash(window.location.hash)
@@ -169,13 +179,17 @@ export function PushCenter({ catalog }: { catalog: Catalog }) {
     return () => window.removeEventListener('hashchange', update)
   }, [])
   useEffect(() => {
-    document.title = 'PushCenter ' + (active ? clean(active.name) : '推送中心')
+    return browser?.onChange(reveal=>{if (reveal) window.location.hash='#/browser'})
+  }, [browser])
+  useEffect(() => {
+    document.title = 'PushCenter ' + (browsing ? '内置浏览器' : active ? clean(active.name) : '推送中心')
     window.scrollTo(0, 0)
-  }, [active])
+  }, [active,browsing])
   const content = <>
-    <Navigation catalog={catalog} active={active} />
-    {!active && !item && <main className="wrap"><h1>推送中心</h1><p>暂时没有可用的推送模板。</p></main>}
-    {!active && item && <Composer key={item.key} {...{ catalog, item, select, date, setDate }} />}
+    <Navigation catalog={catalog} active={active} browsing={browsing} />
+    {browsing && <ShopBrowserPanel api={browser} />}
+    {!browsing && !active && !item && <main className="wrap"><h1>推送中心</h1><p>暂时没有可用的推送模板。</p></main>}
+    {!browsing && !active && item && <Composer key={item.key} {...{ catalog, item, select, date, setDate }} />}
     {catalog.modules.map(module => <ModuleView key={module.id} module={module} active={active === module}
       selectedTemplate={item?.module === module ? item.template : undefined} selectTemplate={id => select(module.id + '/' + id)}
       date={date} setDate={setDate} preview={id => {

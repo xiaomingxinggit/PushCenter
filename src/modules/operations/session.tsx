@@ -42,8 +42,8 @@ function useSession() {
             setJob(next)
             loaded = key
           }
-          // Web 端的定时任务也可在页面打开后从后台启动。
-          if (window.desktopRuntime?.localWeb) timer = setTimeout(poll, 4000)
+          // 定时任务可以在前台空闲时启动。
+          if (window.desktopRuntime?.dailyTask) timer = setTimeout(poll, 4000)
         }
         setError('')
       } catch (e) {

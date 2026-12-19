@@ -1,0 +1,82 @@
+.center-home .shop-access { margin-top:8px; min-height:30px; font-size:13px; gap:6px; }
+.stores-panel { max-width:1040px; }
+.stores-panel > header, .store-list li, .store-identity, .store-open, .store-tools, .store-location {
+  display:flex; align-items:center; gap:12px;
+}
+.stores-panel > header { justify-content:space-between; margin-bottom:22px; }
+.stores-panel > header p { margin:6px 0 0; font-size:14px; }
+.store-list {
+  list-style:none; padding:0 24px; margin:0; border-radius:16px;
+  background:var(--panel); border:1px solid var(--line); box-shadow:0 3px 14px #182e5c05;
+}
+.store-list li { padding:22px 0; gap:clamp(18px,5vw,64px); }
+.store-list li + li { border-top:1px solid var(--line); }
+.store-identity { flex:1; min-width:0; overflow-wrap:anywhere; }
+.store-identity > span {
+  display:grid; place-items:center; width:44px; height:44px; border-radius:12px;
+  flex:none; color:var(--accent); background:var(--tint);
+}
+.store-identity > span svg { width:22px; height:22px; }
+.store-identity h2 { font-size:16px; }
+.store-identity p { margin:3px 0 0; line-height:1.5; }
+.store-status { color:var(--sub); min-width:102px; text-align:center; font-size:13px; }
+.store-status .requires-attention, .stores-panel > [role=alert], .store-page > [role=alert] {
+  color:var(--amber); background:var(--peach); border-radius:8px; padding:6px 12px;
+}
+.store-open button { min-width:98px; min-height:38px; }
+.store-open button:first-child { color:var(--accent); background:var(--tint); border-color:transparent; }
+.store-open button:first-child:hover { border-color:var(--accent); }
+.browser-guide { margin-top:28px; }
+.browser-guide h2 { font-size:16px; margin-bottom:10px; }
+.browser-guide p { margin:3px 0; }
+.browser-guide a, .store-tools a {
+  display:inline-flex; align-items:center; min-height:34px; color:var(--accent); text-decoration:none; font-size:13px; font-weight:600;
+}
+.browser-guide a { margin-top:8px; }
+.browser-guide a:hover,.store-tools a:hover { text-decoration:underline; }
+
+/* 远程网页由主进程放在最后一行。工具栏和站点域名始终属于本地页面。 */
+#root:has(> .store-page) { height:100dvh; display:grid; grid-template-rows:auto minmax(0,1fr); }
+.store-page { padding:0; display:flex; flex-direction:column; min-height:0; min-width:0; }
+.store-toolbar {
+  display:grid; grid-template-columns:auto minmax(150px,280px) 1fr; align-items:center; gap:8px 16px;
+  padding:12px 20px 10px; background:var(--panel); border-bottom:1px solid var(--line);
+}
+.store-tools { justify-content:flex-end; gap:6px; }
+.store-toolbar select { width:100%; font-weight:600; }
+.store-location { grid-column:1/-1; color:var(--sub); font-size:13px; min-width:0; gap:14px; }
+.store-location strong { color:var(--ink); overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+.store-location span { overflow-wrap:anywhere; }
+.store-location span:last-child { margin-left:auto; }
+.store-viewport { flex:1; min-height:0; min-width:0; background:var(--raised); }
+@media(max-width:760px) {
+  .store-list { padding-inline:16px; }
+  .store-list li { display:grid; grid-template-columns:minmax(0,1fr) auto; gap:14px 6px; padding:18px 0; }
+  .store-open { grid-column:1/-1; }
+  .store-open button { flex:1; }
+  .store-identity { gap:9px; }
+  .store-identity > span { width:36px; height:36px; }
+  .store-toolbar { grid-template-columns:auto minmax(0,1fr); padding:8px 12px; gap:7px; }
+  .store-tools { grid-column:1/-1; justify-content:flex-start; flex-wrap:wrap; }
+  .store-location { flex-wrap:wrap; gap:3px 10px; font-size:12px; }
+  .store-location span:last-child { margin-left:0; }
+  .store-tools button { padding-inline:7px; }
+}
+@media(max-width:500px) {
+  .stores-panel > header { flex-wrap:wrap; margin-bottom:16px; }
+  .store-list li { padding:14px 0; }
+  .store-identity h2 { font-size:15px; }
+  .store-identity p { font-size:12px; }
+  .store-status { min-width:0; }
+  .store-status button { padding-inline:1px; gap:2px; }
+  .store-open { gap:8px; }
+  .browser-guide { margin-top:20px; }
+  .store-location strong { max-width:44%; }
+}
+@media(max-width:390px) {
+  .topbar nav:has(a[href="#/browser"]) { gap:8px; }
+  .topbar nav:has(a[href="#/browser"]) a { font-size:13px; }
+}
+@media (forced-colors:active) {
+  .store-identity > span,.store-open button:first-child { border:1px solid ButtonText; }
+}

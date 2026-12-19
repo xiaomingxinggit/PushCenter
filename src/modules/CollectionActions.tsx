@@ -7,7 +7,7 @@ import { useOperations } from './operations/session.tsx'
 
 const hints = {
   studio: '刷新钉钉排班并采集三店千川数据',
-  shop: '使用三家店各自的 Chrome 资料采集抖店数据',
+  shop: '使用三家店各自的登录信息采集抖店数据',
   bundle: '刷新钉钉排班，采集三店千川和抖店数据',
 }
 

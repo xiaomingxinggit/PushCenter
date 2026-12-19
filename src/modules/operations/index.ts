@@ -16,10 +16,10 @@ export function useShopDocument(date: string, period: Period): ShopResult {
   const data = useOperations()
   const range = rangeFor(date, period)
   if (!range) return { status: 'empty', message: '请选择已结束的统计日期，最晚统计到北京时间昨天。' }
-  if (data.busy || data.loading) return { status:'loading', message:'等待三家店的经营和收支数据。' }
+  if (data.busy || data.loading) return { status:'loading', message:'正在读取三家店的成交概览。' }
   if (data.error) return { status:'error', message:data.error }
   const batch = data.find(range)
-  if (!batch) return { status: 'empty', message: '请在运营汇总采集 ' + span(range) + ' 的三店数据。' }
+  if (!batch) return { status: 'empty', message: '请在运营汇总采集 ' + span(range) + ' 的三店成交概览。' }
   const { job } = data
   if (job?.range?.start === range.start && job.range.end === range.end && (job.state === 'failed' || job.state === 'stopped')) {
     return { status:'error', message: '本次采集未完成，旧数据已保留。请重新采集再生成报告。' }

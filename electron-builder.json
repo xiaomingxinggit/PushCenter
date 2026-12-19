@@ -9,15 +9,20 @@
   "files": [
     "dist/desktop/**",
     "dist-electron/**",
+    "src/assets/LOGO.ico",
     "electron/collector/**"
   ],
   "win": {
     "extraResources": [
       { "from": "dist/native/ReadRoster.exe", "to": "native/ReadRoster.exe" }
     ],
-    "target": "nsis",
+    "target": ["nsis","portable"],
     "signAndEditExecutable": false,
     "icon": "src/assets/LOGO.ico"
+  },
+  "portable": {
+    "artifactName": "PushCenter-Portable-${version}.${ext}",
+    "unpackDirName": true
   },
   "mac": {
     "target": "zip"

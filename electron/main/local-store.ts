@@ -4,10 +4,10 @@ import { join } from 'node:path'
 import { Archive, summarizeSnapshots } from './archive.ts'
 import { OperationsArchive } from './operations-archive.ts'
 import type { DailyRun, DailySettings } from '../../src/center/schedule.ts'
-import type { Profile } from './profile.ts'
-import { parseContact } from './delivery.ts'
+import { transferableContacts, type Profile } from './profile.ts'
+import { parseContact, parseStudioGroup } from './delivery.ts'
 import { mergeSnapshots, stores, type Snapshot, type Store } from '../../src/modules/host-performance/roi.ts'
-import { parseBatch, type Batch } from '../../src/modules/operations/model.ts'
+import { parseBatch, tradeSource, type Batch } from '../../src/modules/operations/model.ts'
 import { todayShanghai, type Range } from '../../src/center/common.ts'
 
 type Kind = 'host' | 'shop'
@@ -64,7 +64,7 @@ export class LocalStore {
       if (!db.prepare('PRAGMA table_info(contacts)').all().some(row => row.name === 'department')) {
         db.exec("ALTER TABLE contacts ADD COLUMN department TEXT NOT NULL DEFAULT ''")
       }
-      await store.importLegacy(dir)
+      await store.importArchives(dir)
       return store
     } catch (error) {
       db.close()
@@ -79,9 +79,11 @@ export class LocalStore {
     if (this.db.prepare("SELECT 1 FROM state WHERE key='profileImported'").get()) return
     this.db.exec('BEGIN IMMEDIATE')
     try {
-      for (const person of contacts) this.saveContact(person)
+      // 配置落盘到重启间也能新增联系人。保留本机部门，冲突者不预选。
+      const selected=transferableContacts(contacts,this.contacts())
+      for (const person of selected) this.saveContact(person)
       if (!this.db.prepare("SELECT 1 FROM state WHERE key='daily'").get()) {
-        this.saveDaily({enabled:false,contacts,time,revision:0},Date.now())
+        this.saveDaily({enabled:false,contacts:selected,time,revision:0},Date.now())
       }
       this.db.prepare("INSERT INTO state(key,value) VALUES('profileImported','true')").run()
       this.db.exec('COMMIT')
@@ -91,10 +93,10 @@ export class LocalStore {
     }
   }
 
-  // 旧客户端还可能出现新文件。重复启动只导入较新的内容，任何情况下均不改动 JSON。
-  private async importLegacy(dir: string) {
+  // 只扫描千川档案和成交概览专用目录，不读取旧版运营目录，也不改写原文件。
+  private async importArchives(dir: string) {
     const hosts = new Archive(join(dir,'records'))
-    const [host, shop] = await Promise.all([hosts.records(), new OperationsArchive(join(dir,'operations')).summary()])
+    const [host, shop] = await Promise.all([hosts.records(), new OperationsArchive(join(dir,tradeSource)).summary()])
     this.badHosts = host.failures
     this.badShops = shop.unreadable
     const pending = await hosts.pending().catch(() => null)
@@ -108,7 +110,7 @@ export class LocalStore {
       for (const row of shop.batches) {
         try { checkTime(row.collectedAt, row.end) }
         catch { this.badShops.push(row.start + '_' + row.end + '.json'); continue }
-        this.write('shop', '', row.start, row.end, row)
+        this.write('shop', tradeSource, row.start, row.end, row)
       }
       this.db.prepare("INSERT OR IGNORE INTO state(key,value) VALUES('progress',?)").run(JSON.stringify(pending))
       this.db.exec('COMMIT')
@@ -126,8 +128,9 @@ export class LocalStore {
   }
 
   private entries(source: Kind) {
-    return this.db.prepare('SELECT shop,start,end,captured,payload FROM reports WHERE source=? ORDER BY start DESC, end DESC, shop')
-      .all(source) as Entry[]
+    return this.db.prepare(`SELECT shop,start,end,captured,payload FROM reports
+      WHERE source=? AND (source='host' OR shop=?) ORDER BY start DESC, end DESC, shop`)
+      .all(source,tradeSource) as Entry[]
   }
 
   readonly performance = {
@@ -176,7 +179,7 @@ export class LocalStore {
     save: async (raw: unknown, expected?: Range) => {
       const item = parseBatch(raw, expected)
       checkTime(item.collectedAt, item.end)
-      if (!this.write('shop','',item.start,item.end,item)) throw new Error('已有相同或较新的三店归档，未覆盖。')
+      if (!this.write('shop',tradeSource,item.start,item.end,item)) throw new Error('已有相同或较新的三店归档，未覆盖。')
       return item
     },
   }
@@ -184,7 +187,7 @@ export class LocalStore {
   // 定时日报按自然日读取本次成功的快照，不能混入旧的跨日归档或手动导入文件。
   dailySources(date:string, since:number) {
     const rows=this.db.prepare(`SELECT source,shop,captured,payload FROM reports
-      WHERE start=? AND end=? AND captured>=?`).all(date,date,since)
+      WHERE start=? AND end=? AND captured>=? AND (source='host' OR shop=?)`).all(date,date,since,tradeSource)
     const bad=new Error('本轮三店数据不完整或日期不匹配，已停止推送。')
     const snapshots=stores.map(shop=>{
       const row=rows.find(r=>r.source==='host' && r.shop===shop)
@@ -194,7 +197,7 @@ export class LocalStore {
           Date.parse(snapshot.collectedAt)!==row.captured) throw bad
       return snapshot
     })
-    const entry=rows.find(r=>r.source==='shop' && r.shop==='')
+    const entry=rows.find(r=>r.source==='shop' && r.shop===tradeSource)
     if (!entry) throw bad
     const batch=parseBatch(JSON.parse(String(entry.payload)),{start:date,end:date})
     checkTime(batch.collectedAt,date)
@@ -223,12 +226,37 @@ export class LocalStore {
   }
 
   beginDispatch(batchId: string) {
-    const result = this.db.prepare('INSERT OR IGNORE INTO dispatches(batchId,started) VALUES(?,?)').run(batchId, Date.now())
+    const started=Date.now()
+    const result = this.db.prepare('INSERT OR IGNORE INTO dispatches(batchId,started) VALUES(?,?)').run(batchId, started)
     if (!result.changes) throw new Error('此批次已开始处理，已拦截重复提交。请先在钉钉核对结果。')
+    return started
+  }
+
+  dispatchStarted(batchId:string) {
+    // 已写入的旧键可能使用企业全角括号，与会话核验采用相同口径。
+    const row=this.db.prepare("SELECT started FROM dispatches WHERE replace(replace(batchId,'（','('),'）',')')=? LIMIT 1").get(batchId)
+    return row ? Number(row.started) : null
+  }
+
+  cancelGroupCheck(batchId:string,started:number) {
+    if (!batchId.startsWith('studio-group:')) throw new Error('群任务编号无效。')
+    this.db.prepare('DELETE FROM dispatches WHERE batchId=? AND started=?').run(batchId,started)
   }
 
   contacts() {
     return this.db.prepare('SELECT nickname,realName,role,department FROM contacts ORDER BY id').all().map(parseContact)
+  }
+
+  studioGroup() {
+    const row=this.db.prepare("SELECT value FROM state WHERE key='studioGroup'").get()
+    return row ? parseStudioGroup(JSON.parse(String(row.value))) : null
+  }
+
+  saveStudioGroup(raw:unknown) {
+    const group=parseStudioGroup(raw)
+    this.db.prepare("INSERT INTO state(key,value) VALUES('studioGroup',?) ON CONFLICT(key) DO UPDATE SET value=excluded.value")
+      .run(JSON.stringify(group))
+    return group
   }
 
   saveContact(raw: unknown) {

@@ -7,7 +7,7 @@ import { money, ratio } from '../host-performance/display.ts'
 import hostCss from '../host-performance/daily.css?raw'
 import { type shopDocument, Operations, operationText, EditionHeader } from './ShopMessage.tsx'
 import { titles } from './model.ts'
-import { span } from './display.ts'
+import { span, tradeNote } from './display.ts'
 import css from './combined.css?raw'
 
 type Studio = { report:DailyReport; source:string; warning:string; draft:Extract<Draft,{status:'ready'}> }
@@ -43,7 +43,7 @@ export function combinedDocument(store:ReturnType<typeof shopDocument>, host:Stu
     </article>
   </main>)
   const text = [
-    title + '  ' + span(range), '运营汇总  金额单位为元，退款率按支付时间，两项费比均剔除退款',
+    title + '  ' + span(range), '运营汇总  全店成交分析 成交概览  金额单位为元，退款按支付时间统计。',tradeNote,
     operationText(ops), '主播业绩  ' + who, clean(warning),
     ...report.people.map(p => clean(p.person) + '  ROI ' + ratio(p.roi) + '  成交 ' +
       money(p.matched ? p.gmv : null) + '  消耗 ' + money(p.matched ? p.cost : null)), scope,

@@ -14,7 +14,7 @@ static partial class ReadRoster {
         var root = AutomationElement.FromHandle(main);
         var items = root.FindAll(TreeScope.Descendants, new PropertyCondition(AutomationElement.AutomationIdProperty, id));
         var visible = items.Cast<AutomationElement>().Where(x => !x.Current.IsOffscreen && x.Current.ProcessId == mainPid).ToArray();
-        if (visible.Length != 1) throw new Exception("无法唯一识别钉钉单聊输入区，已停止。");
+        if (visible.Length != 1) throw new Exception("无法唯一识别钉钉会话控件，已停止。");
         return visible[0];
     }
 
@@ -25,12 +25,12 @@ static partial class ReadRoster {
         if (!editor.TryGetCurrentPattern(ValuePattern.Pattern, out pattern))
             throw new Exception("无法核实钉钉输入框内容，已停止。");
         if (!editor.Current.IsEnabled || button.Current.Name != "发送(S)" || button.Current.ControlType != ControlType.Button)
-            throw new Exception("无法核实单聊发送按钮，已停止。");
+            throw new Exception("无法核实钉钉发送按钮，已停止。");
         return ContactMatch.Composer(((ValuePattern)pattern).Current.Value, button.Current.IsEnabled, picture);
     }
 
-    static void RequireChat(string nickname, string realName, string role) {
-        if (!ChatMatches(nickname,realName,role)) throw new Exception("当前单聊身份与收件人不符，已停止。");
+    static void RequireChat(Func<bool> matches) {
+        if (!matches()) throw new Exception("当前会话与推送对象不符，已停止。");
     }
 
     static Point ControlPoint(AutomationElement control) {
@@ -42,27 +42,27 @@ static partial class ReadRoster {
         return new Point((int)point.X, (int)point.Y);
     }
 
-    static void FocusEmptyEditor(string nickname, string realName, string role) {
+    static void FocusEmptyEditor(Func<bool> matches) {
         AutomationElement button;
         if (!ComposerReady(false, out button)) throw new Exception("钉钉输入框有草稿或状态异常，已保留原内容。");
-        RequireChat(nickname,realName,role);
+        RequireChat(matches);
         var editor = ChatControl(EditorId);
         if (!editor.Current.HasKeyboardFocus) Click(main, ControlPoint(editor));
         Thread.Sleep(180);
     }
 
-    static void SubmitPicture(string nickname, string realName, string role, uint clipboard) {
+    static void SubmitPicture(Func<bool> matches, uint clipboard) {
         AutomationElement button;
-        RequireChat(nickname,realName,role);
+        RequireChat(matches);
         if (!ComposerReady(false, out button) || !ChatControl(EditorId).Current.HasKeyboardFocus)
-            throw new Exception("未能确认空白单聊输入框的焦点，未粘贴图片。");
+            throw new Exception("未能确认空白输入框的焦点，未粘贴图片。");
         if (clipboard == 0 || GetClipboardSequenceNumber() != clipboard) throw new Exception("剪贴板已变化，未粘贴图片。");
         Key(main, 0x11, 0x56);
         for (int i = 0; i < 10; i++) {
             Thread.Sleep(180);
             if (ComposerReady(true, out button)) break;
         }
-        if (!StableChat(nickname,realName,role)) throw new Exception("粘贴后单聊身份发生变化，未点击发送。");
+        if (!StableChat(matches)) throw new Exception("粘贴后会话身份发生变化，未点击发送。");
         if (!ComposerReady(true, out button)) throw new Exception(button.Current.IsEnabled ?
             "粘贴后未检测到唯一图片，未点击发送。" : "钉钉未启用发送按钮，请检查输入框。");
         if (!ChatControl(EditorId).Current.HasKeyboardFocus) throw new Exception("粘贴后输入框焦点发生变化，未点击发送。");
@@ -70,14 +70,14 @@ static partial class ReadRoster {
 
         // 钉钉的 Qt 发送按钮可能响应 InvokePattern 却没有发出消息。
         // 核对屏幕命中控件后只点击一次，提交后无论任何异常都不再重试。
-        RequireChat(nickname,realName,role);
+        RequireChat(matches);
         var target = ControlPoint(button);
         Check(main);
         Console.WriteLine("SUBMITTING");
         Click(main, target);
         for (int i = 0; i < 14; i++) {
             Thread.Sleep(220);
-            RequireChat(nickname,realName,role);
+            RequireChat(matches);
             if (!ComposerReady(false, out button)) continue;
             Console.WriteLine("PICTURE_SUBMITTED");
             return;

@@ -1,0 +1,22 @@
+{
+  "source": "trade_shop_trade_overview",
+  "page": "/shop/business-part",
+  "filters": {
+    "operate_type": "0",
+    "content_type": "0",
+    "traffic_channel": "1",
+    "terminal_code": "all"
+  },
+  "required": {
+    "income_amt": "price",
+    "net_income_amt": "price",
+    "pay_cnt": "number",
+    "net_pay_cnt": "number",
+    "per_usr_pay_amt": "price",
+    "refund_amt_pay_time": "price",
+    "refund_amt_rate": "ratio",
+    "ad_cost": "price",
+    "ad_expense_ratio_without_refund": "ratio",
+    "overall_ad_expense_ratio_without_refund": "ratio"
+  }
+}

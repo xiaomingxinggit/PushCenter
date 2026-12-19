@@ -19,8 +19,9 @@ function shopOrder(name, type) {
     return current ? [current, ...shops.filter(shop => shop !== current)] : [...shops];
 }
 
-function loginChoice(names, type) {
-    const name = shops.map(shop => shopName(shop, type)).find(target => names.includes(target));
+function loginChoice(names, type, expected) {
+    const candidates = expected ? [expected] : shops;
+    const name = candidates.map(shop => shopName(shop, type)).find(target => names.includes(target));
     if (name && names.filter(value => value === name).length === 1) return name;
 }
 
@@ -52,10 +53,11 @@ async function readIdentity(page, requireVisibleId = false, onVerification) {
     return { name: info.name, account };
 }
 
-async function waitForAccount(page, { signal, progress, type, inspect }, name, previousId, manual = false) {
+async function waitForAccount(page, { signal, progress, type, inspect, expected }, name, previousId, manual = false) {
     let start = Date.now();
     let timeout = name && !manual ? 30000 : 180000;
     let prompted = false;
+    let loading = false;
     while (Date.now() - start < timeout) {
         signal.throwIfAborted();
         if (page.isClosed()) throw new ReportError('千川页面已关闭，请重新连接');
@@ -64,10 +66,14 @@ async function waitForAccount(page, { signal, progress, type, inspect }, name, p
             prompted = false;
         });
         const login = isLogin(page.url());
-        if (!login && info && (!name || name === info.name) && info.account !== previousId) return info;
+        if (!login && info && (!name || name === info.name) && info.account !== previousId) {
+            if (expected && info.name !== shopName(expected, type)) throw new ReportError('千川账号与目标店铺不符，请在内置浏览器核对登录。');
+            if (prompted) progress('已核对千川账号', false);
+            return info;
+        }
         if (!name && login) {
             const labels = page.locator('.account-list-item .nickname:visible');
-            const target = loginChoice((await labels.allTextContents()).map(text => text.trim()), type);
+            const target = loginChoice((await labels.allTextContents()).map(text => text.trim()), type, expected);
             if (target) {
                 progress('正在进入 ' + target);
                 const label = labels.and(page.getByText(target, { exact: true }));
@@ -81,15 +87,21 @@ async function waitForAccount(page, { signal, progress, type, inspect }, name, p
             }
         }
         if (manual && login && !prompted) {
-            progress('请在 Chrome 中重新登录并选择原店铺');
+            progress('请在浏览器中重新登录并选择原店铺', true, page);
             prompted = true;
         } else if (!prompted && Date.now() - start > 4000) {
-            progress(login ? '请在 Chrome 中登录千川，登录后自动继续' : '正在等待千川账户信息加载');
-            prompted = true;
+            const needLogin = login || new URL(page.url()).origin !== origin;
+            if (needLogin) {
+                progress('请在浏览器中登录千川，登录后自动继续', true, page);
+                prompted = true;
+            } else if (!loading) {
+                progress('正在等待千川账户信息加载');
+                loading = true;
+            }
         }
         await delay(login ? 300 : 75, null, { signal });
     }
-    throw new ReportError(name ? '未能确认切换到目标店铺' : '未能确认千川账户，请检查 Chrome 连接和登录状态');
+    throw new ReportError(name ? '未能确认切换到目标店铺' : '未能确认千川账户，请检查浏览器连接和登录状态');
 }
 
 class MenuUnavailable extends ReportError {}
@@ -135,7 +147,7 @@ function createVerificationCheck(signal, progress, read, source = '千川') {
     const resume = source === '抖店' ? '正在重新核对抖店入口' : '正在重新核对千川账户';
 
     async function waitForClear(target) {
-        if (!waiting.size) progress('遇到滑块验证码，请在 Chrome 完成' + source + '验证', true);
+        if (!waiting.size) progress('遇到滑块验证码，请在浏览器中完成' + source + '验证', true, target);
         let cleared = false;
         try {
             for (;;) {
@@ -169,9 +181,9 @@ function createVerificationCheck(signal, progress, read, source = '千川') {
     };
 }
 
-async function openShops(page, type, signal, progress) {
+async function openShops(page, type, signal, progress, expected) {
     const inspect = createVerificationCheck(signal, progress, target => readIdentity(target, type === 'performance', () => true));
-    const checks = { signal, type, progress, inspect };
+    const checks = { signal, type, progress, inspect, expected };
     const initial = await waitForAccount(page, checks);
     let active = initial;
     async function home() {

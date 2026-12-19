@@ -12,9 +12,6 @@ export const hostPerformance: HostRuntime = {
   collectionStatus: () => call('status'),
   resume: id => call('resume', id),
   stop: id => call('stop', id),
-  connection: () => call('connection'),
-  configure: patch => call('configure', patch),
-  importConnection: () => call('import-connection'),
   openFolder: () => call('folder'),
   onProgress: handler => {
     const listener = (_: unknown, status: string) => handler(status)

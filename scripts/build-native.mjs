@@ -16,5 +16,6 @@ if (process.platform === 'win32') {
     ...dlls.map(lib => '/r:' + join(framework, lib + '.dll')),
     ...winmd.map(lib => '/r:' + join(types, 'Windows.' + lib + '.winmd')),
     join('native', 'ReadRoster.cs'), join('native', 'Contact.cs'), join('native', 'ContactMatch.cs'), join('native', 'PictureSender.cs'),
+    join('native', 'StudioGroup.cs'),
   ], { stdio: 'inherit' })
 }

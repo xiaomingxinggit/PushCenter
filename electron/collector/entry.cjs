@@ -48,7 +48,7 @@ async function prepareReportPage(page, marker) {
     }
 }
 
-async function enterFromDoudian(page, signal, progress) {
+async function enterFromDoudian(page, signal, progress, { embedded = false } = {}) {
     signal.throwIfAborted();
     progress('正在打开抖店');
     await page.addInitScript(watchNoticeOverlays);
@@ -56,24 +56,34 @@ async function enterFromDoudian(page, signal, progress) {
     try { await page.goto(home.href, { waitUntil: 'commit', timeout: 30000 }); }
     catch {
         signal.throwIfAborted();
-        throw new ReportError('未能加载抖店首页，请检查网络和 Chrome 连接后继续。');
+        throw new ReportError('未能加载抖店首页，请检查网络和浏览器连接后继续。');
     }
     const links = page.getByText('巨量千川', { exact: true }).filter({ visible: true });
     const captcha = page.locator('#captcha_container:visible, iframe[src*="captcha"]:visible').first();
     const inspect = createVerificationCheck(signal, progress, () => captcha.isVisible(), '抖店');
-    if (new URL(page.url()).origin !== home.origin) progress('请在 Chrome 中登录抖店');
+    let prompted = false;
+    const checkLogin = () => {
+        const url = new URL(page.url());
+        if (!prompted && (url.origin !== home.origin || /login|passport|signin/i.test(url.pathname))) {
+            prompted = true;
+            progress('请在浏览器中登录抖店', true, page);
+        }
+    };
     let deadline = Date.now() + 90000;
     do {
+        checkLogin();
         const timeout = deadline - Date.now();
         if (timeout <= 0) throw new ReportError('未找到巨量千川入口，请确认抖店登录状态和店铺权限');
         try {
-            await links.or(captcha).first().waitFor({ state: 'visible', timeout });
+            await links.or(captcha).first().waitFor({ state: 'visible', timeout: Math.min(timeout, 1000) });
         } catch {
             signal.throwIfAborted();
+            if (!page.isClosed() && timeout > 1000) continue;
             throw new ReportError('未找到巨量千川入口，请确认抖店登录状态和店铺权限');
         }
         await inspect(page, paused => { deadline += paused; });
     } while (!await links.count());
+    if (prompted) progress('抖店已登录，正在核对入口', false);
     signal.throwIfAborted();
     let entry;
     const total = await links.count();
@@ -94,7 +104,21 @@ async function enterFromDoudian(page, signal, progress) {
             page.waitForEvent('popup', { timeout: 15000 }),
             entry.click({ timeout: 8000 })
         ]);
-        await popup.waitForURL(url => url.origin === origin, { waitUntil: 'commit', timeout: 15000 });
+        // 授权页可能先停在抖店或抖音域名。普通跳转保持后台，需人工操作时展示实际弹窗。
+        let prompted = false, timer;
+        if (embedded) {
+            await popup.waitForURL(url => url.protocol === 'https:', { waitUntil: 'commit', timeout: 15000 });
+            timer = setTimeout(() => {
+                if (!signal.aborted && !popup.isClosed() && new URL(popup.url()).origin !== origin) {
+                    prompted = true;
+                    progress('请在内置浏览器完成千川登录或授权', true, popup);
+                }
+            }, 1500);
+        }
+        try {
+            await popup.waitForURL(url => url.origin === origin, { waitUntil: 'commit', timeout: embedded ? 180000 : 15000 });
+        } finally { clearTimeout(timer); }
+        if (prompted) progress('已进入千川，正在核对账号', false);
         signal.throwIfAborted();
         if (new URL(popup.url()).origin !== origin) throw new Error();
         return popup;

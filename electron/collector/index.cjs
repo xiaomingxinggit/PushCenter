@@ -6,6 +6,7 @@ const { BrowserSettings, connect } = require('./connection.cjs');
 const { ReportError } = require('./network.cjs');
 const { openShops } = require('./shop.cjs');
 const { collectPerformance } = require('./live.cjs');
+const { enterFromDoudian, prepareReportPage } = require('./entry.cjs');
 const { createCollectionStatus } = require('./collection-status.cjs');
 
 function createDriver(directory) {
@@ -79,4 +80,42 @@ function createDriver(directory) {
     };
 }
 
-module.exports = { createDriver };
+// 桌面每次只使用目标店的登录会话，断点恢复也只访问未完成的店。
+function createEmbeddedDriver(browser) {
+    return {
+        async collect(job, pending, signal, update, save) {
+            for (const shop of pending) {
+                signal.throwIfAborted();
+                let tab, page;
+                const progress = (text, waiting, target) => {
+                    if (signal.aborted) return;
+                    if (waiting) tab?.show(target || page);
+                    if (waiting === false) tab?.resume();
+                    update(text, waiting, shop);
+                };
+                try {
+                    progress('正在打开内置浏览器 ' + shop);
+                    tab = await browser.open(shop, 'live', signal);
+                    page = await enterFromDoudian(tab.page, signal, progress, { embedded: true });
+                    await prepareReportPage(page);
+                    const shops = await openShops(page, 'performance', signal, progress, shop);
+                    const identity = await shops.select(shop);
+                    progress('正在采集直播业绩', false);
+                    const result = await collectPerformance({ page, shop, job, signal, progress, ...identity });
+                    signal.throwIfAborted();
+                    await identity.verify(page);
+                    signal.throwIfAborted();
+                    await save({ shop, collectedAt: new Date().toISOString(), data: result.performance });
+                } catch (error) {
+                    signal.throwIfAborted();
+                    const reason = error instanceof ReportError ? error.message : '千川读取中断，请检查内置浏览器、登录和本机存储。';
+                    throw new ReportError(shop + ' ' + reason);
+                } finally {
+                    await tab?.close();
+                }
+            }
+        },
+    };
+}
+
+module.exports = { createDriver, createEmbeddedDriver };

@@ -1,7 +1,7 @@
 import { constants } from 'node:fs'
-import { copyFile, mkdir, mkdtemp, writeFile } from 'node:fs/promises'
-import { basename, dirname, join, resolve } from 'node:path'
-import { exportProfile, loadProfile, runtimePaths } from '../electron/main/profile.ts'
+import { copyFile, mkdir, mkdtemp } from 'node:fs/promises'
+import { basename, join, resolve } from 'node:path'
+import { exportProfile, importProfile, loadProfile, runtimePaths } from '../electron/main/profile.ts'
 
 const dir=join(runtimePaths().appData,'PushCenter')
 const file=join(dir,'profile.local.json')
@@ -22,11 +22,8 @@ async function run() {
   }
   if (command==='import') {
     if (!argument || basename(argument)!=='profile.local.json') throw new Error('请选择导出的 profile.local.json 文件。')
-    const profile=await loadProfile(dirname(resolve(argument)))
-    if (!profile) throw new Error('未找到迁移配置。')
-    await mkdir(dir,{recursive:true})
-    await writeFile(file,JSON.stringify(profile,null,2)+'\n',{mode:0o600,flag:'wx'})
-    console.log('已导入三店配置，首次启动会录入 '+profile.contacts.length+' 位联系人。新设备默认暂停定时发送。')
+    const count=await importProfile(dir,resolve(argument))
+    console.log('已导入三店配置，首次启动会录入 '+count+' 位联系人。新设备默认暂停定时发送。')
     return
   }
   if (command!=='check') throw new Error('请选择 init、check、import 或 export。')

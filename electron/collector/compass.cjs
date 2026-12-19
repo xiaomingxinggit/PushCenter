@@ -1,12 +1,13 @@
-// 参考 DouyinShopDataAggregationPlatform 的罗盘首页查询和三店身份校验，见 README。
-// 每家店使用独立的 Chrome 用户资料，只读取同源报表，不保存或改写用户的指标配置。
+// 参考 DouyinShopDataAggregationPlatform 的成交概览查询和三店身份校验，见 README。
+// 每家店使用独立的浏览器会话，只读取同源报表，不保存或改写用户的指标配置。
 const { join } = require('node:path')
 const { setTimeout: delay } = require('node:timers/promises')
 const { stat } = require('node:fs/promises')
 const { ReportError } = require('./network.cjs')
 
 const origin = 'https://compass.jinritemai.com'
-const home = '/compass_api/shop/common/homepage/'
+const { source, page:tradePage } = require('./trade-schema.json')
+const {configPath,tradeQuery,configuredIndicators,readCard,checkPeriod} = require('./trade.cjs')
 const shopIds = Object.create(null)
 const labels = new Map()
 function configureShops(rows) {
@@ -18,92 +19,11 @@ function configureShops(rows) {
   }
 }
 configureShops(require('./shops.example.json').shops)
-const overlap = { income_amt:3, pay_amt:3, refund_amt_pay_time:3, refund_amt_rate:4 }
-const overview = {
-  ...overlap, pay_cnt:5, pay_ucnt:5, per_usr_pay_amt:3, net_income_amt:3, net_pay_cnt:5,
-  rfndsuc_amt_pay_time:3, refund_amt_one_hour_pay_time:3, refund_order_cnt_one_hour_pay_time:5,
-  refund_order_cnt_pay_time:5, product_click_ucnt:5, product_click_pay_ucnt_ratio:4,
-}
-const income = {
-  ...overlap, ad_costed_amt:3, ad_costed_expense_ratio_without_refund:4, cost_amt:3,
-  overall_ad_costed_expense_ratio_without_refund:4, settlement_amt_pay_time:3,
-  real_commission:3, shop_serv_amt:3,
-}
-
 function checkedShop(shop) {
   if (!Object.hasOwn(shopIds, shop?.account_name) || shopIds[shop.account_name] !== String(shop.account_id)) {
     throw new ReportError('罗盘店铺名称与编号不符，请检查专用窗口的登录店铺。')
   }
   return shop.account_name
-}
-
-function queries({ start, end }) {
-  const day = date => date.replaceAll('-', '/') + ' 00:00:00'
-  const base = {begin_date:day(start), end_date:day(end), date_type:'999', activity_id:'', operate_type:'0'}
-  return [
-    home + 'core_index_v3?' + new URLSearchParams({...base, index_selected:Object.keys(overview).join(',')}),
-    home + 'summary_core_index_v3?' + new URLSearchParams({...base,
-      select_ad_expense_ratio:'ad_costed_expense_ratio_without_refund,overall_ad_costed_expense_ratio_without_refund',
-      select_ad_cost:'ad_costed_amt', select_settlement_amt:'settlement_amt_pay_time', has_deposit_pay_amt:'true',
-    }),
-  ]
-}
-
-function readCard(body, fields) {
-  const card = fields === income ? '罗盘收支统计' : '罗盘经营概览'
-  if (body?.st === 100008) {
-    throw new ReportError(card + '日期校验失败（100008），请确认该日期已出数后再采集。')
-  }
-  if (Number.isInteger(body?.httpStatus)) throw new ReportError(card + '读取失败（HTTP ' + body.httpStatus + '）。')
-  if (Number.isInteger(body?.st) && body.st !== 0) {
-    throw new ReportError(card + '查询失败（状态码 ' + body.st + '），请检查日期、登录及读取权限。')
-  }
-  const rows = body?.data?.module_data?.homepage_core_index?.compass_general_multi_index_card_value?.data
-  if (body?.st !== 0 || !Array.isArray(rows) || rows.length !== 1) throw new ReportError('罗盘首页查询失败，请检查日期和店铺权限。')
-  const output = {current:{},previous:{}}
-  for (const [key, expected] of Object.entries(fields)) {
-    const cell = rows[0]?.[key]?.index_value
-    if (!cell?.value) throw new ReportError('罗盘首页缺少字段 ' + key)
-    const read = field => {
-      if (field?.value == null) return null
-      if (field.unit !== expected || !Number.isFinite(field.value) ||
-        (expected === 5 && (!Number.isSafeInteger(field.value) || field.value < 0))) {
-        throw new ReportError('罗盘指标单位或数值异常 ' + key)
-      }
-      return expected === 3 ? field.value / 100 : field.value
-    }
-    output.current[key] = read(cell.value)
-    output.previous[key] = read(cell.last_value)
-  }
-  return output
-}
-
-function checkPeriod(body, range, shop) {
-  // 部分版本只返回卡片。存在时间或店铺回显时逐一核对，缺少回显时依赖请求 URL 和采集前后的账号身份。
-  if (!body || !range) return
-  for (const [key, date] of [['begin_date', range.start], ['end_date', range.end]]) {
-    if (body[key] != null && String(body[key]).slice(0,10).replaceAll('/', '-') !== date) {
-      throw new ReportError('罗盘回显日期与查询不符，未保存。')
-    }
-  }
-  if (shop && body.shop_id != null && String(body.shop_id) !== shopIds[shop]) throw new ReportError('罗盘回显店铺不符。')
-}
-
-function combine(overviewBody, incomeBody, range, shop) {
-  for (const response of [overviewBody, incomeBody]) {
-    checkPeriod(response?.data, range, shop)
-    checkPeriod(response?.data?.module_data?.homepage_core_index, range, shop)
-  }
-  const a = readCard(overviewBody, overview)
-  const b = readCard(incomeBody, income)
-  for (const key of Object.keys(overlap)) {
-    if (a.current[key] !== b.current[key]) throw new ReportError('同店经营和收支数据暂不一致，请稍后重新采集。')
-    if (a.previous[key] !== null && b.previous[key] !== null && a.previous[key] !== b.previous[key]) {
-      throw new ReportError('同店上期经营和收支数据不一致，请重新采集。')
-    }
-    if (b.previous[key] === null) b.previous[key] = a.previous[key]
-  }
-  return {current:{...a.current,...b.current}, previous:{...a.previous,...b.previous}}
 }
 
 async function isDirectory(path) {
@@ -191,7 +111,7 @@ async function readWithVerification({ query, guard, confirm, signal, interval=50
     signal.throwIfAborted()
     if (outcome && 'value' in outcome) return outcome.value
     if (!verified || attempt>0) {
-      throw outcome?.error ?? new ReportError('罗盘首页读取超时，请检查网络后重试。')
+      throw outcome?.error ?? new ReportError('罗盘成交概览读取超时，请检查网络后重试。')
     }
     // 只在人工验证后且原只读请求中断时重试一次，再次校验店铺身份。
     await confirm()
@@ -236,22 +156,24 @@ async function readShop(session, shop, range, signal, status, ready) {
   const header = page.locator('#compass-shop-header .ecom-dropdown-trigger')
   const verification = page.locator('#captcha_container:visible, iframe[src*="captcha"]:visible')
   const identityPath = '/ecomauth/loginv1/get_account_info'
-  const isHome = () => {
+  const isTrade = () => {
     const url = new URL(page.url())
-    return url.origin === origin && url.pathname === '/shop'
+    return url.origin === origin && url.pathname === tradePage
   }
   async function guard() {
     signal.throwIfAborted()
     if (page.isClosed()) throw new ReportError('专用窗口已关闭。')
     if (await verification.count()) {
-      session.keep=true
-      status('等待人工验证，请在 Chrome 完成滑块，窗口会保留')
+      if (session.show) session.show(page)
+      else session.keep=true
+      status(session.show ? '请在内置浏览器中完成滑块验证' : '等待人工验证，请在 Chrome 完成滑块，窗口会保留')
       let clear=0
       while (clear<2) {
         await delay(500,null,{signal})
         if (page.isClosed()) throw new ReportError('验证窗口已手动关闭。')
         clear=await verification.count() ? 0 : clear+1
       }
+      session.resume?.()
       status('已完成验证，正在核对店铺')
       return true
     }
@@ -262,20 +184,26 @@ async function readShop(session, shop, range, signal, status, ready) {
     function received(response) {
       const url = new URL(response.url())
       if (url.origin === origin && url.pathname === identityPath && response.request().method() === 'GET') {
-        account = response.json().then(body => body?.st === 0 ? body.data : null).catch(() => null)
+        account = response.json().then(body => {
+          if (body?.st !== 0) return null
+          // 未登录时，罗盘先返回空对象再跳转。等登录后的完整响应，不能拿空对象核对店铺。
+          if (first && !Object.keys(body.data ?? {}).length) return null
+          return body.data
+        }).catch(() => null)
       }
     }
     page.on('response', received)
     try {
       const navigation = { waitUntil:'domcontentloaded', timeout:35000 }
-      if (first) await page.goto(origin + '/shop', navigation)
+      if (first) await page.goto(origin + tradePage, navigation)
       else await page.reload(navigation)
       let attempts = 0
       for (;;) {
         await guard()
-        if (!isHome()) {
-          if (!first) throw new ReportError('罗盘已离开首页，请重新采集。')
-          status('请在 Chrome 登录该店并进入罗盘首页')
+        if (!isTrade()) {
+          if (!first) throw new ReportError('罗盘已离开成交概览，请重新采集。')
+          session.show?.(page)
+          status(session.show ? '请在内置浏览器登录该店并进入罗盘成交概览' : '请在 Chrome 登录该店并进入罗盘成交概览')
           await delay(600, null, { signal })
           continue
         }
@@ -283,7 +211,10 @@ async function readShop(session, shop, range, signal, status, ready) {
         if (user && checkedShop(user) !== shop) {
           throw new ReportError('专用窗口登录了其他店铺，请核对后重试。')
         }
-        if (user && await header.getByText(shop, { exact:true }).isVisible()) return
+        if (user && await header.getByText(shop, { exact:true }).isVisible()) {
+          session.resume?.()
+          return
+        }
         if (++attempts > 100) throw new ReportError('未能同时确认店铺编号及页头店名。')
         await delay(250, null, { signal })
       }
@@ -292,7 +223,7 @@ async function readShop(session, shop, range, signal, status, ready) {
   // 复用已保留的窗口时，不能刷新掉用户正在处理的验证。
   await guard()
   await identify(true)
-  // 店名可能比首页的登录状态和报表组件更早就绪。
+  // 店名可能比成交概览的登录状态和报表组件更早就绪。
   await guard()
   await page.waitForLoadState('load', {timeout:25000}).catch(async error=>{
     if (!await guard()) throw error
@@ -301,32 +232,38 @@ async function readShop(session, shop, range, signal, status, ready) {
   status('等待三店完成登录和验证')
   await ready()
   await guard()
-  const query = () => page.evaluate(async ({ paths, origin }) => {
-    if (location.origin !== origin || location.pathname !== '/shop') return null
-    return Promise.all(paths.map(async path => {
-      if (new URL(path, location.href).origin !== origin) return null
-      const response = await fetch(path, { method:'GET', credentials:'same-origin', redirect:'error',
-        cache:'no-store', signal:AbortSignal.timeout(25000) })
-      const expected = new URL(path, location.href)
-      const actual = new URL(response.url)
-      if (!response.ok) return {httpStatus:response.status}
-      if (actual.origin !== origin || actual.pathname !== expected.pathname ||
-        [...expected.searchParams].some(([k,v]) => actual.searchParams.get(k) !== v)) return null
-      return response.json()
-    }))
-  }, {paths:queries(range), origin})
-  const data = await readWithVerification({
-    query:()=>{ status('读取经营概览和收支统计'); return query() },
-    guard, signal, confirm:()=>identify(false),
-  })
-  if (!isHome() || !data) throw new ReportError('罗盘已离开首页，请重新采集。')
-  const values = combine(data[0], data[1], range, shop)
+  async function request(path,parse) {
+    return readWithVerification({
+      query:async()=>{
+        const data=await page.evaluate(async ({path,origin,tradePage})=>{
+          if (location.origin!==origin || location.pathname!==tradePage) return null
+          const expected=new URL(path,location.href)
+          if (expected.origin!==origin) return null
+          const response=await fetch(path,{method:'GET',credentials:'same-origin',redirect:'error',
+            cache:'no-store',signal:AbortSignal.timeout(25000)})
+          if (!response.ok) return {httpStatus:response.status}
+          const actual=new URL(response.url)
+          if (actual.origin!==origin || actual.pathname!==expected.pathname ||
+              [...expected.searchParams].some(([key,value])=>actual.searchParams.getAll(key).length!==1 ||
+                actual.searchParams.get(key)!==value)) return null
+          return response.json()
+        },{path,origin,tradePage})
+        if (!isTrade()) throw new ReportError('罗盘已离开成交概览，请重新采集。')
+        return parse(data)
+      },
+      guard,signal,confirm:()=>identify(false),
+    })
+  }
+  status('读取成交概览指标配置')
+  const indicators=await request(configPath,configuredIndicators)
+  status('读取成交概览全部 '+indicators.length+' 项指标')
+  const values=await request(tradeQuery(range,indicators),body=>readCard(body,indicators,range,shopIds[shop]))
   // 再次用页面自身的身份响应核对同一店铺。不要使用抖店基础账号替代罗盘当前店铺。
   await identify(false)
   return { shop, ...values }
 }
 
-function createCompass(local = process.env.LOCALAPPDATA) {
+function createCompass(local = process.env.LOCALAPPDATA, browser) {
   const windows=shopWindows(async (shop,index)=>{
     const { chromium }=require('playwright-core')
     const profile=await dedicatedProfile(local,shop)
@@ -348,19 +285,19 @@ function createCompass(local = process.env.LOCALAPPDATA) {
         messages.set(shop, message)
         display()
       }
-      const close = () => windows.release(session)
+      const close = () => browser ? session?.close() : windows.release(session)
       try {
-        status('打开专用 Chrome')
+        status(browser ? '打开内置罗盘' : '打开专用 Chrome')
         running.throwIfAborted()
-        session=await windows.open(shop,index)
-        running.addEventListener('abort', close, { once:true })
+        session=browser ? await browser.open(shop,'compass',running) : await windows.open(shop,index)
+        if (!browser) running.addEventListener('abort', close, { once:true })
         running.throwIfAborted()
         status('核对店铺')
         return await readShop(session, shop, range, running, status, ready)
       } catch (error) {
         running.throwIfAborted()
-        const reason = error instanceof ReportError ? error.message :
-          session ? '首页读取中断，请检查网络和登录状态。' : '请确认已安装 Chrome 且该店的专用窗口未被占用。'
+        const reason = error instanceof ReportError ? error.message : browser ? '内置罗盘读取中断，请检查网络和登录状态。' :
+          session ? '成交概览读取中断，请检查网络和登录状态。' : '请确认已安装 Chrome 且该店的专用窗口未被占用。'
         throw new ReportError('店铺 ' + shop + ' ' + reason)
       } finally {
         running.removeEventListener('abort', close)
@@ -375,8 +312,8 @@ function createCompass(local = process.env.LOCALAPPDATA) {
       messages.set(shop, '已核对')
       display()
     }, windows.kept)
-    return { start:range.start, end:range.end, collectedAt:new Date().toISOString(), shops }
+    return { source, start:range.start, end:range.end, collectedAt:new Date().toISOString(), shops }
   }
 }
 
-module.exports = {configureShops,createCompass,checkedShop,shopIds,queries,readCard,combine,checkPeriod,dedicatedProfile,collectShops,readWithVerification,shopWindows}
+module.exports = {configureShops,createCompass,checkedShop,shopIds,configPath,tradeQuery,configuredIndicators,readCard,checkPeriod,dedicatedProfile,collectShops,readWithVerification,shopWindows}

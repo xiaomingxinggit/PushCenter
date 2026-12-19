@@ -45,7 +45,8 @@ export function webApi(actions: Actions) {
     const key = route && route[1] + ':' + route[2]
     const run = key && actions.get(key)
     if (!run) return reply(res,404,{error:'未知操作。'})
-    const preview = key === 'center:save-pictures' || key === 'center:prepare-dingtalk' || key === 'center:send-dingtalk'
+    const preview = key === 'center:save-pictures' || key === 'center:prepare-dingtalk' ||
+      key === 'center:send-dingtalk' || key === 'center:send-studio-group'
     let input: unknown
     try {
       input = await readBody(req,preview ? 16 * 1024 * 1024 : 64 * 1024)

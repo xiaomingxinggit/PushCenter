@@ -95,9 +95,6 @@
   .op-table thead tr th:first-child,.op-table tbody tr th {padding-left:4px}
   .op-table thead tr th:last-child,.op-table tbody tr td:last-child {padding-right:4px}
 }
-@media screen and (max-width:350px) {
-  .op-table [data-metric=gsv] th span {display:none}
-}
 @media print {
   .pc-edition {--pad:15px;box-shadow:none;print-color-adjust:exact;-webkit-print-color-adjust:exact}
   .edition-head {border-radius:0;padding-block:9px}

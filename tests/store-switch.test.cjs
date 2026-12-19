@@ -3,6 +3,26 @@ const assert = require('node:assert/strict')
 const { openShops } = require('../electron/collector/shop.cjs')
 const { enterFromDoudian } = require('../electron/collector/entry.cjs')
 
+test('千川普通加载过慢后再跳转登录，仍提示接管对应的页面',async t=>{
+  let now=100, step=0
+  t.mock.method(Date,'now',()=>now)
+  const prompts=[]
+  const page={
+    url:()=> 'https://qianchuan.jinritemai.com/'+(step===2?'login':'home?aavid=11'),
+    isClosed:()=>false,
+    locator:()=>({allTextContents:async()=>[]}),
+    evaluate:async()=>{
+      now+=5000
+      if (++step>=3) return {name:'示例官方旗舰店',account:'11'}
+      return null
+    },
+  }
+  await openShops(page,'performance',new AbortController().signal,(_text,waiting,target)=>{
+    if(waiting) prompts.push(target)
+  })
+  assert.deepEqual(prompts,[page])
+})
+
 test('千川普通慢加载不会误报需要登录或验证码', async t => {
   let now = 100
   t.mock.method(Date, 'now', () => now)

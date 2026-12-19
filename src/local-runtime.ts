@@ -49,6 +49,8 @@ function localRuntime(token: string): DesktopRuntime {
     contacts: () => call('center/contacts'),
     saveContact: contact => call('center/save-contact', contact),
     sendDingTalk: request => call('center/send-dingtalk', report(request)),
+    studioGroupStatus: date => call('center/studio-group-status', date),
+    sendStudioGroup: request => call('center/send-studio-group', report(request)),
     prepareDingTalk: request => call('center/prepare-dingtalk', report(request)),
     savePictures: request => call('center/save-pictures', report(request)),
     openPictures: folder => call('center/open-pictures',folder),

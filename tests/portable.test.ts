@@ -4,7 +4,7 @@ import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
 import { createRequire } from 'node:module'
-import { loadProfile, parseProfile, runtimePaths, installProfile, exportProfile } from '../electron/main/profile.ts'
+import { loadProfile, parseProfile, runtimePaths, installProfile, exportProfile, importProfile } from '../electron/main/profile.ts'
 import { shopLabels, shortStore } from '../src/center/shops.ts'
 import { stores, storeOf } from '../src/modules/host-performance/roi.ts'
 import { shopNames } from '../src/modules/operations/model.ts'
@@ -15,6 +15,59 @@ const shops=['云朵一店','云朵二店','云朵三店'].map((name,i)=>({
 }))
 const person={nickname:'小林',realName:'林测试',role:'运营经理',department:'测试公司-测试运营部'}
 const profile={version:1,shops,time:'08:55',contacts:[person]}
+
+test('导入后重启前新增的部门冲突不阻止启动，也不误选同名联系人',async t=>{
+  const dir=await mkdtemp(join(tmpdir(),'pc-profile-race-'))
+  t.after(()=>rm(dir,{recursive:true,force:true,maxRetries:5}))
+  const known={...person,department:'测试公司-另一组'}
+  const store=await LocalStore.open(dir)
+  try {
+    store.saveContact(known)
+    store.seedProfile(profile)
+    assert.deepEqual(store.contacts(),[known])
+    assert.deepEqual(store.dailySettings().contacts,[])
+    assert.equal(store.dailySettings().enabled,false)
+  } finally {store.close()}
+})
+
+test('迁移前核对本机已有联系人，部门冲突时仍可重启并重新导入',async t=>{
+  const dir=await mkdtemp(join(tmpdir(),'pc-contacts-'))
+  t.after(()=>rm(dir,{recursive:true,force:true,maxRetries:5}))
+  const source=join(dir,'迁移.private.json')
+  const known={...person,department:'测试公司-其他部门'}
+  const db=await LocalStore.open(dir)
+  try {
+    db.saveContact(known)
+    await writeFile(source,JSON.stringify(profile))
+    await assert.rejects(importProfile(dir,source),/部门/)
+    assert.equal(await loadProfile(dir),null)
+    assert.deepEqual(db.contacts(),[known])
+  } finally {db.close()}
+  await writeFile(source,JSON.stringify({...profile,contacts:[known]}))
+  assert.equal(await importProfile(dir,source),1)
+  const reopened=await LocalStore.open(dir)
+  try {
+    reopened.seedProfile((await loadProfile(dir))!)
+    assert.deepEqual(reopened.dailySettings().contacts,[known])
+    assert.equal(reopened.dailySettings().enabled,false)
+  } finally {reopened.close()}
+})
+
+test('桌面选择迁移文件时校验内容，不导入凭据、启用状态或覆盖已有配置',async t=>{
+  const base=await mkdtemp(join(tmpdir(),'pc-transfer-'))
+  t.after(()=>rm(base,{recursive:true,force:true,maxRetries:5}))
+  const source=join(base,'三店配置.private.json')
+  const target=join(base,'PushCenter')
+  await writeFile(source,JSON.stringify({...profile,enabled:true,cookie:'test'}))
+  await assert.rejects(importProfile(target,source),/版本/)
+  assert.equal(await loadProfile(target),null)
+  await writeFile(source,'\uFEFF'+JSON.stringify(profile))
+  assert.equal(await importProfile(target,source),1)
+  assert.deepEqual(await loadProfile(target),profile)
+  await writeFile(source,JSON.stringify({...profile,time:'09:30'}))
+  await assert.rejects(importProfile(target,source),/已有/)
+  assert.deepEqual(await loadProfile(target),profile)
+})
 
 test('独立数据根目录支持中文、空格和跨盘符，不依赖安装位置',()=>{
   const base=join(tmpdir(),'便携测试 外置盘')

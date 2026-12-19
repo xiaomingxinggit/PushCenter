@@ -17,6 +17,8 @@ export default defineConfig({
           build: {
             outDir: 'dist-electron/main',
             rolldownOptions: {
+              // Playwright 通过自己的 CommonJS 包路径解析驱动资源，保持为打包时的运行依赖。
+              external: ['playwright-core', 'react', 'react/jsx-runtime', 'react-dom/server'],
               output: { format: 'es', entryFileNames: 'index.js' },
             },
           },

@@ -45,6 +45,30 @@ static class ContactMatch {
         return Regex.IsMatch(name, @"\A(?:(?:主播业绩|抖店运营)[日周月]报_[0-9]{4}-[0-9]{2}-[0-9]{2}\.html|[日周月]报\.html|(?:直播间|抖店)-[日周月]报\.png)\z");
     }
 
+    public static bool StudioPicture(string name) {
+        return name == "直播间-日报.png";
+    }
+
+    public static bool AmbiguousGroup(string[] labels, string name) {
+        // 同名群人数可能变化，不能靠旧人数区分两个同名群。
+        return labels.Select(Normal).Count(text => text == name ||
+            text.StartsWith(name + "(", StringComparison.Ordinal)) > 1;
+    }
+
+    public static bool GroupCandidate(string label, string name, int members) {
+        // 搜索结果里的圆角徽标会被 OCR 合并到人数之后。只用卡片定位，
+        // 群名、企业和两个徽标在打开会话后还必须由原生标题栏逐项证实。
+        var prefix = name + "(" + members + ")";
+        var text = Normal(label);
+        if (!text.StartsWith(prefix, StringComparison.Ordinal)) return false;
+        return Regex.IsMatch(text.Substring(prefix.Length), @"\A(?:(?:内部群)?(?:保密)?|\((?!\d+\)).{1,16})\z");
+    }
+
+    public static bool GroupHeader(string title, string owner, string tags, string name, string organization) {
+        return title == name && Normal(owner) == "归属于" + Normal(organization)
+            && Normal(tags).TrimEnd(',') == "内部群,保密";
+    }
+
     public static bool ClipboardMatches(uint before, uint after, byte[] expected, byte[] actual) {
         return before != 0 && before == after && expected.SequenceEqual(actual);
     }

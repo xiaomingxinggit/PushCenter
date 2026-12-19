@@ -9,6 +9,33 @@ import './schedule.css'
 const identity = (p:Contact) => [p.nickname,p.realName,p.role,p.department].join('|')
 const explain = (e:unknown) => e instanceof Error ? clean(e.message) : '无法读取定时任务，请检查本机服务。'
 
+function Startup() {
+  const api=window.desktopRuntime?.browser
+  const [enabled,setEnabled]=useState<boolean|null>(null)
+  const [busy,setBusy]=useState(false)
+  const [error,setError]=useState('')
+  useEffect(()=>{
+    if (!api) return
+    void api.startup().then(setEnabled,reason=>setError(explain(reason)))
+  },[api])
+  async function toggle(value:boolean) {
+    if (!api || busy) return
+    setBusy(true)
+    setError('')
+    try {setEnabled(await api.setStartup(value))}
+    catch(reason) {setError(explain(reason))}
+    finally {setBusy(false)}
+  }
+  if (!api) return null
+  return <>
+    {enabled!==null && <label className="daily-autostart">
+      <input type="checkbox" checked={enabled} disabled={busy} onChange={e=>toggle(e.target.checked)}/>
+      登录 Windows 后自动运行
+    </label>}
+    {error && <p role="alert">{error}</p>}
+  </>
+}
+
 export function DailySchedule() {
   const api=window.desktopRuntime
   const launcher=useRef<HTMLButtonElement>(null)
@@ -119,8 +146,11 @@ export function DailySchedule() {
         <span>{clean(last.message)}</span>
         {last.phase==='uncertain' && <span>已确认提交 {last.submitted} / {last.total} 张</span>}
       </div>}
-      {active && next && <small>{beijingClock(next.prepareAt)} 开始采集，请保持本机服务运行、电脑解锁和账号在线。</small>}
+      {active && next && <small>{beijingClock(next.prepareAt)} 开始采集，{api.browser ?
+        '可关闭主窗口留在托盘。请保持电脑解锁，钉钉和三店账号在线。' :
+        '请保持本机服务运行、电脑解锁和账号在线。'}</small>}
     </>}
+    <Startup/>
     {warning && <p role="alert">{warning}</p>}
     <dialog ref={dialog} aria-labelledby="daily-settings" className="dispatch-modal daily-modal"
       onCancel={e=>{if(busy)e.preventDefault()}} onClose={()=>{setDraft(undefined);launcher.current?.focus()}}>
@@ -141,7 +171,9 @@ export function DailySchedule() {
           </label>)}
           {(!people.length||people.some(p=>!p.department)) && <p>请先在「钉钉推送」中保存联系人并补齐部门。</p>}
         </fieldset>
-        <p className="daily-note">可关闭网页。运行时请保持本机服务开启，电脑解锁，钉钉、千川和抖店已登录。</p>
+        <p className="daily-note">{api.browser ?
+          '关闭主窗口后，软件会留在托盘运行。请保持电脑解锁、钉钉和三店账号在线。从托盘完全退出会停止计时。' :
+          '可关闭网页。运行时请保持本机服务开启，电脑解锁，钉钉、千川和抖店已登录。'}</p>
         {draft.enabled && <p className="dispatch-summary">{draft.contacts.length} 位收件人，每天 {draft.contacts.length*2} 张图片</p>}
         {error && <p role="alert">{error}</p>}
         <div className="dispatch-actions">

@@ -103,7 +103,7 @@ export class PerformanceCollection {
     this.state = state
     this.waiting = false
     this.message = state === 'completed' ? '三店采集完成' :
-      '采集已停止，已完成 ' + this.view().completed + '/3 店，未完成的店铺仍使用已有的旧归档。请核对 Chrome 当前店铺。'
+      '采集已停止，已完成 ' + this.view().completed + '/3 店，未完成的店铺仍使用已有的旧归档。请核对登录店铺。'
     this.shop = ''
   }
 
@@ -112,7 +112,7 @@ export class PerformanceCollection {
     this.warning = ''
     this.waiting = false
     this.shop = ''
-    this.message = '正在连接 Chrome'
+    this.message = '正在打开千川采集页面'
     this.controller = new AbortController()
     this.finished = this.execute(task, this.controller.signal)
     return this.view()
@@ -152,7 +152,7 @@ export class PerformanceCollection {
       this.state = 'paused'
       this.waiting = false
       this.message = error instanceof Error && /[\u4e00-\u9fff]/.test(error.message)
-        ? clean(error.message) : '采集暂停，请检查 Chrome 连接和本地存储。'
+        ? clean(error.message) : '采集暂停，请检查浏览器连接和本地存储。'
     }
   }
 }

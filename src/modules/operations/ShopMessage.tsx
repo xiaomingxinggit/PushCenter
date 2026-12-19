@@ -4,7 +4,7 @@ import { BrandMark, renderDocument } from '../../center/html.tsx'
 import { money, shortStore, timeStamp } from '../host-performance/display.ts'
 import hostCss from '../host-performance/daily.css?raw'
 import { evaluateReport, titles, type Batch, type Report } from './model.ts'
-import { comparison, details, operating, percent, promotion, rates, salesDetails, span, type ShopStats } from './display.ts'
+import { comparison, details, operating, percent, promotion, rates, salesDetails, span, tradeNote, type ShopStats } from './display.ts'
 import css from './combined.css?raw'
 
 const weekday = new Intl.DateTimeFormat('zh-CN', { timeZone: 'Asia/Shanghai', weekday: 'short' })
@@ -43,7 +43,7 @@ function ComparisonTable({ title, shops, fields, changes }: Pick<Report, 'shops'
     </tr></thead>
     <tbody>{fields.map(([key, label, format]) =>
       <tr className={changes ? 'op-rate' : undefined} data-metric={key} key={key}>
-        <th scope="row">{key === 'gsv' ? <>净销售额<span> GSV</span></> : label}</th>
+        <th scope="row">{label}</th>
         {shops.map(row => <td key={row.shop}>
           {format(row.values[key])}
           {changes && <Change row={row} name={key} />}
@@ -57,19 +57,18 @@ const costs = rates.map(([key, label]) => [key, label, percent] as const)
 
 export function Operations({ report }: { report: Report }) {
   const { shops } = report
-  return <article id="op-page" aria-label="运营汇总" className="pc-report op-page">
+  return <article id="op-page" data-source={report.source} aria-label="运营汇总" className="pc-report op-page">
     <Sales shops={shops} />
     <div className="op-comparison">
-      <ComparisonTable title="经营概览" shops={shops} fields={trade} />
-      <ComparisonTable title="收支统计" shops={shops} fields={costs} changes />
+      <ComparisonTable title="成交概览" shops={shops} fields={trade} />
+      <ComparisonTable title="退款与费比" shops={shops} fields={costs} changes />
       <ComparisonTable title="推广回报" shops={shops} fields={promotion} />
     </div>
     <footer className="pc-footer">
-      <p>金额单位为元，箭头表示较上期变化。净成交单扣除 1 小时内退款单。</p>
-      <p>退款按支付时间统计，退款率为实退金额除以实付金额。</p>
-      <p>两项费比均剔除退款。净销售额 GSV 为 GMV 减成交退款。</p>
-      <p>退前 ROI = GMV ÷ 推广费，退后 ROI = GSV ÷ 推广费。</p>
-      <div><span>PushCenter</span><span>抖音电商罗盘</span><span>采集于 {timeStamp(report.collectedAt)}</span></div>
+      <p>金额单位为元，箭头表示较上期变化。退款按支付时间统计。</p>
+      <p>{tradeNote}</p>
+      <p>退前 ROI = 成交金额 ÷ 投放消耗，退后 ROI = 净成交金额 ÷ 投放消耗。</p>
+      <div><span>PushCenter</span><span>罗盘 全店成交分析 成交概览</span><span>采集于 {timeStamp(report.collectedAt)}</span></div>
     </footer>
   </article>
 }
@@ -98,9 +97,9 @@ export function shopDocument(batch:Batch, period:Period): {status:'ready'; repor
       <EditionHeader title={title} report={report} day={period === 'day'} />
       <Operations report={report} />
     </main>)
-  const text = [title + '  ' + span(report), '金额单位为元，退款率按支付时间，两项费比均剔除退款。',operationText(report)].join('\n')
+  const text = [title + '  ' + span(report), '全店成交分析 成交概览  金额单位为元，退款按支付时间统计。',tradeNote,operationText(report)].join('\n')
   return { status:'ready', report, draft:{
     status:'ready', html, images:[{kind:'shop',html}], text, filename:title + '_' + report.start + '.html',
-    message:span(report) + '，按三家店铺分别展示全店经营和收支数据。',
+    message:span(report) + '，按三家店铺分别展示全店成交概览。',
   } }
 }

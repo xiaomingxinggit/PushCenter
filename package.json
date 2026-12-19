@@ -1,6 +1,6 @@
 {
   "name": "push-center",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "private": true,
   "description": "PushCenter 推送中心，支持三店采集、排班业绩核算与钉钉日报推送",
   "type": "module",
@@ -26,7 +26,9 @@
     "build:desktop": "npm run typecheck && node scripts/build-native.mjs && vite build --config vite.desktop.config.ts && electron-builder --publish never",
     "preview:web": "node --experimental-strip-types web/start.ts",
     "typecheck": "tsc --noEmit",
-    "test:ui": "node --experimental-strip-types tests/dashboard.mjs"
+    "test:ui": "node --experimental-strip-types tests/dashboard.mjs",
+    "test:desktop": "node tests/desktop.mjs",
+    "test:portable": "node tests/portable-launch.mjs"
   },
   "dependencies": {
     "@e965/xlsx": "0.20.3",

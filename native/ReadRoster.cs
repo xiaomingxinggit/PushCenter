@@ -185,8 +185,9 @@ static partial class ReadRoster {
         Key(main, 0x11, 0x10, 0x46); // Ctrl+Shift+F
         Thread.Sleep(650);
         IntPtr panel = GetForegroundWindow();
+        if (panel == main || Pid(panel) != mainPid) throw new Exception("未识别到钉钉搜索浮层，已停止。");
         var labels = Labels(panel, 220);
-        if (panel == main || !labels.Any(l => l.Text.Contains("聊天记录")) || !labels.Any(l => l.Text.Contains("文档")))
+        if (!labels.Any(l => l.Text.Contains("聊天记录")) || !labels.Any(l => l.Text.Contains("文档")))
             throw new Exception("未识别到钉钉全局搜索，请确认已登录且搜索面板没有被遮挡。");
         Key(panel, 0x11, 0x41);
         Type(panel, term);
@@ -281,6 +282,9 @@ static partial class ReadRoster {
             SetProcessDpiAwarenessContext(new IntPtr(-4));
             if (args.Length == 3 && (args[0] == "contact" || args[0] == "send-picture"))
                 return PrepareContact(args[1], args[2], args[0] == "send-picture");
+            if (args.Length == 1 && args[0] == "check-studio-group") return StudioGroup(null);
+            if (args.Length == 3 && args[0] == "send-studio-group" && ContactMatch.StudioPicture(args[2]))
+                return StudioGroup(ReportFile(args[1], args[2]));
             string folder = Path.Combine(Path.GetTempPath(), "PushCenter", "roster");
             Directory.CreateDirectory(folder);
             if (args.Length != 1 || !Regex.IsMatch(args[0], @"^roster-[0-9a-f]{32}\.xlsx$"))

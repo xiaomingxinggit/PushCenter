@@ -23,12 +23,13 @@ export const rates = [
 ] as const
 
 export const salesDetails = [
-  ['refund', '成交退款', money], ['gsv', '净销售额 GSV', money],
+  ['refund', '成交退款', money], ['gsv', '净成交金额', money],
 ] as const
 
 export const promotion = [
-  ['ad', '推广费', money],
+  ['ad', '投放消耗', money],
   ['roi', '退前 ROI', ratio], ['afterRoi', '退后 ROI', ratio],
 ] as const
 
 export const details = [...salesDetails, ...promotion] as const
+export const tradeNote = '净成交金额取罗盘原值，投放消耗按店铺绑定统计，两项费比均为剔除退款后的店铺绑定费比。'

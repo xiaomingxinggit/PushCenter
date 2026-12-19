@@ -1,5 +1,5 @@
 // 只检查钉钉身份栏、输入框和发送控件，不读取聊天记录。复制模式不会发送。
-// 仅 send-picture 在单聊、空草稿、图片和剪贴板均通过核验后提交一次。
+// 单聊和主播日报群聊共用空草稿、图片、剪贴板和发送按钮核验。
 using System;
 using System.Runtime.InteropServices;
 using System.IO;
@@ -38,14 +38,15 @@ static partial class ReadRoster {
         } catch (ElementNotAvailableException) { return false; }
     }
 
-    static bool StableChat(string nickname, string realName, string role) {
-        if (!ChatMatches(nickname, realName, role)) return false;
+    static bool StableChat(Func<bool> matches) {
+        if (!matches()) return false;
         Thread.Sleep(280);
-        return ChatMatches(nickname, realName, role);
+        return matches();
     }
 
     static void LocateContact(string nickname, string realName, string role) {
-        if (StableChat(nickname, realName, role)) return;
+        Func<bool> verified = () => ChatMatches(nickname, realName, role);
+        if (StableChat(verified)) return;
         engine = OcrEngine.TryCreateFromLanguage(new Language("zh-CN"));
         if (engine == null) throw new Exception("请先安装 Windows 简体中文 OCR 语言包。");
         IntPtr panel = SearchPanel(realName);
@@ -71,7 +72,7 @@ static partial class ReadRoster {
                 Click(panel, matches[0].Center);
                 for (int j = 0; j < 12; j++) {
                     Thread.Sleep(320);
-                    if (GetForegroundWindow() == main && StableChat(nickname, realName, role)) return;
+                    if (GetForegroundWindow() == main && StableChat(verified)) return;
                 }
                 throw new Exception("未能核对单聊昵称、姓名、职务和部门，未复制附件。");
             }
@@ -92,12 +93,17 @@ static partial class ReadRoster {
         } finally { image.UnlockBits(data); }
     }
 
-    static int PrepareContact(string id, string filename, bool submit) {
-        if (!Regex.IsMatch(id, @"^[0-9a-f]{32}$") || !ContactMatch.Attachment(filename))
+    static string ReportFile(string id, string filename) {
+        if (!Regex.IsMatch(id, @"\A[0-9a-f]{32}\z") || !ContactMatch.Attachment(filename))
             throw new Exception("附件名称无效。");
-        if (submit && !filename.EndsWith(".png", StringComparison.Ordinal)) throw new Exception("仅支持直接发送图片。");
         var file = Path.Combine(Path.GetTempPath(), "PushCenter", "reports", id, filename);
         if (!File.Exists(file)) throw new Exception("未找到准备推送的报告。");
+        return file;
+    }
+
+    static int PrepareContact(string id, string filename, bool submit) {
+        var file = ReportFile(id, filename);
+        if (submit && !filename.EndsWith(".png", StringComparison.Ordinal)) throw new Exception("仅支持直接发送图片。");
         Console.InputEncoding = new UTF8Encoding(false);
         var nickname = ContactValue();
         var realName = ContactValue();
@@ -108,16 +114,20 @@ static partial class ReadRoster {
         if (submit && department.Length == 0) throw new Exception("直接发送图片前请补充完整部门。");
         Launch();
         LocateContact(nickname, realName, role);
+        return PrepareFile(file, submit, () => ChatMatches(nickname, realName, role));
+    }
+
+    static int PrepareFile(string file, bool submit, Func<bool> matches) {
         Check(main);
-        if (submit) FocusEmptyEditor(nickname, realName, role);
+        if (submit) FocusEmptyEditor(matches);
         bool copied = false;
         uint clipboard = 0;
         var worker = new Thread(() => {
             try {
-                if (filename.EndsWith(".png", StringComparison.Ordinal)) {
+                if (file.EndsWith(".png", StringComparison.Ordinal)) {
                     using (var image = System.Drawing.Image.FromFile(file))
                     using (var copy = new System.Drawing.Bitmap(image)) {
-                        if (image.Width != 1320 || !ChatMatches(nickname, realName, role)) return;
+                        if (image.Width != 1320 || !matches()) return;
                         System.Windows.Forms.Clipboard.SetImage(copy);
                         if (submit) {
                             clipboard = GetClipboardSequenceNumber();
@@ -134,7 +144,7 @@ static partial class ReadRoster {
                 } else {
                     var files = new StringCollection();
                     files.Add(file);
-                    if (!ChatMatches(nickname, realName, role)) return;
+                    if (!matches()) return;
                     System.Windows.Forms.Clipboard.SetFileDropList(files);
                 }
                 copied = true;
@@ -144,7 +154,7 @@ static partial class ReadRoster {
         worker.Start();
         worker.Join();
         if (!copied) throw new Exception("附件未复制，请检查前台窗口和剪贴板。");
-        if (submit) SubmitPicture(nickname, realName, role, clipboard);
+        if (submit) SubmitPicture(matches, clipboard);
         else Console.WriteLine("ATTACHMENT_READY");
         return 0;
     }

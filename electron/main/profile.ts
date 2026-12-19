@@ -1,5 +1,6 @@
 import { createRequire } from 'node:module'
-import { readFile, writeFile } from 'node:fs/promises'
+import { existsSync } from 'node:fs'
+import { mkdir, readFile, stat, writeFile } from 'node:fs/promises'
 import { homedir } from 'node:os'
 import { isAbsolute, join, relative, resolve, sep } from 'node:path'
 import { DatabaseSync } from 'node:sqlite'
@@ -59,15 +60,56 @@ export function parseProfile(input:unknown):Profile {
   return {version,shops,time,contacts:people.length ? registeredContacts(people,people) : []}
 }
 
-export async function loadProfile(dir:string) {
+async function readProfile(file:string) {
   let raw:string
-  try { raw=await readFile(join(dir,'profile.local.json'),'utf8') }
+  try {
+    const info=await stat(file)
+    if (!info.isFile() || info.size>256*1024) throw new Error('请选择有效的三店配置文件。')
+    raw=await readFile(file,'utf8')
+  }
   catch(error) { if ((error as NodeJS.ErrnoException).code==='ENOENT') return null; throw error }
   if (raw.length>65536) throw new Error('本机配置过大。')
   let data:unknown
   try { data=JSON.parse(raw.replace(/^\uFEFF/,'')) }
   catch { throw new Error('无法读取 profile.local.json，请确认是 UTF-8 JSON 文件。') }
   return parseProfile(data)
+}
+
+export function loadProfile(dir:string) {
+  return readProfile(join(dir,'profile.local.json'))
+}
+
+export function transferableContacts(incoming:Contact[],saved:Contact[]) {
+  return incoming.filter(p=>!saved.some(c=>c.nickname===p.nickname && c.realName===p.realName &&
+    c.role===p.role && c.department && c.department!==p.department))
+}
+
+function savedContacts(db:DatabaseSync) {
+  return db.prepare('SELECT nickname,realName,role,department FROM contacts').all().map(parseContact)
+}
+
+export async function importProfile(directory:string,file:string) {
+  const profile=await readProfile(file)
+  if (!profile) throw new Error('未找到迁移配置。')
+  await mkdir(directory,{recursive:true})
+  const database=join(directory,'pushcenter.sqlite')
+  if (profile.contacts.length && existsSync(database)) {
+    const db=new DatabaseSync(database,{readOnly:true})
+    try {
+      // 未升级的旧数据库没有部门列，新设备也可能尚未创建联系人表。
+      if (db.prepare('PRAGMA table_info(contacts)').all().some(col=>col.name==='department') &&
+          transferableContacts(profile.contacts,savedContacts(db)).length!==profile.contacts.length) {
+        throw new Error('迁移联系人与本机记录的部门不一致。请核对配置中的部门后重新导入。')
+      }
+    } finally { db.close() }
+  }
+  try {
+    await writeFile(join(directory,'profile.local.json'),JSON.stringify(profile,null,2)+'\n',{mode:0o600,flag:'wx'})
+  } catch(error) {
+    if ((error as NodeJS.ErrnoException).code==='EEXIST') throw new Error('本机已有三店配置，未覆盖。')
+    throw error
+  }
+  return profile.contacts.length
 }
 
 // 运行进程启动时安装同一份三店映射，先于 SQLite 读取、采集和后台报表渲染。
@@ -87,8 +129,7 @@ export async function exportProfile(directory:string,out:string) {
   try {
     const row=db.prepare("SELECT value FROM state WHERE key='daily'").get()
     const daily=row ? JSON.parse(String(row.value)) : {time:profile.time,contacts:[]}
-    const saved=db.prepare('SELECT nickname,realName,role,department FROM contacts').all().map(parseContact)
-    const contacts=daily.contacts.length ? registeredContacts(daily.contacts,saved) : []
+    const contacts=daily.contacts.length ? registeredContacts(daily.contacts,savedContacts(db)) : []
     const result=parseProfile({version:1,shops:profile.shops,time:daily.time,contacts})
     await writeFile(out,JSON.stringify(result,null,2)+'\n',{mode:0o600,flag:'wx'})
     return contacts.length

@@ -1,6 +1,7 @@
 const { test } = require('node:test')
 const assert = require('node:assert/strict')
-const { shopIds, checkedShop, queries, readCard, combine, checkPeriod } = require('../electron/collector/compass.cjs')
+const { shopIds, checkedShop, configPath, tradeQuery, configuredIndicators, readCard, checkPeriod } = require('../electron/collector/compass.cjs')
+const {config,card,indicators}=require('./trade-fixture.cjs')
 
 test('专用窗口的罗盘店名和编号必须一致', () => {
   const [name, other] = Object.keys(shopIds)
@@ -9,31 +10,52 @@ test('专用窗口的罗盘店名和编号必须一致', () => {
   assert.throws(() => checkedShop({...shop,account_id:shopIds[other]}), /店铺/)
 })
 
-test('同一天全店两条只读查询，不附带动态参数，含指定的剔除退款费比', () => {
-  const [a,b] = queries({ start:'2026-02-01', end:'2026-02-02' }).map(path => new URL(path,'https://compass.jinritemai.com'))
-  for (const url of [a,b]) {
-    assert.equal(url.searchParams.get('operate_type'), '0')
-    assert.equal(url.searchParams.get('begin_date'), '2026/02/01 00:00:00')
-    assert.equal(url.searchParams.get('end_date'), '2026/02/02 00:00:00')
-    assert.equal(url.searchParams.get('date_type'), '999')
-    assert.equal(url.searchParams.has('token'), false)
-  }
-  assert.ok(a.searchParams.get('index_selected').split(',').includes('pay_cnt'))
-  assert.ok(a.searchParams.get('index_selected').split(',').includes('per_usr_pay_amt'))
-  assert.equal(b.searchParams.get('select_ad_expense_ratio'),'ad_costed_expense_ratio_without_refund,overall_ad_costed_expense_ratio_without_refund')
+test('仅查询全店成交概览，忽略展示勾选并请求全部指标，日期和终端等筛选固定', () => {
+  assert.equal(configPath,'/compass_api/config_center/shop/index_config?scene_identity=trade_shop_trade_overview')
+  const fields=configuredIndicators(config())
+  assert.equal(fields.length,58)
+  assert.deepEqual(fields,indicators)
+  const url=new URL(tradeQuery({start:'2026-02-01',end:'2026-02-02'},fields),'https://compass.jinritemai.com')
+  assert.equal(url.pathname,'/compass_api/shop/common/trade/core_index_v3')
+  assert.deepEqual(Object.fromEntries(url.searchParams),{
+    begin_date:'2026/02/01 00:00:00',end_date:'2026/02/02 00:00:00',date_type:'999',activity_id:'',is_activity:'false',
+    operate_type:'0',content_type:'0',traffic_channel:'1',terminal_code:'all',index_selected:indicators.map(m=>m.key).join(','),
+  })
 })
 
-test('指标按分、比例、单量识别，上期和 0 保留，未出数不补零', () => {
-  const cell = (unit,value) => ({index_value:{value:{unit,value},last_value:{unit,value}}})
-  const fields = {gmv:3,rate:4,count:5,missing:3}
-  const row = {gmv:cell(3,1234),rate:cell(4,0.104),count:cell(5,0),missing:cell(6)}
-  const input = {st:0, data:{module_data:{homepage_core_index:{compass_general_multi_index_card_value:{data:[row]}}}}}
-  const output = readCard(input,fields)
-  assert.deepEqual(output.current,{gmv:12.34,rate:.104,count:0,missing:null})
-  assert.deepEqual(output.previous,output.current)
-  assert.throws(() => readCard({...input,st:2},fields),/罗盘/)
-  assert.throws(() => readCard(input,{...fields,absent:5}),/缺少/)
-  assert.throws(() => readCard(input,{...fields,rate:3}),/单位/)
+test('每次按店解析多级指标配置，去重、排除不可选项，缺失配置不退回首页',()=>{
+  const body=config()
+  const items=body.data.index_group_list[0].index_group_list[0].index_list
+  const added={index_code:'future_price',index_unit:'price',index_name:'新指标',is_selected:false}
+  items.push(added,{...added},{...added,index_code:'not_available',disabled:true})
+  const fields=configuredIndicators(body)
+  assert.equal(fields.length,59)
+  assert.deepEqual(fields.find(v=>v.key==='future_price'),{key:'future_price',unit:'price',group:'交易指标',label:'新指标'})
+  assert.throws(()=>configuredIndicators({st:0,data:{selected_index_list:['income_amt']}}),/配置/)
+  items.push({...added,index_code:'bad,ad_cost'})
+  assert.throws(()=>configuredIndicators(body),/配置/)
+})
+
+test('成交概览逐项校验，保留上期、零值、空值和带小数的效率，禁止部分响应落库', () => {
+  const input=card()
+  const row=input.data.module_data.homepage_core_index.compass_general_multi_index_card_value.data[0]
+  row.gpm.index_value.value={unit:3}
+  const output=readCard(input,indicators)
+  assert.equal(Object.keys(output.current).length,58)
+  assert.equal(output.current.ad_cost,3)
+  assert.equal(output.current.ad_costed_amt,1)
+  assert.equal(output.current.gpm,null)
+  assert.equal(output.previous.gpm,0)
+  assert.equal(output.current.ad_cost_efficiency_ratio_without_refund,2.75)
+  assert.equal(output.current.refund_amt_rate,.1)
+  row.pay_cnt.index_value.value.value=1.2
+  assert.throws(()=>readCard(input,indicators),/单位|数值/)
+  row.pay_cnt.index_value.value.value=1
+  row.ad_cost.index_value.value.unit=4
+  assert.throws(()=>readCard(input,indicators),/单位/)
+  row.ad_cost.index_value.value.unit=3
+  delete row.product_show_cnt
+  assert.throws(()=>readCard(input,indicators),/缺少/)
 })
 
 test('每店独立使用本机专用 Chrome 资料，缺少旧资料时使用 PushCenter 目录', async () => {
@@ -72,17 +94,16 @@ test('独立采集并行执行，保持店铺顺序，任一店失败时释放�
   assert.equal(controller.signal.aborted,false)
 })
 
-test('查询日期与回显日期要匹配，上期指标不一致也禁止保存', () => {
+test('查询日期、店铺和范围与成交概览回显必须匹配', () => {
   const range={start:'2026-05-01',end:'2026-05-02'}
   checkPeriod({begin_date:'2026/05/01 00:00:00',end_date:'2026-05-02'},range)
   assert.throws(()=>checkPeriod({begin_date:'2026/05/02 00:00:00'},range),/日期/)
-  const rows = (prior) => new Proxy({}, {get:(_,key) => {
-    const unit=key.includes('ratio')||key.endsWith('rate')?4:key.includes('cnt')?5:3
-    return {index_value:{value:{value:100,unit},last_value:{value:prior,unit}}}
-  }})
-  const body = n => ({st:0,data:{module_data:{homepage_core_index:{compass_general_multi_index_card_value:{data:[rows(n)]}}}}})
-  assert.throws(()=>combine(body(32),body(64)),/上期/)
-  assert.equal(combine(body(32),body(32)).previous.income_amt,.32)
+  const input=card()
+  input.data.shop_id='unknown'
+  assert.throws(()=>readCard(input,indicators,range,Object.keys(shopIds)[0]),/店铺/)
+  delete input.data.shop_id
+  input.data.module_data.homepage_core_index.content_type=1
+  assert.throws(()=>readCard(input,indicators,range),/筛选/)
 })
 
 test('罗盘日期校验失败单独提示，诊断中不展示网页返回的任意文本', () => {

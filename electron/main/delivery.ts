@@ -1,10 +1,10 @@
 import { randomUUID } from 'node:crypto'
 import { mkdir, rm, rmdir, writeFile } from 'node:fs/promises'
 import { join, resolve } from 'node:path'
-import type { Contact, Delivery, Preview, PictureBatch, BatchResult } from '../../src/runtime.ts'
+import type { Contact, Delivery, Preview, PictureBatch, BatchResult, StudioGroup } from '../../src/runtime.ts'
 import { clean, intervalLabel, rangeFor, titles, validDay, type Period } from '../../src/center/common.ts'
 import { attachmentName, type Picture, type Scope } from '../../src/center/attachments.ts'
-import { shopNames } from '../../src/modules/operations/model.ts'
+import { shopNames, tradeSource } from '../../src/modules/operations/model.ts'
 
 type Selection = { date: string; period: Period; kind: Scope }
 type Locate = (id: string, name: string, contact: Contact) => Promise<void>
@@ -23,6 +23,9 @@ function checkDocument(html: string, title: string, interval: string, kind: Scop
   const ops = body.includes('<article id="op-page"')
   const hosts = body.includes('class="pc-section pc-people"') && body.includes('class="pc-person"')
   if (ops !== (kind !== 'studio') || hosts !== (kind !== 'shop')) throw bad
+  if (ops && !body.includes('<article id="op-page" data-source="'+tradeSource+'"')) {
+    throw new Error('请用全店成交分析的成交概览重新生成报告。')
+  }
   if (ops && (body.split('class="op-store"').length !== 4 || ['refundRate', 'adRate', 'totalRate'].some(key =>
     body.split('class="op-rate" data-metric="' + key + '"').length !== 2) ||
     !body.includes(interval.replaceAll('-', '.')) || shopNames.some(shop => !body.includes('<h2>' + shop + '</h2>')))) throw bad
@@ -81,6 +84,53 @@ export function parseContact(raw: unknown): Contact {
     throw new Error('部门请填写钉钉单聊标题下的完整组织路径，用短横线连接。')
   }
   return department ? { nickname, realName, role, department } : { nickname, realName, role }
+}
+
+export function parseStudioGroup(raw:unknown):StudioGroup {
+  const {name,organization,members}=(raw ?? {}) as StudioGroup
+  if (typeof name!=='string' || !/^[\p{L}\p{N}]{2,24}$/u.test(name) ||
+    typeof organization!=='string' || !/^[\p{L}\p{N}（）()_-]{2,80}$/u.test(organization) ||
+    !Number.isInteger(members) || members<2 || members>100000) {
+    throw new Error('请核对钉钉群名、所属企业和群人数。')
+  }
+  return {name,organization,members}
+}
+
+// 人数变化或页面重载不允许自动重发。
+export const studioGroupKey=(date:string,group:StudioGroup)=>
+  ['studio-group',date,group.organization.replaceAll('（','(').replaceAll('）',')'),group.name].join(':')
+
+// 单次群任务独立于定时计划。只允许主播日报原稿，不能夹带单聊、运营图片或 HTML。
+export async function sendStudioGroup(root:string, raw:unknown, saved:StudioGroup|null, capture:Capture,
+  submit:(key:string,group:StudioGroup,file:{id:string;filename:string})=>Promise<void>):Promise<BatchResult> {
+  const report=parsePreview(raw)
+  const request=raw as {group:StudioGroup}
+  const group=parseStudioGroup(request.group)
+  if (!saved || saved.name!==group.name || saved.organization!==group.organization || saved.members!==group.members) {
+    throw new Error('主播日报群资料已变化，请重新核对。')
+  }
+  if (report.kind!=='studio' || report.period!=='day' || report.images[0].html.includes('class="pc-warning"') ||
+    'contacts' in request || 'contact' in request || 'formats' in request || 'format' in request) {
+    throw new Error('群聊仅支持无数据警告的独立主播业绩日报。')
+  }
+  const html=report.images[0].html
+  const body=html.slice(html.indexOf('<body>'))
+  const heading='<time dateTime="'+report.date+'">'+report.date.replaceAll('-','.')+'<span>'
+  if (body.match(/<time\b/gi)?.length!==1 || !body.includes(heading)) {
+    throw new Error('主播日报正文日期与推送日期不符，请重新生成。')
+  }
+  const id=randomUUID().replaceAll('-','')
+  const directory=join(root,id)
+  await mkdir(root,{recursive:true})
+  await mkdir(directory,{mode:0o700})
+  try {
+    const filename=attachmentName(report.name,'studio')
+    await writeFile(join(directory,filename),await capture(html),{flag:'wx',mode:0o600})
+    await submit(studioGroupKey(report.date,group),group,{id,filename})
+    return {submitted:1}
+  } finally {
+    await rm(directory,{recursive:true,force:true,maxRetries:2}).catch(()=>undefined)
+  }
 }
 
 export async function savePictures(directory: string, schedule: string, raw: unknown, capture: Capture) {
