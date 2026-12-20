@@ -229,8 +229,9 @@ function livePage({ action, names, switched, preferred, opened, account }) {
     if (control) return click(control, 'opened');
 }
 
-async function openPlan({ page, account, verify, signal }, names, beforeClick) {
+async function openPlan({ page, account, verify, signal, activity }, names, beforeClick) {
     signal?.throwIfAborted();
+    activity?.(page, '正在打开直播计划列表');
     await page.bringToFront();
     await verify(page);
     const current = new URL(page.url());
@@ -268,9 +269,9 @@ async function openPlan({ page, account, verify, signal }, names, beforeClick) {
     throw new ReportError('未确认乘方列表中的直播计划');
 }
 
-async function waitDetail({ account, signal, verify, page: mainPage, attachPage }, getPage, names, target) {
+async function waitDetail({ account, signal, verify, page: mainPage, attachPage, activity }, getPage, names, target) {
     const deadline = Date.now() + 12000;
-    let attached = mainPage;
+    let attached;
     while (Date.now() < deadline) {
         signal?.throwIfAborted();
         const page = getPage();
@@ -281,8 +282,11 @@ async function waitDetail({ account, signal, verify, page: mainPage, attachPage 
             target.planId ??= scope.planId;
             if (scope.planId !== target.planId) throw new ReportError('千川直播计划已切换');
             if (page !== attached) {
-                attachPage?.(page);
-                await prepareReportPage(page);
+                activity?.(page, '正在核对直播计划详情');
+                if (page !== mainPage) {
+                    attachPage?.(page);
+                    await prepareReportPage(page);
+                }
                 attached = page;
             }
         }
@@ -339,27 +343,32 @@ async function ensureTemplate(records, scope, verifyDetail, trigger, progress) {
     }
 }
 
-async function fetchDays({ startDate, endDate }, template, verifyDetail, progress) {
+async function fetchDays({ startDate, endDate }, template, verifyDetail, progress, activity) {
     const dates = [];
     for (let stamp = Date.parse(startDate); stamp <= Date.parse(endDate); stamp += 86400000) {
         dates.push(new Date(stamp).toISOString().slice(0, 10));
     }
     let completed = 0;
+    const report = message => activity?.(message, { http: true, completed, total: dates.length, unit: '天' });
     async function fetchDay(date) {
         const { record, startKeys, endKeys } = template;
         const body = { ...record.body };
         for (const key of startKeys) body[key] = date + ' 00:00:00';
         for (const key of endKeys) body[key] = date + ' 23:59:59';
         await verifyDetail();
+        report('正在读取直播小时明细');
         let result = await record.replay(body);
         await verifyDetail();
         if (result.status === 0 || result.status >= 500) {
+            report('正在重试直播小时明细');
             result = await record.replay(body);
             await verifyDetail();
         }
         const rows = hourlyRows(result, date);
         if (!rows) throw new ReportError(date + ' 未返回有效的直播小时明细（HTTP ' + (result.status || '无响应') + '）');
-        progress('直播业绩 ' + (++completed) + '/' + dates.length + ' 天');
+        completed++;
+        report('已核对直播小时明细');
+        progress('直播业绩 ' + completed + '/' + dates.length + ' 天');
         return rows;
     }
     // 两条读取通道共用日期队列。任一路出错后不再领取新日期，等在途请求结束后再释放标签页。
@@ -381,9 +390,17 @@ async function collectPerformance(ctx) {
     const { page, account, shop, job, verify, signal, stageState = {}, progress = () => {} } = ctx;
     const names = [shop, shopName(shop, 'performance')];
     let popup, closing, unwatch;
-    let observer = observe(page, account, signal, ctx.log);
+    let readingDays = false;
+    const onTrend = ctx.activity && ((target, record) => {
+        if (readingDays) return;
+        const scope = detailScope(record.pageUrl, account);
+        if (scope && nativeTemplate(record, scope)) ctx.activity(target, '正在读取直播小时统计', { http: true });
+    });
+    let observer = observe(page, account, signal, ctx.log, onTrend);
     const blankPopups = new Map();
     function closePopup() {
+        // 桌面任务由 ShopBrowser 统一收尾，避免先销毁正在前台查看的计划详情。
+        if (ctx.embedded) return;
         if (popup && !popup.isClosed() && !closing) {
             ctx.log?.('detail_close');
             closing = popup.close().catch(() => {});
@@ -396,7 +413,7 @@ async function collectPerformance(ctx) {
             popup = child;
             unwatch = watchPage(popup, 'detail', ctx.log, () => Boolean(signal?.aborted));
             observer.dispose();
-            observer = observe(child, account, signal, ctx.log);
+            observer = observe(child, account, signal, ctx.log, onTrend);
             signal?.addEventListener('abort', closePopup, { once: true });
         };
         if (child.url() === 'about:blank') {
@@ -431,8 +448,12 @@ async function collectPerformance(ctx) {
             signal?.throwIfAborted();
         }
         const trigger = (preferred, opened) => detail.evaluate(livePage, { action: 'trigger', names, preferred, opened });
+        const activity = ctx.activity?.bind(null, detail);
+        activity?.('正在等待直播小时统计');
         const template = await ensureTemplate(observer.records, scope, verifyDetail, trigger, progress);
-        const data = await fetchDays(job, template, verifyDetail, progress);
+        readingDays = true;
+        activity?.('已核对直播小时统计', { http: true });
+        const data = await fetchDays(job, template, verifyDetail, progress, activity);
         await verifyDetail();
         return data;
     } finally {

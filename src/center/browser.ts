@@ -1,9 +1,16 @@
 export type ShopSite = 'shop' | 'compass'
-export type TaskSource = 'compass' | 'live'
+export type TaskSource = 'compass' | 'live' | 'video'
+export type TaskActivity = {message:string; completed?:number; total?:number; unit?:string; http?:boolean}
 export type ShopTab = {
+  activity?:TaskActivity
   id:number
   shop:string
   source:TaskSource | 'manual'
+  general:boolean
+  title:string
+  url:string
+  revision:number
+  zoom:number
   host:string
   waiting:boolean
   loading:boolean
@@ -14,7 +21,10 @@ export type ShopTab = {
 export type BrowserState = { configured:boolean; active?:number; tabs:ShopTab[] }
 export type BrowserCommand =
   | {type:'overview'}
+  | {type:'follow';id?:number}
   | {type:'open'; shop:string; site:ShopSite}
+  | {type:'navigate'; url:string; id?:number}
+  | {type:'zoom'; id:number; factor:number}
   | {type:'select'|'close'|'reload'|'back'|'forward'|'focus'; id:number}
 export type ViewBounds = { x:number; y:number; width:number; height:number }
 
@@ -22,7 +32,8 @@ export interface ShopBrowserRuntime {
   state(): Promise<BrowserState>
   command(request:BrowserCommand): Promise<BrowserState>
   place(bounds:ViewBounds|null): Promise<void>
-  onChange(callback:(reveal:boolean)=>void): ()=>void
+  onAddressFocus(callback:()=>void): ()=>void
+  onChange(callback:(reveal:boolean, waiting:boolean)=>void): ()=>void
   importProfile(): Promise<boolean>
   exportProfile(): Promise<boolean>
   startup(): Promise<boolean|null>

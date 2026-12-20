@@ -1,11 +1,11 @@
 import type { Draft } from '../../center/catalog.ts'
-import type { Period } from '../../center/common.ts'
+import type { Period, Range } from '../../center/common.ts'
 import { BrandMark, renderDocument } from '../../center/html.tsx'
 import { money, shortStore, timeStamp } from '../host-performance/display.ts'
 import hostCss from '../host-performance/daily.css?raw'
 import { evaluateReport, titles, type Batch, type Report } from './model.ts'
 import { comparison, details, operating, percent, promotion, rates, salesDetails, span, tradeNote, type ShopStats } from './display.ts'
-import css from './combined.css?raw'
+import css from './shop.css?raw'
 
 const weekday = new Intl.DateTimeFormat('zh-CN', { timeZone: 'Asia/Shanghai', weekday: 'short' })
 
@@ -82,7 +82,7 @@ export function operationText(report: Report) {
   ].join('\n')).join('\n\n')
 }
 
-export function EditionHeader({ title, report, day }: { title: string; report: Report; day: boolean }) {
+export function EditionHeader({ title, report, day }: { title: string; report: Range; day: boolean }) {
   return <header className="edition-head">
     <div><BrandMark className="pc-mark" /><h1>{title}</h1></div>
     <span>{span(report).replaceAll('-', '.')}{day && '　' + weekday.format(new Date(report.start))}</span>

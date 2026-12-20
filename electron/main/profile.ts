@@ -5,7 +5,7 @@ import { homedir } from 'node:os'
 import { isAbsolute, join, relative, resolve, sep } from 'node:path'
 import { DatabaseSync } from 'node:sqlite'
 import { setShopLabels, type ShopLabel } from '../../src/center/shops.ts'
-import { validTime } from '../../src/center/schedule.ts'
+import { validTime, type DailySettings } from '../../src/center/schedule.ts'
 import { parseContact, registeredContacts } from './delivery.ts'
 import type { Contact } from '../../src/runtime.ts'
 
@@ -121,16 +121,21 @@ export function installProfile(profile:Profile,appDir:string) {
   require(join(dir,'shop.cjs')).configureShops(profile.shops)
 }
 
-// 只导出当前定时任务勾选的联系人。保留时间，不携带启用标记、历史或登录资料。
+// 兼容 v1 迁移文件。只带走各计划勾选的联系人和首个计划时间，不迁移群、启用状态或运行记录。
 export async function exportProfile(directory:string,out:string) {
   const profile=await loadProfile(directory)
   if (!profile) throw new Error('尚未配置本机店铺。')
   const db=new DatabaseSync(join(directory,'pushcenter.sqlite'),{readOnly:true})
   try {
-    const row=db.prepare("SELECT value FROM state WHERE key='daily'").get()
-    const daily=row ? JSON.parse(String(row.value)) : {time:profile.time,contacts:[]}
-    const contacts=daily.contacts.length ? registeredContacts(daily.contacts,savedContacts(db)) : []
-    const result=parseProfile({version:1,shops:profile.shops,time:daily.time,contacts})
+    const plans:Pick<DailySettings,'time'|'contacts'>[]=db.prepare("SELECT 1 FROM sqlite_master WHERE type='table' AND name='daily_tasks'").get()
+      ? db.prepare('SELECT payload FROM daily_tasks ORDER BY rowid').all().map(row=>JSON.parse(String(row.payload))) : []
+    if (!plans.length) {
+      const row=db.prepare("SELECT value FROM state WHERE key IN ('daily','dailyDefaults') LIMIT 1").get()
+      plans.push(row ? JSON.parse(String(row.value)) : {time:profile.time,contacts:[]})
+    }
+    const saved=savedContacts(db)
+    const contacts=[...new Set(plans.flatMap(plan=>plan.contacts.length ? registeredContacts(plan.contacts,saved) : []))]
+    const result=parseProfile({version:1,shops:profile.shops,time:plans[0].time,contacts})
     await writeFile(out,JSON.stringify(result,null,2)+'\n',{mode:0o600,flag:'wx'})
     return contacts.length
   } finally { db.close() }

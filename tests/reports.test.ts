@@ -2,7 +2,7 @@ import assert from 'node:assert/strict'
 import { test } from 'node:test'
 import ExcelJS from 'exceljs'
 import * as XLSX from '@e965/xlsx'
-import { readRoster } from '../src/modules/host-performance/workbooks.ts'
+import { readRoster, scheduleInfo } from '../src/modules/host-performance/workbooks.ts'
 import { periodRange, stores, type Hour } from '../src/modules/host-performance/roi.ts'
 import { buildReport, partTimeReport, readColors, storeRows, rollups } from '../src/modules/host-performance/reports.ts'
 
@@ -31,6 +31,18 @@ async function fixture() {
   s.getCell('C5').font = { color: { argb: 'FFFF0000' } }
   return new Uint8Array(await workbook.xlsx.writeBuffer())
 }
+
+test('排班表只承认主播列明确标注的休息日，未排班和中控休息不能替代',async()=>{
+  const workbook=new ExcelJS.Workbook()
+  workbook.addWorksheet('排班').addRows([
+    [null, day, null, '2026-12-02', null, '2026-12-03', null, '2026-12-04'],
+    ['直播号', a, null, b, null, a, null, a],
+    ['时间安排', '主播', '中控', '主播', '中控', '主播','中控','主播'],
+    ['', '小林 9:00-10:00', null, '休息', null, '待定', '休', null],
+  ])
+  const info=scheduleInfo(new Uint8Array(await workbook.xlsx.writeBuffer()))
+  assert.deepEqual(info.restDays,['2026-12-02'])
+})
 
 test('全店/分店汇总保留主播和中控双列，成交不重复累加，按天提供合计', async () => {
   const slots = readRoster(await fixture())

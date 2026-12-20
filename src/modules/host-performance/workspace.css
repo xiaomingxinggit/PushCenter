@@ -104,13 +104,13 @@
   .date-form label { display: grid; gap: 6px; font-size: 13px; }
   .date-form input { padding-inline: 5px; }
   .settings + .settings { border-top: 0; margin-top: 0; }
-  @media(max-width: 980px) {
+  @container (max-width: 980px) {
     .intro { gap: 18px; }
     .summary div { padding-inline: 16px; }
     .summary small { font-size: 11px; }
     th, td { padding-inline: 10px; }
   }
-  @media(max-width: 795px) {
+  @container (max-width: 795px) {
     .summary { grid-template-columns: repeat(2, 1fr); row-gap: 22px; padding-block: 20px; }
     .summary div:nth-child(3) { border: none; }
     .summary strong { line-height: 34px; font-size: 23px; }
@@ -121,7 +121,7 @@
     .search { margin-right: auto; }
     .search input { width: min(210px, 100%); }
   }
-  @media(max-width: 560px) {
+  @container (max-width: 560px) {
     .actions { gap: 6px; }
     .workspace-title { gap: 7px; }
     .workspace-title button { padding: 0 9px; font-size: 12px; }
@@ -144,7 +144,7 @@
     .avatar { display: none; }
     .person { margin: 0; }
   }
-  @media(max-width: 360px) {
+  @container (max-width: 360px) {
     .workspace-title h1 { font-size: 21px; }
   }
 }

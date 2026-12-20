@@ -2,9 +2,13 @@ import { BaseWindow, session, WebContentsView, type BrowserWindow, type BrowserW
 import { join } from 'node:path'
 import { once } from 'node:events'
 import { chromium, type Browser, type Page } from 'playwright-core'
-import type { BrowserCommand, BrowserState, ShopSite, TaskSource, ViewBounds } from '../../../src/center/browser.ts'
+import type { BrowserCommand, BrowserState, ShopSite, TaskActivity, TaskSource, ViewBounds } from '../../../src/center/browser.ts'
+import type { PageSnapshot } from '../../../src/center/assistant.ts'
 import type { Profile } from '../profile.ts'
 import { PageTransport } from './transport.ts'
+import { allowRequest, displayUrl, isLocalBridge, publicUrl } from './navigation.ts'
+import { readSnapshot } from './mcp.ts'
+import { watchNoticeOverlays } from '../../collector/notice-overlays.cjs'
 import trade from '../../collector/trade-schema.json' with { type:'json' }
 
 const entries = {
@@ -12,8 +16,10 @@ const entries = {
   compass:'https://compass.jinritemai.com'+trade.page,
 }
 const background = {x:0,y:0,width:1360,height:900}
-type Group = {shop:string; source:TaskSource|'manual'; site?:ShopSite; transport?:PageTransport}
-type Tab = {view:WebContentsView; group:Group; waiting:boolean; error:string}
+const noticeScript='('+watchNoticeOverlays.toString()+')()'
+type Group = {shop:string; source:TaskSource|'manual'; site?:ShopSite; general?:boolean; transport?:PageTransport
+  current?:number; activity?:TaskActivity; step?:number; ending?:boolean}
+type Tab = {view:WebContentsView; group:Group; waiting:boolean; error:string; revision:number}
 
 async function closeTab({view}:Tab) {
   if (view.webContents.isDestroyed()) return
@@ -22,11 +28,19 @@ async function closeTab({view}:Tab) {
   await closed
 }
 
-function allowed(href:string) {
+function allowed(href:string,general?:boolean) {
   if (href==='about:blank') return true
+  if (general) return !!publicUrl(href)
   const url = URL.parse(href)
   return !!url && url.protocol==='https:' && !url.username && !url.password && !url.port &&
     ['jinritemai.com','douyin.com','oceanengine.com'].some(domain=>url.hostname===domain || url.hostname.endsWith('.'+domain))
+}
+
+function protect(store:Session) {
+  store.setPermissionCheckHandler(()=>false)
+  store.setPermissionRequestHandler((_page,_permission,answer)=>answer(false))
+  store.setDevicePermissionHandler(()=>false)
+  store.on('will-download',event=>event.preventDefault())
 }
 
 export class ShopBrowser {
@@ -34,12 +48,17 @@ export class ShopBrowser {
   private shops:Profile['shops']
   private notify:(reveal:boolean)=>void
   private sessions = new Map<string,Session>()
+  private general?:Session
   private tabs = new Map<number,Tab>()
   private active?:number
+  private following=false
+  private revealVerification=true
+  private sequence=0
   private panel?:{window:BrowserWindow; bounds:ViewBounds}
   private visible?:WebContentsView
   private backstage?:BaseWindow
   private closed=false
+  private reading?:AbortController
 
   constructor(directory:string,shops:Profile['shops'],notify:(reveal:boolean)=>void) {
     this.directory=directory
@@ -53,19 +72,30 @@ export class ShopBrowser {
     const existing=this.sessions.get(name)
     if (existing) return existing
     const store=session.fromPath(join(this.directory,shop.compassId))
-    store.setPermissionCheckHandler(()=>false)
-    store.setPermissionRequestHandler((_page,_permission,answer)=>answer(false))
-    store.on('will-download',event=>event.preventDefault())
+    protect(store)
     store.webRequest.onBeforeRequest((details,done)=>{
-      done({cancel:details.resourceType==='mainFrame' && !allowed(details.url)})
+      done({cancel:isLocalBridge(details.url) || (details.resourceType==='mainFrame' && !allowed(details.url))})
     })
     this.sessions.set(name,store)
     return store
   }
 
+  private browsingSession() {
+    if (this.general) return this.general
+    const store=session.fromPartition('pushcenter-browsing',{cache:false})
+    protect(store)
+    store.webRequest.onBeforeRequest((details,done)=>{
+      void allowRequest(store,details.url,details.resourceType==='mainFrame').then(ok=>done({cancel:!ok}))
+    })
+    this.general=store
+    return store
+  }
+
   private create(group:Group,opener?:Tab,options?:BrowserWindowConstructorOptions) {
+    const accepts=(url:string)=>allowed(url,group.general)
     const webPreferences = {
-      session:this.session(group.shop), sandbox:true, contextIsolation:true, nodeIntegration:false,
+      session:group.general ? this.browsingSession() : this.session(group.shop),
+      sandbox:true, contextIsolation:true, nodeIntegration:false,
       webSecurity:true, webviewTag:false, backgroundThrottling:false, devTools:false,
     }
     const view=new WebContentsView({...options,webPreferences:{...options?.webPreferences,...webPreferences}})
@@ -73,42 +103,70 @@ export class ShopBrowser {
     this.backstage ??= new BaseWindow({show:false,...background})
     this.backstage.contentView.addChildView(view)
     view.setBounds(background)
-    const tab:Tab={view,group,waiting:false,error:''}
+    const tab:Tab={view,group,waiting:false,error:'',revision:0}
     const wc=view.webContents
     const id=wc.id
     this.tabs.set(id,tab)
     const changed=()=>this.notify(false)
     wc.setWindowOpenHandler(({url})=>{
-      if (!allowed(url) || this.closed || this.groupTabs(group).length>=8) return {action:'deny'}
-      return {action:'allow',overrideBrowserWindowOptions:{show:false,webPreferences},createWindow:child=>{
-        const next=this.create(group,tab,child)
+      if (!accepts(url) || this.closed || this.groupTabs(tab.group).length>=8) return {action:'deny'}
+      return {action:'allow',outlivesOpener:!tab.group.general,overrideBrowserWindowOptions:{show:false,webPreferences},createWindow:child=>{
+        const next=this.create(tab.group,tab,child)
         return next.view.webContents
       }}
     })
-    wc.on('will-navigate',(event,url)=>{if (!allowed(url)) event.preventDefault()})
-    wc.on('will-redirect',(event,url,_inPlace,main)=>{if (main && !allowed(url)) event.preventDefault()})
-    wc.on('will-frame-navigate',event=>{
-      if (!/^(https:|about:|data:|blob:)/.test(event.url)) event.preventDefault()
+    wc.on('will-navigate',(event,url)=>{if (!accepts(url)) event.preventDefault()})
+    const frameAllowed=(url:string)=>/^(https:|about:|data:|blob:)/.test(url) && !isLocalBridge(url)
+    wc.on('will-redirect',(event,url,_inPlace,main)=>{
+      if (main ? !accepts(url) : !frameAllowed(url)) event.preventDefault()
     })
+    wc.on('will-frame-navigate',event=>{
+      if (!frameAllowed(event.url)) event.preventDefault()
+    })
+    wc.on('did-start-navigation',(_event,_url,_same,main)=>{
+      if (!main) return
+      if (this.active===id) this.reading?.abort()
+      tab.revision++
+      changed()
+    })
+    wc.on('page-title-updated',changed)
     wc.on('did-start-loading',()=>{tab.error='';changed()})
     wc.on('did-stop-loading',changed)
+    if (!group.general) wc.on('dom-ready',()=>{
+      // 手动查看店铺和新开的千川窗口也需清理遮罩。与任务注入共用同一个幂等监听器。
+      if (!wc.isDestroyed() && /^https:\/\/(?:fxg|qianchuan|compass)\.jinritemai\.com\//.test(wc.getURL())) {
+        void wc.mainFrame.executeJavaScript(noticeScript).catch(()=>{})
+      }
+    })
     wc.on('did-navigate',changed)
     wc.on('did-navigate-in-page',changed)
     wc.on('did-fail-load',(_event,code,_description,_url,main)=>{
-      if (main && code!==-3) { tab.error='页面加载失败，请检查网络或重新打开店铺。'; changed() }
+      if (main && code!==-3) {
+        tab.error=group.general ? '无法加载网页，请检查网络和公网 HTTPS 网址。' : '页面加载失败，请检查网络或重新打开店铺。'
+        changed()
+      }
     })
     wc.on('render-process-gone',()=>{tab.error='页面已中断，请重新打开。';changed()})
     wc.on('before-input-event',(event,input)=>{
-      if (input.type==='keyDown' && input.key==='F6' && this.panel) {
+      if (input.type!=='keyDown' || !this.panel || this.visible!==view) return
+      const address=(input.control||input.meta) && input.key.toLowerCase()==='l'
+      const settings=(input.control||input.meta) && !input.shift && !input.alt && input.key===','
+      if (input.key==='F6'||address||settings) {
         event.preventDefault()
-        this.panel.window.webContents.focus()
+        const app=this.panel.window.webContents
+        app.focus()
+        if (address) app.send('browser:address')
+        if (settings) app.send('preferences:open')
       }
     })
     wc.once('destroyed',()=>{
       this.tabs.delete(id)
       if (this.backstage && !this.backstage.isDestroyed()) this.backstage.contentView.removeChildView(view)
       if (this.active===id) {
-        const next = this.groupTabs(group).at(-1) ?? [...this.tabs.values()].find(item=>item.waiting)
+        this.reading?.abort()
+        const tabs=[...this.tabs.values()]
+        const next = (this.following ? this.taskTab() : undefined) ?? this.groupTabs(tab.group).at(-1) ??
+          tabs.find(item=>item.waiting) ?? tabs.reverse().find(item=>item.group.source==='manual')
         this.active=next?.view.webContents.id
         this.present()
       }
@@ -126,6 +184,30 @@ export class ShopBrowser {
 
   private groupTabs(group:Group) {
     return [...this.tabs.values()].filter(tab=>tab.group===group)
+  }
+
+  get hasWaiting() { return [...this.tabs.values()].some(tab=>tab.waiting) }
+
+  startAutomation(follow:boolean) {
+    this.revealVerification=follow
+    this.following=follow
+    if (follow) this.followTask()
+  }
+
+  private taskTab() {
+    // 同时采集多店时留在用户正在看的店，验证优先，避免每次接口回包都切换标签页。
+    const active=this.active===undefined ? undefined : this.tabs.get(this.active)
+    const live=[...this.tabs.values()].filter(t=>t.group.source!=='manual' && !t.group.ending)
+    if (active?.waiting && live.includes(active)) return active
+    return live.find(t=>t.waiting) ?? live.find(t=>t.group===active?.group && t.group.current===t.view.webContents.id)
+      ?? live.filter(t=>t.group.current===t.view.webContents.id)
+        .sort((a,b)=>(b.group.step??0)-(a.group.step??0))[0] ?? live.at(-1)
+  }
+
+  private followTask() {
+    const tab=this.following && this.taskTab()
+    if (tab && this.active!==tab.view.webContents.id) this.select(tab)
+    else this.notify(false)
   }
 
   private present() {
@@ -169,22 +251,62 @@ export class ShopBrowser {
   }
 
   private select(tab:Tab,reveal=false) {
+    if (this.active!==tab.view.webContents.id) this.reading?.abort()
     this.active=tab.view.webContents.id
     this.present()
     this.notify(reveal)
+  }
+
+  async snapshot(id:number,revision?:number,signal?:AbortSignal):Promise<PageSnapshot> {
+    const tab=this.tabs.get(id)
+    const changed='当前页面已变化，请重新确认后读取。'
+    if (this.closed || !tab || this.active!==id || (revision!==undefined && revision!==tab.revision)) throw new Error(changed)
+    if (tab.group.source!=='manual') throw new Error('只能读取手动打开的页面，采集页面不支持读取。')
+    const wc=tab.view.webContents
+    if (tab.error || wc.isLoadingMainFrame()) throw new Error('请在网页正常加载后重试。')
+    if (this.reading) throw new Error('正在读取网页，请稍后重试。')
+    const current=this.reading=new AbortController()
+    const timeout=AbortSignal.timeout(12000)
+    const combined=AbortSignal.any([current.signal,timeout,...(signal?[signal]:[])])
+    try {
+      const text=await readSnapshot(wc,combined)
+      combined.throwIfAborted()
+      const {title,url}=this.state().tabs.find(item=>item.id===id)!
+      return {id,revision:tab.revision,title,url,text}
+    } catch (error) {
+      if (current.signal.aborted) throw new Error(changed)
+      if (signal?.aborted) throw new Error('读取已取消。')
+      if (timeout.aborted) throw new Error('读取网页超时，请稍后重试。')
+      if (error instanceof Error && /^(登录、授权|此页暂时)/.test(error.message)) throw error
+      throw new Error('Playwright MCP 无法读取此页，请检查网页状态后重试。')
+    } finally { this.reading=undefined }
   }
 
   state():BrowserState {
     return { configured:!!this.shops.length,active:this.active,tabs:[...this.tabs].map(([id,tab])=>{
       const wc=tab.view.webContents
       return {id,shop:tab.group.shop,source:tab.group.source,waiting:tab.waiting,error:tab.error,
+        activity:tab.group.current===id ? tab.group.activity : undefined,
+        general:!!tab.group.general,revision:tab.revision,zoom:wc.getZoomFactor(),url:displayUrl(wc.getURL()),
+        title:wc.getTitle().replace(/\u00b7/g,' ').replace(/(https?:\/\/[^?#\s]+)[?#]\S*/gi,'$1').slice(0,140),
         host:URL.parse(wc.getURL())?.hostname ?? '',loading:wc.isLoadingMainFrame(),
         back:wc.navigationHistory.canGoBack(),forward:wc.navigationHistory.canGoForward()}
     })}
   }
 
   command(request:BrowserCommand) {
-    if (request?.type==='overview') {
+    if (this.closed) throw new Error('内置浏览器已关闭。')
+    if (request?.type==='follow') {
+      const target=request.id===undefined ? undefined : this.tabs.get(request.id)
+      if (target?.group.current && !target.group.ending) {
+        const tab=this.tabs.get(target.group.current)
+        if (tab) this.select(tab)
+      }
+      this.following=true
+      this.followTask()
+    } else if (request?.type==='overview') {
+      this.following=false
+      this.reading?.abort()
       this.active=undefined
       this.present()
       this.notify(false)
@@ -196,14 +318,33 @@ export class ShopBrowser {
         tab=this.create({shop,site,source:'manual'})
         void tab.view.webContents.loadURL(entries[site]).catch(()=>{})
       }
+      this.following=false
+      this.select(tab)
+    } else if (request?.type==='navigate') {
+      const url=publicUrl(request.url,true)
+      if (!url) throw new Error('请输入公网 HTTPS 网址，不支持本机地址、账号或自定义端口。')
+      const current=request.id===undefined ? undefined : this.tabs.get(request.id)
+      if (request.id!==undefined && !current) throw new Error('此页面已关闭。')
+      const tab=current?.group.general ? current : this.create({shop:'独立浏览',source:'manual',general:true})
+      this.following=false
+      void tab.view.webContents.loadURL(url.href).catch(()=>{})
       this.select(tab)
     } else {
       const tab=this.tabs.get(request?.id)
       if (!tab) throw new Error('此页面已关闭。')
       const wc=tab.view.webContents
-      if (request.type==='select') this.select(tab)
+      if (request.type==='select') {
+        // 显式选中的页面保持不动，重新进入浏览器或点「查看采集」再跟随。
+        this.following=tab.waiting
+        this.select(tab)
+      }
       else if (request.type==='focus' && this.visible===tab.view) wc.focus()
       else if (tab.group.source!=='manual') throw new Error('请先停止此店铺的采集。')
+      else if (request.type==='zoom') {
+        if (!Number.isFinite(request.factor) || request.factor<.5 || request.factor>1.5) throw new Error('缩放比例应为 50% 至 150%。')
+        wc.setZoomFactor(request.factor)
+        this.notify(false)
+      }
       else if (request.type==='close') wc.close()
       else if (request.type==='reload') wc.reload()
       else if (request.type==='back') wc.navigationHistory.goBack()
@@ -213,20 +354,52 @@ export class ShopBrowser {
     return this.state()
   }
 
+  // 只复用店铺会话及千川账户编号，保留用户手动打开的页面和原有查询条件。
+  videoEntry() {
+    const manual=[...this.tabs.values()].reverse().filter(t=>t.group.source==='manual' &&
+      !t.group.general && !t.view.webContents.isDestroyed())
+    const active=manual.find(t=>t.view.webContents.id===this.active)
+    for (const tab of [active,...manual]) {
+      if (!tab) continue
+      const url=URL.parse(tab.view.webContents.getURL())
+      if (url?.origin!=='https://qianchuan.jinritemai.com' || /^\/login\/?$/.test(url.pathname)) continue
+      const ids=url.searchParams.getAll('aavid')
+      if (ids.length===1 && /^\d{1,32}$/.test(ids[0])) return {shop:tab.group.shop,account:ids[0]}
+    }
+    const entry=active ?? manual.find(t=>t.group.site==='shop') ?? manual[0]
+    if (entry) return {shop:entry.group.shop}
+  }
+
   // 手动页和采集页共用同店 Session，采集只持有并关闭自己这组页面。
   async open(shop:string,source:TaskSource,signal:AbortSignal) {
     signal.throwIfAborted()
     const group:Group={shop,source}
     const root=this.create(group)
     const wc=root.view.webContents
+    group.current=wc.id
+    group.activity={message:source==='video'?'正在打开千川':source==='compass'?'正在打开罗盘':'正在打开抖店'}
+    this.followTask()
     let browser:Browser|undefined
     let closing:Promise<void>|undefined
     const close=()=>closing ??= (async()=>{
+      group.ending=true
       signal.removeEventListener('abort',close)
       try {
         await browser?.close()
       } finally {
         group.transport?.close()
+        // 只交还用户正在查看的千川计划页。后台、停止和退出仍释放整组临时页。
+        const current=this.active===undefined ? undefined : this.tabs.get(this.active)
+        if (source==='live' && !this.closed && !signal.aborted && current?.group===group &&
+            this.visible===current.view && !current.view.webContents.isDestroyed()) {
+          const url=URL.parse(current.view.webContents.getURL())
+          if (url?.origin==='https://qianchuan.jinritemai.com' &&
+              /^\/(?:overall-prom(?:\/detail)?|uni-prom\/(?:overall|detail))\/?$/.test(url.pathname)) {
+            current.group={source:'manual',shop}
+            current.waiting=false
+            this.followTask()
+          }
+        }
         await Promise.all(this.groupTabs(group).map(closeTab))
       }
     })()
@@ -239,13 +412,29 @@ export class ShopBrowser {
       signal.throwIfAborted()
       const page=browser.contexts()[0]?.pages()[0]
       if (!page) throw new Error('内置浏览器未就绪，请重新采集。')
-      const show=(current?:Page)=>{
+      const locate=(current?:Page)=>{
         const tabs=this.groupTabs(group)
-        const tab=tabs.find(t=>t.view.webContents.getURL()===current?.url()) ?? tabs.at(-1)
+        if (current===page) return tabs.find(t=>t===root)
+        return tabs.reverse().find(t=>t.view.webContents.getURL()===current?.url()) ?? tabs[0]
+      }
+      const activity=(current:Page|undefined,step:TaskActivity)=>{
+        if (group.ending || this.closed || current?.isClosed()) return
+        const tab=locate(current)
+        if (!tab) return
+        group.current=tab.view.webContents.id
+        group.step=++this.sequence
+        group.activity=step
+        this.followTask()
+      }
+      const show=(current?:Page)=>{
+        const tab=locate(current)
         if (!tab || tab.waiting) return
         const waiting=[...this.tabs.values()].some(t=>t.waiting)
         tab.waiting=true
-        if (!waiting) this.select(tab,true)
+        if (!waiting && (this.following || this.revealVerification)) {
+          this.following=true
+          this.select(tab,true)
+        }
         else this.notify(false)
       }
       const resume=()=>{
@@ -254,9 +443,9 @@ export class ShopBrowser {
         for (const tab of pending) tab.waiting=false
         const next=[...this.tabs.values()].find(t=>t.waiting)
         if (next && this.active && this.tabs.get(this.active)?.group===group) this.select(next)
-        else this.notify(false)
+        else this.followTask()
       }
-      return {page,show,resume,close}
+      return {page,show,resume,close,activity}
     } catch (error) {
       await close()
       signal.throwIfAborted()
@@ -266,6 +455,7 @@ export class ShopBrowser {
 
   async close() {
     this.closed=true
+    this.reading?.abort()
     for (const {group} of this.tabs.values()) group.transport?.close()
     await Promise.all([...this.tabs.values()].map(closeTab))
     this.backstage?.destroy()

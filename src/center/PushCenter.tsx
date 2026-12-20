@@ -1,25 +1,37 @@
-import { Activity, useEffect, useState, type ReactNode } from 'react'
+import { Activity, useEffect, useRef, useState, type ReactNode } from 'react'
 import logo from '../assets/LOGO.jpg'
 import { modulePath, type Catalog, type PushModule, type WorkspaceProps } from './catalog.ts'
 import { addDays, clean, todayShanghai, validDay } from './common.ts'
 import { Icon } from './Icon.tsx'
 import { DailySchedule } from './DailySchedule.tsx'
+import { SoftwareUpdate } from './SoftwareUpdate.tsx'
+import { Settings } from './Settings.tsx'
 import { ShopBrowserPanel } from './ShopBrowserPanel.tsx'
 import { DingTalk } from './DingTalk.tsx'
-import { StudioGroupTask } from './StudioGroupTask.tsx'
 import { saveFile } from './save.ts'
 
-function Navigation({ catalog, active, browsing }: { catalog: Catalog; active?: PushModule; browsing:boolean }) {
+type NavItem = { href: string; name: string }
+
+function Navigation({ pages, current, docked, toggle, waiting }: {
+  pages: NavItem[]; current: NavItem; docked:boolean; toggle?:()=>void; waiting:boolean
+}) {
   return <header className="topbar">
     <div className="wrap">
       <a className="brand" href="#/"><img src={logo} alt="" width="35" height="35" />PushCenter</a>
       <nav aria-label="主导航">
-        <a href="#/" aria-current={!active && !browsing ? 'page' : undefined}>推送中心</a>
-        {catalog.modules.map(m => <a key={m.id} href={modulePath(m)} aria-current={active === m ? 'page' : undefined}>
-          {clean(m.name)}
+        {pages.map(page => <a key={page.href} href={page.href} aria-current={current === page ? 'page' : undefined}
+          aria-label={page.name}>
+          {page.name}{page.href==='#/browser' && waiting && <span className="nav-waiting">待验证</span>}
         </a>)}
-        {window.desktopRuntime?.browser && <a href="#/browser" aria-current={browsing?'page':undefined}>内置浏览器</a>}
       </nav>
+      <div className="app-tools">
+      {toggle && <button className="browser-dock" aria-pressed={docked} onClick={toggle}>
+        <Icon name="panel"/>{docked?'收起网页':'分屏浏览'}
+      </button>}
+      {window.desktopRuntime?.updates && <SoftwareUpdate api={window.desktopRuntime.updates}/>}
+      {window.desktopRuntime?.preferences && <a className="settings-link" href="#/settings" aria-label="设置"
+        title="设置 (Ctrl+,)" aria-current={current.href==='#/settings'?'page':undefined}><Icon name="settings"/></a>}
+      </div>
     </div>
   </header>
 }
@@ -92,12 +104,10 @@ function Composer({ catalog, item, select, date, setDate }: ComposerProps) {
   }
 
   const groups = catalog.modules.map(m => ({
-    id: m.id, label: clean(m.name), items: catalog.templates.filter(t => t.module === m && t.template.scope !== 'bundle'),
+    id: m.id, label: clean(m.name), items: catalog.templates.filter(t => t.module === m),
   }))
-  groups.push({ id: 'combined', label: '组合推送', items: catalog.templates.filter(t => t.template.scope === 'bundle') })
   const pictures = !!(window.desktopRuntime?.savePictures && template.scope)
   return <main className="wrap center-home">
-    <div className="center-sidebar">
     <div className="center-options">
       <h1>推送中心</h1>
       <div className="center-field">
@@ -112,8 +122,7 @@ function Composer({ catalog, item, select, date, setDate }: ComposerProps) {
       {template.dateLabel && <DateControl label={template.dateLabel} date={date} setDate={setDate} />}
       <div className="center-source">
         <div className="center-label">数据来源
-          {(template.scope === 'bundle' ? catalog.modules.filter(m => m.templates.some(t => t.scope && t.scope !== 'bundle')) : [module])
-            .map(m => <a key={m.id} href={modulePath(m)}>{clean(m.name)}<Icon name="arrow" /></a>)}
+          <a href={modulePath(module)}>{clean(module.name)}<Icon name="arrow" /></a>
         </div>
         {ready && <p>{clean(draft.message)}</p>}
         {catalog.Collection && template.scope && template.period && <catalog.Collection
@@ -133,13 +142,8 @@ function Composer({ catalog, item, select, date, setDate }: ComposerProps) {
         {notice.folder && <button className="plain show-folder" onClick={() => {
           void window.desktopRuntime?.openPictures?.(notice.folder!).catch(() => setNotice({date, text:'请在下载目录的 PushCenter 文件夹中查看。'}))
         }}>打开图片目录<Icon name="arrow" /></button>}</> :
-          pictures ? template.scope === 'bundle' ? 'HTML 包含两个标签页。图片分为直播间、抖店两张，分别发送。' :
-            '可导出独立 HTML 或手机长图，支持钉钉多人推送。' :
+          pictures ? '可导出 HTML 或长图，图片可推送给钉钉个人和群。' :
             '仅在本机预览和导出，不会自动发送。'}</small>
-      {template.scope==='studio' && template.period==='day' && validDay(date) &&
-        <StudioGroupTask key={date} date={date} draft={draft} />}
-    </div>
-    <DailySchedule />
     </div>
     <section className="center-preview" aria-label="推送预览">
       <header className="center-tools">
@@ -164,14 +168,28 @@ function Composer({ catalog, item, select, date, setDate }: ComposerProps) {
 
 export function PushCenter({ catalog }: { catalog: Catalog }) {
   const [hash, setHash] = useState(window.location.hash)
-  const [selected, select] = useState(() => {
-    const combined = window.desktopRuntime?.dailyTask && catalog.templates.find(t => t.template.scope === 'bundle' && t.template.period === 'day')
-    return combined ? combined.key : catalog.templates[0]?.key
-  })
+  const [selected, select] = useState(catalog.templates[0]?.key)
   const [date, setDate] = useState(() => addDays(todayShanghai(), -1))
-  const active = catalog.active(hash)
-  const browser=window.desktopRuntime?.browser
-  const browsing=!!browser && hash==='#/browser'
+  const api = window.desktopRuntime
+  const browser = api?.browser
+  const [sideBySide,setSideBySide]=useState(false)
+  const [waiting,setWaiting]=useState(false)
+  const [width,setWidth]=useState(window.innerWidth)
+  const [split,setSplit]=useState(.5)
+  const business=useRef<HTMLDivElement>(null)
+  const pages = [
+    { href: '#/', name: '推送中心' },
+    ...catalog.modules.map(m => ({ href: modulePath(m), name: clean(m.name) })),
+  ]
+  if (api?.dailyTasks && api.saveDailyTask && api.deleteDailyTask && api.contacts) pages.push({ href: '#/schedule', name: '定时任务' })
+  if (browser) pages.push({ href: '#/browser', name: '内置浏览器' })
+  const settings=hash==='#/settings' && api?.preferences
+  const current = settings ? {href:hash,name:'设置'} : pages.find(page => page.href === hash) ?? pages[0]
+  const fullBrowser=current.href==='#/browser'
+  const canDock=!!browser && !fullBrowser && !settings && width>=980
+  const docked=canDock && sideBySide
+  const leftWidth=Math.round(Math.max(445,Math.min(width-445,width*split)))
+  const active = catalog.active(current.href)
   const item = catalog.templates.find(t => t.key === selected) ?? catalog.templates[0]
   useEffect(() => {
     const update = () => setHash(window.location.hash)
@@ -179,23 +197,92 @@ export function PushCenter({ catalog }: { catalog: Catalog }) {
     return () => window.removeEventListener('hashchange', update)
   }, [])
   useEffect(() => {
-    return browser?.onChange(reveal=>{if (reveal) window.location.hash='#/browser'})
-  }, [browser])
+    const resize=()=>setWidth(window.innerWidth)
+    window.addEventListener('resize',resize)
+    let deferred:MutationObserver|undefined
+    let disposed=false
+    const openBrowser=()=>{
+      if (document.querySelector('dialog[open]')) {
+        // 保留正在填写的对话框。最后一个对话框关闭时，只跟随仍在执行的任务。
+        if (deferred || !browser || !api) return
+        deferred=new MutationObserver(()=>{
+          if (document.querySelector('dialog[open]')) return
+          deferred?.disconnect()
+          deferred=undefined
+          void Promise.all([browser.state(),api.modules.hostPerformance.collectionStatus()]).then(([state,host])=>{
+            if (!disposed && (host.syncing || host.state==='running' || state.tabs.some(t=>t.source!=='manual'))) openBrowser()
+          },()=>{})
+        })
+        deferred.observe(document.body,{subtree:true,childList:true,attributeFilter:['open']})
+        return
+      }
+      setSideBySide(false)
+      window.location.hash='#/browser'
+    }
+    let received=false
+    const off=browser?.onChange((reveal,needsInput)=>{
+      received=true
+      setWaiting(needsInput)
+      if (reveal) openBrowser()
+    })
+    void browser?.state().then(state=>{if (!received) setWaiting(state.tabs.some(t=>t.waiting))},()=>{})
+    const follow=api?.preferences?.onAutomation(openBrowser)
+    const openSettings=()=>{
+      if (!api?.preferences || document.querySelector('dialog[open]')) return
+      window.location.hash='#/settings'
+    }
+    const open=api?.preferences?.onOpen(openSettings)
+    function shortcut(event:KeyboardEvent) {
+      if ((event.ctrlKey||event.metaKey) && !event.shiftKey && !event.altKey && event.key===',' && api?.preferences) {
+        event.preventDefault()
+        openSettings()
+      }
+    }
+    window.addEventListener('keydown',shortcut)
+    return ()=>{
+      disposed=true
+      deferred?.disconnect()
+      received=true
+      off?.();follow?.();open?.()
+      window.removeEventListener('resize',resize)
+      window.removeEventListener('keydown',shortcut)
+    }
+  }, [browser,api])
   useEffect(() => {
-    document.title = 'PushCenter ' + (browsing ? '内置浏览器' : active ? clean(active.name) : '推送中心')
+    document.title = 'PushCenter ' + current.name
     window.scrollTo(0, 0)
-  }, [active,browsing])
+    business.current?.scrollTo(0,0)
+  }, [current.href, current.name])
   const content = <>
-    <Navigation catalog={catalog} active={active} browsing={browsing} />
-    {browsing && <ShopBrowserPanel api={browser} />}
-    {!browsing && !active && !item && <main className="wrap"><h1>推送中心</h1><p>暂时没有可用的推送模板。</p></main>}
-    {!browsing && !active && item && <Composer key={item.key} {...{ catalog, item, select, date, setDate }} />}
-    {catalog.modules.map(module => <ModuleView key={module.id} module={module} active={active === module}
-      selectedTemplate={item?.module === module ? item.template : undefined} selectTemplate={id => select(module.id + '/' + id)}
-      date={date} setDate={setDate} preview={id => {
-        select(module.id + '/' + id)
-        window.location.hash = '#/'
-      }} />)}
+    <Navigation pages={pages} current={current} docked={docked} waiting={waiting}
+      toggle={canDock?()=>setSideBySide(v=>!v):undefined}/>
+    <div className={'work-layout'+(docked?' docked':fullBrowser?' full-browser':'')}
+      style={docked?{gridTemplateColumns:leftWidth+'px 1px minmax(0,1fr)'}:undefined}>
+      <div className="main-work" ref={business} hidden={fullBrowser}>
+        {settings && <Settings api={settings}/>}
+        {current.href === '#/schedule' && <DailySchedule />}
+        {current.href === '#/' && (item ? <Composer key={item.key} {...{ catalog, item, select, date, setDate }} /> :
+          <main className="wrap"><h1>推送中心</h1><p>暂时没有可用的推送模板。</p></main>)}
+        {catalog.modules.map(module => <ModuleView key={module.id} module={module} active={active === module}
+          selectedTemplate={item?.module === module ? item.template : undefined} selectTemplate={id => select(module.id + '/' + id)}
+          date={date} setDate={setDate} preview={id => {
+            select(module.id + '/' + id)
+            window.location.hash = '#/'
+          }} />)}
+      </div>
+      {docked && <div className="rail-size" role="separator" aria-label="分屏宽度" aria-orientation="vertical"
+        tabIndex={0} aria-valuenow={leftWidth} aria-valuemin={445} aria-valuemax={width-445}
+        onDoubleClick={()=>setSplit(.5)}
+        onPointerDown={e=>e.currentTarget.setPointerCapture(e.pointerId)}
+        onPointerMove={e=>{if(e.currentTarget.hasPointerCapture(e.pointerId))setSplit(e.clientX/width)}}
+        onKeyDown={e=>{
+          if(e.key==='ArrowLeft'||e.key==='ArrowRight') {
+            e.preventDefault()
+            setSplit((leftWidth+(e.key==='ArrowRight'?16:-16))/width)
+          }
+        }}/>}
+      {browser && (fullBrowser||docked) && <ShopBrowserPanel api={browser} docked={docked}/>}
+    </div>
   </>
   return catalog.modules.reduceRight<ReactNode>((children, { Provider, id }) =>
     Provider ? <Provider key={id}>{children}</Provider> : children, content)

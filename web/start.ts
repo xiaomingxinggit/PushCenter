@@ -42,7 +42,7 @@ service.actions.set('center:save-pictures', async input => {
     const stamp = new Date(Date.now() + 8 * 3600000).toISOString().slice(0,19).replace(/[T:]/g,'-')
     const dir = await mkdtemp(join(downloads, stamp + '-'))
     try {
-      const files = await savePictures(dir, scheduleDir, input, renderWebPicture)
+      const files = await savePictures(dir, scheduleDir, input, renderWebPicture,service.videoOriginal)
       const folder = dir.slice(downloads.length + 1)
       exportsByFolder.set(folder, dir)
       return files.map(file => folder + '/' + file)

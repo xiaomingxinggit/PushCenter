@@ -1,174 +1,360 @@
-import { useEffect, useLayoutEffect, useRef, useState } from 'react'
+import { useEffect, useLayoutEffect, useRef, useState, type CSSProperties, type FormEvent } from 'react'
 import type { BrowserCommand, BrowserState, ShopBrowserRuntime, ShopTab } from './browser.ts'
+import { useHostData } from '../modules/host-performance/session.tsx'
+import { useOperations } from '../modules/operations/session.tsx'
+import { useVideo } from '../modules/video/session.tsx'
 import { shopLabels, shortStore } from './shops.ts'
+import { AssistantPanel } from './AssistantPanel.tsx'
 import { clean } from './common.ts'
 import { Icon } from './Icon.tsx'
 import './browser.css'
 
+type Command=(request:BrowserCommand)=>void
 const describe=(reason:unknown)=>reason instanceof Error ? clean(reason.message) : '内置浏览器操作未完成，请重试。'
-function site(tab:ShopTab) {
-  const name=tab.host.startsWith('compass.') ? '罗盘' : tab.host.startsWith('qianchuan.') ? '千川' :
-    tab.host.startsWith('fxg.') ? '抖店' : '店铺页面'
-  return name+(tab.waiting ? ' 待验证' : tab.source==='manual' ? '' : ' 采集中')
+function tabName(tab:ShopTab) {
+  if (tab.general) return clean(tab.title||tab.host||'新网页')
+  const site=tab.host.startsWith('compass.')?'罗盘':tab.host.startsWith('qianchuan.')?'千川':'抖店'
+  return clean(shortStore(tab.shop))+' '+site+(tab.waiting?' 待验证':tab.source==='manual'?'':' 采集中')
 }
 
-function StorePage({api,tab,tabs,command,error}:{
-  api:ShopBrowserRuntime;tab:ShopTab;tabs:ShopTab[];command:(request:BrowserCommand)=>void;error:string
+function CollectionStatus({tabs=[]}:{tabs?:ShopTab[]}) {
+  const host=useHostData()
+  const ops=useOperations()
+  const video=useVideo()
+  const jobs=[
+    video.busy || tabs.some(t=>t.source==='video')
+      ? {key:'video',name:'视频组',source:'video',busy:video.busy,job:video.job,error:video.error}
+      : {key:'host-performance',name:'千川',source:'live',busy:host.pending||host.syncing,job:host.state,error:host.error},
+    {key:'operations',name:'罗盘',source:'compass',busy:ops.busy,job:ops.job,error:ops.error},
+  ]
+  return <section className="browser-jobs" aria-label="采集状态">
+    {jobs.map(({key,name,source,busy,job,error})=>{
+      const pages=tabs.filter(t=>t.source===source)
+      const active=pages.length>0
+      const roster=source==='live' && host.syncing && !active
+      const problem=!active && !roster && (!!error || job?.state==='failed')
+      const total=job && 'total' in job ? job.total : 3
+      const status=roster?'同步排班':pages.some(t=>t.waiting)?'待验证':active&&!busy?'采集中':problem?'需检查':busy?(job?.completed??0)+'/'+total:job?.state==='done'||job?.state==='completed'?'已完成':
+        job?.state==='stopped'?'已停止':'空闲'
+      return <a key={key} className={problem?'issue':busy||active?'active':''} href={'#/modules/'+key}
+        title={clean(pages.find(t=>t.activity)?.activity?.message||error||job?.message||name+'采集')}><span/>{name}<b>{status}</b></a>
+    })}
+    {jobs.filter(j=>j.busy).map(j=><p key={j.key} role="status">{clean((j.source==='live' && host.syncing && host.busy)||j.error||j.job?.message||'正在采集')}</p>)}
+  </section>
+}
+
+export function ProfileTransfer({api,configured,compact=false}:{api:ShopBrowserRuntime;configured:boolean;compact?:boolean}) {
+  const [busy,setBusy]=useState(false)
+  const [imported,setImported]=useState(false)
+  const [note,setNote]=useState('')
+  const [error,setError]=useState('')
+  async function transfer() {
+    setBusy(true)
+    setError('')
+    setNote('')
+    try {
+      if (configured) {
+        if (await api.exportProfile()) setNote('配置已导出，含店铺及收件人资料，请妥善保管。')
+      } else if (await api.importProfile()) {
+        setImported(true)
+        setNote('已导入配置，请从托盘完全退出后重新打开软件。')
+      }
+    } catch(reason) {setError(describe(reason))}
+    finally {setBusy(false)}
+  }
+  return <>
+    <div className="store-transfer">
+      <button type="button" className={configured?'':'primary'} disabled={busy||imported} onClick={transfer}>
+        <Icon name={configured?'download':'upload'}/>{configured?'导出配置':'导入配置'}
+      </button>
+      {!compact && <a href="#/schedule">查看定时任务<Icon name="right"/></a>}
+    </div>
+    {error && <p role="alert">{error}</p>}
+    {note && <p role="status">{note}</p>}
+  </>
+}
+
+function StoreList({api,state,command}:{
+  api:ShopBrowserRuntime;state?:BrowserState;command:Command
 }) {
+  if (!state) return <p role="status">正在读取店铺配置…</p>
+  return <div className="store-list-wrap">
+    {state.configured ? <>
+      <ul className="store-list" aria-label="店铺登录">
+        {shopLabels().map(({name,label})=>{
+          const pages=state.tabs.filter(t=>t.shop===name)
+          const waiting=pages.find(t=>t.waiting)
+          const task=pages.find(t=>t.activity)??pages.find(t=>t.source!=='manual')
+          const current=waiting??task??pages.at(-1)
+          return <li key={name}>
+            <div className="store-identity">
+              <span><Icon name="shop"/></span>
+              <div><h2>{clean(label)}</h2><p>{clean(name)}</p></div>
+              {current && <button className={'plain'+(waiting?' requires-attention':'')}
+                onClick={()=>command({type:task&&!waiting?'follow':'select',id:current.id})}>
+                {waiting?'继续验证':task?'查看采集':pages.length+' 页'}<Icon name="right"/>
+              </button>}
+            </div>
+            <div className="store-open">
+              <button onClick={()=>command({type:'open',shop:name,site:'shop'})}>打开抖店</button>
+              <button onClick={()=>command({type:'open',shop:name,site:'compass'})}>打开罗盘</button>
+            </div>
+          </li>
+        })}
+      </ul>
+      <p>各店登录状态独立保存。在抖店首页进入「巨量千川」核对账户，打开罗盘核对店名。</p>
+    </> : <div className="store-setup">
+      <h2>还没有店铺配置</h2>
+      <p>导入三店配置后，重启软件并分别登录。也可以直接输入网址，使用独立浏览。</p>
+    </div>}
+    <ProfileTransfer api={api} configured={state.configured}/>
+  </div>
+}
+
+function TaskProgress({tab}:{tab:ShopTab}) {
+  const {completed,total,unit,http,message}=tab.activity??{}
+  const known=completed!==undefined && total!==undefined && total>0
+  const text=tab.waiting?'请在下方完成登录或验证':clean(message||'正在准备采集')
+  return <section aria-label="当前采集进度" className={'task-progress'+(tab.waiting?' waiting':'')}>
+    <div>
+      <strong>{tab.waiting?'待验证':http?'HTTP 请求':'网页操作'}</strong>
+      <span role="status" title={text}>{text}</span>
+      {known && !tab.waiting && <b>{completed} / {total} {clean(unit??'')}</b>}
+    </div>
+    {!tab.waiting && <progress aria-label={clean(shortStore(tab.shop))+'采集进度'}
+      value={known?completed:undefined} max={known?total:1}/>}
+  </section>
+}
+
+// 原生视图必须始终对齐右侧空位。折叠、跨页和窄屏切换时都要及时移除。
+function PageView({api,tab}:{api:ShopBrowserRuntime;tab:ShopTab}) {
   const area=useRef<HTMLDivElement>(null)
-  const toolbar=useRef<HTMLButtonElement>(null)
   const [failed,setFailed]=useState('')
-  const manual=tab.source==='manual'
-  const action=(type:'close'|'reload'|'forward'|'back'|'focus')=>command({type,id:tab.id})
   useLayoutEffect(()=>{
     const slot=area.current!
-    let running=true
-    const update=()=>{
+    let active=true
+    function update() {
+      if(!active) return
       const {x,y,width,height}=slot.getBoundingClientRect()
-      void api.place(width && height ? {x,y,width,height} : null).catch(reason=>{if (running) setFailed(describe(reason))})
+      void api.place(!blocked && width>0 && height>0 ? {x,y,width,height} : null).catch(reason=>{
+        if(active) setFailed(describe(reason))
+      })
     }
+    // 原生网页在 HTML 对话框上层，分屏时打开编辑、核对等对话框必须先让出位置。
+    let blocked=!!document.querySelector('dialog[open]')
+    function modalChanged() {
+      const next=!!document.querySelector('dialog[open]')
+      if (blocked===next) return
+      blocked=next
+      update()
+    }
+    const dialogs=new MutationObserver(modalChanged)
+    dialogs.observe(document.body,{subtree:true,childList:true,attributes:true,attributeFilter:['open']})
     const observer=new ResizeObserver(update)
     observer.observe(slot)
+    observer.observe(slot.parentElement!)
     window.addEventListener('resize',update)
     update()
     return ()=>{
-      running=false
+      active=false
       observer.disconnect()
+      dialogs.disconnect()
       window.removeEventListener('resize',update)
       void api.place(null).catch(()=>{})
     }
   },[api,tab.id])
-  useEffect(()=>{
-    toolbar.current?.focus()
-    const focus=(event:KeyboardEvent)=>{
-      if (event.key==='F6') {event.preventDefault();command({type:'focus',id:tab.id})}
-    }
-    window.addEventListener('keydown',focus)
-    return ()=>window.removeEventListener('keydown',focus)
-  },[tab.id])
-
-  return <main className="store-page">
-    <div className="store-toolbar">
-      <button type="button" ref={toolbar} className="plain" onClick={()=>command({type:'overview'})}>
-        <Icon name="left"/>店铺列表
-      </button>
-      <select aria-label="切换店铺页面" value={tab.id} onChange={e=>command({type:'select',id:Number(e.target.value)})}>
-        {tabs.map((item,index)=><option key={item.id} value={item.id}>{index+1} {clean(shortStore(item.shop))} {site(item)}</option>)}
-      </select>
-      <div className="store-tools">
-        {manual && <>
-          <button className="square" aria-label="后退" disabled={!tab.back} onClick={()=>action('back')}><Icon name="left"/></button>
-          <button className="square" aria-label="前进" disabled={!tab.forward} onClick={()=>action('forward')}><Icon name="right"/></button>
-          <button className="square" aria-label="刷新页面" onClick={()=>action('reload')}><Icon name="refresh"/></button>
-        </>}
-        <button onClick={()=>action('focus')} title="按 F6 在工具栏和网页之间切换">进入网页</button>
-        {manual ? <button onClick={()=>action('close')}>关闭页面</button> :
-          <a href={tab.source==='live'?'#/modules/host-performance':'#/modules/operations'}>查看采集进度</a>}
-      </div>
-      <div className="store-location" role="status">
-        <strong>{clean(tab.shop)}</strong>
-        {tab.host && <span>{clean(tab.host)}</span>}
-        <span>{tab.waiting ? '请完成登录或验证，采集会自动继续' : tab.loading ? '加载中' :
-          manual ? '登录后可关闭页面' : '采集中，请勿切换账号'}</span>
-      </div>
-    </div>
-    {(tab.error||failed||error) && <p role="alert">{tab.error||failed||error}</p>}
-    <div ref={area} aria-label="店铺网页" role="region" className="store-viewport" />
-  </main>
+  return <div ref={area} className="store-viewport" aria-label="店铺网页">
+    {failed && <p role="alert">{failed}</p>}
+  </div>
 }
 
-export function ShopBrowserPanel({api}:{api:ShopBrowserRuntime}) {
+function PageTabs({state,command,show,create}:{state?:BrowserState;command:Command;show:()=>void;create:()=>void}) {
+  const selected=useRef<HTMLButtonElement>(null)
+  useLayoutEffect(()=>{selected.current?.scrollIntoView({block:'nearest',inline:'nearest'})},[state?.active])
+  return <div className="browser-tabs">
+    <button className="plain square" aria-label="切换侧栏" title="切换侧栏" onClick={show}><Icon name="panel"/></button>
+    <div role="group" aria-label="切换店铺页面">
+      {state?.tabs.map(t=><div key={t.id} className={'browser-tab'+(state.active===t.id?' current':'')}>
+        <button type="button" ref={state.active===t.id?selected:undefined} aria-pressed={state.active===t.id}
+          onClick={()=>command({type:'select',id:t.id})} title={tabName(t)}>
+          <Icon name={t.general?'globe':'shop'}/><span>{tabName(t)}</span>
+        </button>
+        {t.source==='manual' && <button type="button" className="square" aria-label={state.active===t.id?'关闭页面':'关闭 '+tabName(t)}
+          onClick={()=>command({type:'close',id:t.id})}><Icon name="close"/></button>}
+      </div>)}
+      {!state?.active && <div className="new-tab"><Icon name="globe"/>新标签页</div>}
+    </div>
+    <button className="plain square" aria-label="新建标签页" title="新建标签页" onClick={create}><Icon name="plus"/></button>
+  </div>
+}
+
+export function ShopBrowserPanel({api,docked}:{api:ShopBrowserRuntime;docked:boolean}) {
+  const host=useHostData()
   const [state,setState]=useState<BrowserState>()
   const [error,setError]=useState('')
-  const [note,setNote]=useState('')
-  const [busy,setBusy]=useState(false)
-  const [imported,setImported]=useState(false)
+  const [ai,setAi]=useState(false)
+  const [desktop,setDesktop]=useState(()=>window.innerWidth>760)
+  const wide=desktop && !docked
+  const [collapsed,setCollapsed]=useState(false)
+  const [mobileRail,setMobileRail]=useState(!docked)
+  const [rail,setRail]=useState(335)
+  const [address,setAddress]=useState('')
+  const location=useRef<HTMLInputElement>(null)
   const sequence=useRef(0)
-  const [returnTo,setReturnTo]=useState('')
-  const focus=useRef<HTMLButtonElement>(null)
+  const assistant=window.desktopRuntime?.assistant
   const tab=state?.tabs.find(t=>t.id===state.active)
-
+  const manual=tab?.source==='manual'
+  const syncing=host.syncing && !state?.tabs.some(t=>t.source==='live')
+  const syncMessage=clean(host.busy||host.state?.message||'正在读取钉钉排班表')
+  const syncError=!syncing && host.failedSources.roster && host.error
+  const showRail=wide?!collapsed:mobileRail
+  useLayoutEffect(()=>{if(docked)setMobileRail(false)},[docked])
   useEffect(()=>{
-    const refresh=()=>{
+    const resize=()=>setDesktop(window.innerWidth>760)
+    window.addEventListener('resize',resize)
+    const refresh=(reveal=false)=>{
+      if(reveal) {setMobileRail(false);setAi(false)}
       const key=++sequence.current
-      void api.state().then(value=>{if(key===sequence.current) setState(value)},
-        reason=>{if(key===sequence.current) setError(describe(reason))})
+      void api.state().then(value=>{if(key===sequence.current)setState(value)},
+        reason=>{if(key===sequence.current)setError(describe(reason))})
     }
     const off=api.onChange(refresh)
-    refresh()
-    return ()=>{sequence.current++;off()}
-  },[api])
-
+    const follow=window.desktopRuntime?.preferences?.onAutomation(()=>{
+      setAi(false)
+      setCollapsed(false)
+      setMobileRail(false)
+      void command({type:'follow'})
+    })
+    void command({type:'follow'})
+    return ()=>{sequence.current++;off();follow?.();window.removeEventListener('resize',resize)}
+  },[api,docked])
   useLayoutEffect(()=>{
-    if (!tab) focus.current?.focus()
-  },[tab?.id])
+    setAddress(tab?.url??'')
+    if(tab) setMobileRail(false)
+  },[tab?.id,tab?.url])
 
   async function command(request:BrowserCommand) {
     setError('')
     const key=++sequence.current
+    if(['navigate','select','open'].includes(request.type)) setMobileRail(false)
     try {
       const next=await api.command(request)
       if (key===sequence.current) setState(next)
     } catch(reason) {setError(describe(reason))}
   }
-  async function transfer() {
-    setBusy(true);setError('');setNote('')
-    try {
-      if (state?.configured) {
-        if (await api.exportProfile()) setNote('配置已导出，包含三店资料、时间和所选联系人，请妥善保管。')
-      } else if (await api.importProfile()) {
-        setImported(true)
-        setNote('已导入三店配置。请从托盘完全退出后重新打开软件。')
-      }
-    } catch(reason) {setError(describe(reason))}
-    finally {setBusy(false)}
+  function action(type:'back'|'forward'|'reload'|'focus') {
+    if(tab) void command({type,id:tab.id})
   }
-  if (tab && state) return <StorePage {...{api,tab,command,error,tabs:state.tabs}}/>
-  return <main className="wrap stores-panel">
-    <header>
-      <div>
+  function zoom(factor:number) {
+    if(tab) void command({type:'zoom',id:tab.id,factor:Math.round(factor*10)/10})
+  }
+  function focusAddress() {
+    setMobileRail(false)
+    requestAnimationFrame(()=>{location.current?.focus();location.current?.select()})
+  }
+  useEffect(()=>api.onAddressFocus(focusAddress),[api])
+  useEffect(()=>{
+    function handle(event:KeyboardEvent) {
+      if (document.querySelector('dialog[open]')) return
+      if(event.key==='F6' && tab && (wide||!mobileRail)) {
+        event.preventDefault()
+        void api.command({type:'focus',id:tab.id}).catch(e=>setError(describe(e)))
+      }
+      if((event.ctrlKey||event.metaKey)&&event.key==='l') {event.preventDefault();focusAddress()}
+    }
+    window.addEventListener('keydown',handle)
+    return ()=>window.removeEventListener('keydown',handle)
+  },[api,tab,wide,mobileRail])
+
+  function navigate(e:FormEvent<HTMLFormElement>) {
+    e.preventDefault()
+    if (!address.trim()) return
+    void command({type:'navigate',url:address,...(tab?.general?{id:tab.id}:{})})
+  }
+  function openAssistant() {
+    setCollapsed(false)
+    setMobileRail(true)
+    setAi(true)
+  }
+  const toggleRail=()=>wide?setCollapsed(v=>!v):setMobileRail(v=>!v)
+  const resizeRail=(x:number)=>setRail(Math.max(294,Math.min(Math.floor(window.innerWidth*.5),560,x)))
+  return <main role={docked?'region':undefined} aria-label={docked?'分屏浏览器':undefined} className={'store-page'+(showRail?' has-rail':'')} style={{'--rail':rail+'px'} as CSSProperties}>
+    <aside className="browser-rail" aria-label="浏览器侧栏">
+      <header>
         <h1>内置浏览器</h1>
-        <p>{state?.configured ? '首次使用请分别登录三家抖店。各店登录信息独立保存在本机。' :
-          state ? '请先从原电脑导入三店配置，重启后分别登录。' : '正在读取店铺配置'}</p>
+        <small>{state?.tabs.length??0} 个页面</small>
+        {!wide && <button className="plain" onClick={toggleRail}>查看网页<Icon name="right"/></button>}
+      </header>
+      <CollectionStatus tabs={state?.tabs}/>
+      <div className="segmented" role="group" aria-label="侧栏内容">
+        <button aria-pressed={!ai} onClick={()=>setAi(false)}><Icon name="shop"/>店铺</button>
+        {assistant && <button aria-pressed={ai} onClick={openAssistant}><Icon name="sparkle"/>AI 助手</button>}
       </div>
-      {state && <button type="button" className={state.configured?'':'primary'} disabled={busy||imported} onClick={transfer}>
-        <Icon name={state.configured?'download':'upload'}/>{state.configured?'导出配置':'导入配置'}
-      </button>}
-    </header>
-    {state?.configured && <ul className="store-list" aria-label="店铺登录">
-      {shopLabels().map(({name,label})=>{
-        const pages=state.tabs.filter(t=>t.shop===name)
-        const waiting=pages.find(t=>t.waiting)
-        const task=pages.find(t=>t.source!=='manual')
-        const current=waiting ?? task ?? pages.at(-1)
-        return <li key={name}>
-          <div className="store-identity">
-            <span><Icon name="shop"/></span>
-            <div><h2>{clean(label)}</h2><p>{clean(name)}</p></div>
-          </div>
-          <div className="store-status">{current ?
-            <button ref={returnTo===name ? focus : undefined} className={'plain'+(waiting?' requires-attention':'')}
-              onClick={()=>{setReturnTo(name);void command({type:'select',id:current.id})}}>
-              {waiting?'继续验证':task?'查看采集':'查看页面 '+pages.length}<Icon name="right"/>
-            </button> : <span>未打开页面</span>}</div>
-          <div className="store-open">
-            <button ref={returnTo===name+'/shop' ? focus : undefined}
-              onClick={()=>{setReturnTo(name+'/shop');void command({type:'open',shop:name,site:'shop'})}}>打开抖店</button>
-            <button ref={returnTo===name+'/compass' ? focus : undefined}
-              onClick={()=>{setReturnTo(name+'/compass');void command({type:'open',shop:name,site:'compass'})}}>打开罗盘</button>
-          </div>
-        </li>
-      })}
-    </ul>}
-    {error && <p role="alert">{error}</p>}
-    {note && <p role="status">{note}</p>}
-    <section className="browser-guide">
-      <h2>{state?.configured?'每日采集':'迁移到这台电脑'}</h2>
-      {state?.configured ? <>
-        <p>先在抖店首页打开「巨量千川」，确认直播账号，再打开罗盘核对店名。平台要求授权时，请在对应页面完成。</p>
-        <p>登录后可关闭店铺页面，采集将在后台运行。遇到验证码或登录过期时，系统会打开对应页面。</p>
-        <a href="#/">返回推送中心查看定时任务 <Icon name="right"/></a>
-      </> : <p>配置文件包含三店资料、发送时间和选中的联系人。新设备默认暂停推送，历史报表和登录状态保留在原电脑。</p>}
+      <div hidden={ai} className="browser-stores"><StoreList {...{api,state,command}}/></div>
+      {assistant && <AssistantPanel api={assistant} tab={tab} openPage={url=>void command({type:'navigate',url})} visible={ai && showRail}/>}
+    </aside>
+    {wide && showRail && <div className="rail-size" role="separator" aria-label="侧栏宽度" aria-orientation="vertical"
+      aria-valuemin={294} aria-valuemax={Math.min(560,Math.floor(window.innerWidth*.5))} aria-valuenow={rail} tabIndex={0}
+      onKeyDown={e=>{if(e.key==='ArrowRight'||e.key==='ArrowLeft'){e.preventDefault();resizeRail(rail+(e.key==='ArrowRight'?16:-16))}}}
+      onDoubleClick={()=>setRail(335)}
+      onPointerDown={e=>e.currentTarget.setPointerCapture(e.pointerId)}
+      onPointerMove={e=>{if(e.currentTarget.hasPointerCapture(e.pointerId))resizeRail(e.clientX)}}/>}
+    <section className="browser-window" aria-label="浏览网页">
+      <PageTabs state={state} command={command} show={toggleRail}
+        create={()=>{void command({type:'overview'});setAddress('');focusAddress()}}/>
+      <form className="store-toolbar" onSubmit={navigate}>
+        <button type="button" className="square plain" aria-label="后退" disabled={!manual||!tab.back} onClick={()=>action('back')}><Icon name="left"/></button>
+        <button type="button" className="square plain" aria-label="前进" disabled={!manual||!tab.forward} onClick={()=>action('forward')}><Icon name="right"/></button>
+        <button type="button" className="square plain" aria-label="刷新页面" disabled={!manual} onClick={()=>action('reload')}><Icon name="refresh"/></button>
+        <div className="browser-address">
+          <Icon name="globe"/>
+          <input aria-label="网页地址" ref={location} placeholder="输入网址，按 Enter 打开" value={address}
+            autoComplete="off" spellCheck={false} maxLength={4096} onFocus={e=>e.currentTarget.select()}
+            onChange={e=>setAddress(e.target.value)} onKeyDown={e=>{if(e.key==='Escape')setAddress(tab?.url??'')}}/>
+          <button type="submit" className="square plain" disabled={!address.trim()} title="打开网址" aria-label="打开网址"><Icon name="right"/></button>
+        </div>
+        {manual && <div className="browser-zoom">
+          <button type="button" className="square plain" aria-label="缩小网页" disabled={tab.zoom<=.5} onClick={()=>zoom(tab.zoom-.1)}><Icon name="minus"/></button>
+          <button type="button" className="plain" aria-label="重置网页缩放" onClick={()=>zoom(1)}>{Math.round(tab.zoom*100)}%</button>
+          <button type="button" className="square plain" aria-label="放大网页" disabled={tab.zoom>=1.5} onClick={()=>zoom(tab.zoom+.1)}><Icon name="plus"/></button>
+        </div>}
+      </form>
+      {(error||tab?.error) && <p role="alert" className="browser-error">{clean(error||tab?.error||'')}</p>}
+      {syncError && !tab?.activity && !tab?.waiting && <p role="alert" className="browser-error">
+        {clean(syncError)} <a href="#/modules/host-performance">查看主播业绩</a>
+      </p>}
+      {tab && (tab.activity || tab.waiting) && <TaskProgress tab={tab}/>}
+      {syncing && !tab?.activity && !tab?.waiting && <section className="task-progress" aria-label="排班同步进度">
+        <div><strong>钉钉排班</strong><span role="status" title={syncMessage}>{syncMessage}</span></div>
+        <progress aria-label="正在同步排班"/>
+      </section>}
+      {tab ? (wide||!mobileRail) && <PageView api={api} tab={tab}/> :
+        <div className="browser-home">
+          {syncing ? <div className="empty">
+            <Icon name="file"/>
+            <h2>正在同步钉钉排班</h2>
+            <p>请保持钉钉在前台，等待排班表下载和校验完成。</p>
+          </div> : <div className="empty">
+            <Icon name="globe"/>
+            <h2>打开一个网页</h2>
+            <p>输入网址独立浏览，或从店铺列表进入抖店和罗盘。<br/>网页会在这里显示。</p>
+            <div>
+              <button className="primary" onClick={focusAddress}>输入网址<Icon name="right"/></button>
+              {!showRail && <button onClick={()=>{toggleRail();setAi(false)}}><Icon name="shop"/>店铺列表</button>}
+              {assistant && <button onClick={openAssistant}><Icon name="sparkle"/>打开 AI 助手</button>}
+            </div>
+          </div>}
+        </div>}
+      <div className="store-location">
+        {tab?<>
+          <span className={tab.loading?'loading':''}/><strong>{clean(tab.host||'正在连接')}</strong>
+          <span>{tab.waiting?'请完成登录或验证':tab.loading?'正在加载':tab.general?'独立浏览':tabName(tab)}</span>
+          {!manual && <a href={tab.source==='live'?'#/modules/host-performance':tab.source==='video'?'#/modules/video':'#/modules/operations'}>查看采集进度</a>}
+          {!tab.activity && !tab.waiting && state?.tabs.some(t=>t.activity) &&
+            <button type="button" className="plain" onClick={()=>command({type:'follow'})}>跟随采集</button>}
+          <button className="plain" onClick={()=>action('focus')} title="按 F6 在工具栏和网页之间切换">进入网页</button>
+        </>:<span>独立浏览支持公网 HTTPS 网址，与店铺登录信息隔离。</span>}
+      </div>
     </section>
   </main>
 }

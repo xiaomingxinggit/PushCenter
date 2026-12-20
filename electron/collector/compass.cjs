@@ -4,9 +4,10 @@ const { join } = require('node:path')
 const { setTimeout: delay } = require('node:timers/promises')
 const { stat } = require('node:fs/promises')
 const { ReportError } = require('./network.cjs')
+const { activityFor } = require('./activity.cjs')
 
 const origin = 'https://compass.jinritemai.com'
-const { source, page:tradePage } = require('./trade-schema.json')
+const { source, page:tradePage, scopes } = require('./trade-schema.json')
 const {configPath,tradeQuery,configuredIndicators,readCard,checkPeriod} = require('./trade.cjs')
 const shopIds = Object.create(null)
 const labels = new Map()
@@ -153,6 +154,8 @@ function shopWindows(launch) {
 
 async function readShop(session, shop, range, signal, status, ready) {
   const {page}=session
+  const activity=activityFor(session,signal)
+  activity?.(page,'正在打开罗盘成交概览')
   const header = page.locator('#compass-shop-header .ecom-dropdown-trigger')
   const verification = page.locator('#captcha_container:visible, iframe[src*="captcha"]:visible')
   const identityPath = '/ecomauth/loginv1/get_account_info'
@@ -181,9 +184,16 @@ async function readShop(session, shop, range, signal, status, ready) {
   }
   async function identify(first) {
     let account
+    activity?.(page,first ? '正在核对罗盘店铺' : '正在复核罗盘店铺')
+    function isIdentity(address) {
+      const url=new URL(address)
+      return url.origin===origin && url.pathname===identityPath
+    }
+    function requested(request) {
+      if (request.method()==='GET' && isIdentity(request.url())) activity(page,'正在读取罗盘店铺身份',{http:true})
+    }
     function received(response) {
-      const url = new URL(response.url())
-      if (url.origin === origin && url.pathname === identityPath && response.request().method() === 'GET') {
+      if (isIdentity(response.url()) && response.request().method() === 'GET') {
         account = response.json().then(body => {
           if (body?.st !== 0) return null
           // 未登录时，罗盘先返回空对象再跳转。等登录后的完整响应，不能拿空对象核对店铺。
@@ -192,6 +202,7 @@ async function readShop(session, shop, range, signal, status, ready) {
         }).catch(() => null)
       }
     }
+    if (activity) page.on('request',requested)
     page.on('response', received)
     try {
       const navigation = { waitUntil:'domcontentloaded', timeout:35000 }
@@ -213,12 +224,16 @@ async function readShop(session, shop, range, signal, status, ready) {
         }
         if (user && await header.getByText(shop, { exact:true }).isVisible()) {
           session.resume?.()
+          activity?.(page,'已核对罗盘店铺身份',{http:true})
           return
         }
         if (++attempts > 100) throw new ReportError('未能同时确认店铺编号及页头店名。')
         await delay(250, null, { signal })
       }
-    } finally { page.off('response', received) }
+    } finally {
+      page.off('response',received)
+      if (activity) page.off('request',requested)
+    }
   }
   // 复用已保留的窗口时，不能刷新掉用户正在处理的验证。
   await guard()
@@ -230,11 +245,19 @@ async function readShop(session, shop, range, signal, status, ready) {
   })
   await guard()
   status('等待三店完成登录和验证')
+  activity?.(page,'等待三店完成登录和验证')
   await ready()
   await guard()
-  async function request(path,parse) {
-    return readWithVerification({
+  const singleDay=range.start===range.end
+  const keys=singleDay ? Object.keys(scopes) : ['all']
+  let completed=0
+  const http=message=>activity?.(page,message,{http:true,completed,total:1+keys.length,unit:'项'})
+  async function request(label,path,parse) {
+    const message='读取'+label
+    status(message)
+    const result=await readWithVerification({
       query:async()=>{
+        http(message)
         const data=await page.evaluate(async ({path,origin,tradePage})=>{
           if (location.origin!==origin || location.pathname!==tradePage) return null
           const expected=new URL(path,location.href)
@@ -253,14 +276,28 @@ async function readShop(session, shop, range, signal, status, ready) {
       },
       guard,signal,confirm:()=>identify(false),
     })
+    completed++
+    http('已核对'+label)
+    return result
   }
-  status('读取成交概览指标配置')
-  const indicators=await request(configPath,configuredIndicators)
-  status('读取成交概览全部 '+indicators.length+' 项指标')
-  const values=await request(tradeQuery(range,indicators),body=>readCard(body,indicators,range,shopIds[shop]))
+  const indicators=await request('成交概览指标配置',configPath,configuredIndicators)
+  // 全店还包含图文等载体，必须单独读取。同店共用配置，依次请求，验证期间只重试当前组。
+  const values={}
+  for (const key of keys) {
+    const {label}=scopes[key]
+    try {
+      const {current,previous}=await request(label+' '+indicators.length+' 项指标',
+        tradeQuery(range,indicators,key),body=>readCard(body,indicators,range,shopIds[shop],key))
+      values[key]={current,previous}
+    } catch (error) {
+      if (error instanceof ReportError) throw new ReportError(label+' '+error.message)
+      throw error
+    }
+  }
   // 再次用页面自身的身份响应核对同一店铺。不要使用抖店基础账号替代罗盘当前店铺。
   await identify(false)
-  return { shop, ...values }
+  const {all,...segments}=values
+  return {shop,indicators,...all,...(singleDay ? {segments} : {})}
 }
 
 function createCompass(local = process.env.LOCALAPPDATA, browser) {

@@ -8,12 +8,13 @@ export function registerOperations(handle: RegisterAction, config: CollectorConf
   const archive = db.operations
   const collect = config.adapters?.shop ??
     createRequire(import.meta.url)(join(config.appDir, 'electron/collector/compass.cjs')).createCompass(config.local,config.browser)
-  const jobs = new OperationJobs(archive, collect)
-  handle('list', () => archive.summary(), '运营归档读取失败，请检查本机文件。')
-  handle('status', async () => {
-    const sync = activity.sync
-    return sync?.paired ? { state:'preparing', id:sync.id, range:sync.range, message:sync.message, completed:0 } : jobs.view()
+  // 手动和定时任务共用驱动，只有通过区间、并发校验后才会走到这里。
+  const jobs = new OperationJobs(archive, (...args)=>{
+    config.onAutomation?.('compass')
+    return collect(...args)
   })
+  handle('list', () => archive.summary(), '运营归档读取失败，请检查本机文件。')
+  handle('status', async () => jobs.view())
   handle('collect', async input => {
     activity.requireShops()
     if (activity.sync) throw new Error('钉钉正在同步排班，请稍后启动抖店采集。')

@@ -2,10 +2,15 @@
   "source": "trade_shop_trade_overview",
   "page": "/shop/business-part",
   "filters": {
-    "operate_type": "0",
-    "content_type": "0",
     "traffic_channel": "1",
     "terminal_code": "all"
+  },
+  "scopes": {
+    "all":     {"label":"全店不限",  "operate_type":"0", "content_type":"0"},
+    "live":    {"label":"自营直播",  "operate_type":"1", "content_type":"1"},
+    "video":   {"label":"自营短视频","operate_type":"1", "content_type":"2"},
+    "card":    {"label":"自营商品卡","operate_type":"1", "content_type":"3"},
+    "partner": {"label":"合作不限",  "operate_type":"2", "content_type":"0"}
   },
   "required": {
     "income_amt": "price",

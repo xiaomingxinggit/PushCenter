@@ -4,7 +4,7 @@ import { mkdtemp, readFile, readdir, rm } from 'node:fs/promises'
 import { join } from 'node:path'
 import { tmpdir } from 'node:os'
 import { shopNames } from '../src/modules/operations/model.ts'
-import { prepareAttachment, parseDelivery, savePictures, sendPictures, sendStudioGroup, studioGroupKey } from '../electron/main/delivery.ts'
+import { prepareAttachment, parseDelivery, savePictures, sendPictures, sendStudioGroup, studioGroupKey, registeredGroups, reportGroupKey } from '../electron/main/delivery.ts'
 import { LocalStore } from '../electron/main/local-store.ts'
 import * as ding from '../electron/main/dingtalk.ts'
 import { createLocalService, type LocalConfig } from '../electron/main/local-service.ts'
@@ -14,7 +14,6 @@ const stores = shopNames.map(shop=>'<section class="op-store"><h2>'+shop+'</h2><
   ['refundRate','adRate','totalRate'].map(key=>'<tr class="op-rate" data-metric="'+key+'"><td>15.00%</td><td>15.00%</td><td>15.00%</td></tr>').join('')
 const valid = blank.replace('<article id="op-page"></article>', '<main class="pc-edition"><header class="edition-head"><h1>日报</h1><span>2026.06.16</span></header><input id="show-ops"/><input id="show-hosts"/><article id="op-page" data-source="trade_shop_trade_overview">'+stores+'</article>')
   .replace('<article id="host-page"></article>', '<article id="host-page"><section class="pc-section pc-people"><table><tbody><tr><th><div class="pc-person">示例</div></th></tr></tbody></table></section></article></main>')
-const bytes = new TextEncoder().encode(valid)
 const studio = valid.slice(0, valid.indexOf('<body>')).replace('<title>日报','<title>主播业绩日报') + '<body><article class="pc-report"><h1>主播业绩日报</h1><div class="pc-ratio">3.81</div><div class="pc-bars"></div>' + valid.split('<article id="host-page">')[1].replace('</main>','')
 const shop = valid.slice(0, valid.indexOf('<input')).replace('<title>日报','<title>抖店运营日报').replace('<h1>日报','<h1>抖店运营日报') + valid.slice(valid.indexOf('<article id="op-page"'),valid.indexOf('<article id="host-page"')) + '</main></body></html>'
 const images = [{kind:'studio' as const, html:studio},{kind:'shop' as const,html:shop}]
@@ -23,14 +22,48 @@ const groupHtml=studio.replace('</h1>','</h1>'+groupTime)
 const groupTarget={name:'直播测试群',organization:'测试公司',members:12}
 const groupRequest=(html=groupHtml)=>({kind:'studio',period:'day',date:'2026-06-16',name:'主播业绩日报_2026-06-16.html',
   bytes:Buffer.from(html),images:[{kind:'studio',html}],group:groupTarget})
-const input = { kind:'bundle' as const, images, format:'html' as const, date:'2026-06-16', period:'day' as const, name: '日报.html', bytes, contact: { nickname: '小李', realName: '李测试', role: '运营主管' } }
+const bytes = new TextEncoder().encode(shop)
+const input = { kind:'shop' as const, images:[images[1]], format:'html' as const, date:'2026-06-16', period:'day' as const, name: '抖店运营日报_2026-06-16.html', bytes, contact: { nickname: '小李', realName: '李测试', role: '运营主管' } }
 
-test('组合报告和抖店图片中出现旧首页模板时拒绝推送',()=>{
-  const old=(html:string)=>html.replace(' data-source="trade_shop_trade_overview"','')
-  assert.throws(()=>parseDelivery({...input,bytes:Buffer.from(old(valid))}),/成交概览/)
-  assert.throws(()=>parseDelivery({...input,images:images.map(i=>({...i,html:old(i.html)}))}),/成交概览/)
-  assert.throws(()=>parseDelivery({...input,kind:'shop',name:'抖店运营日报_2026-06-16.html',
-    bytes:Buffer.from(old(shop)),images:[{kind:'shop',html:old(shop)}]}),/成交概览/)
+test('附件生成并通过校验后才通知钉钉自动化，窗口通知失败不影响定位复制',async t=>{
+  const dir=await mkdtemp(join(tmpdir(),'pc-locate-notify-'))
+  const invalid=async()=>{throw Error('不应调取其他组件')}
+  const order:string[]=[]
+  const service=await createLocalService({
+    appDir:process.cwd(),appData:dir,temp:dir,scheduleDir:dir,native:'',openFolder:invalid,capture:invalid,
+    onAutomation:async kind=>{order.push(kind);throw Error('窗口已关闭')},
+    adapters:{download:invalid,contact:async (_exe,_id,_name,_contact,mode)=>{order.push(mode!)}},
+  })
+  t.after(async()=>{await service.close();await rm(dir,{recursive:true,force:true,maxRetries:4})})
+  const prepare=service.actions.get('center:prepare-dingtalk')!
+  await assert.rejects(prepare({...input,contact:{}}),/昵称/)
+  await assert.rejects(prepare({...input,format:'shop'}),/其他组件/)
+  assert.deepEqual(order,[])
+  await prepare(input)
+  assert.deepEqual(order,['dingtalk','contact'])
+})
+
+test('拒绝旧组合报告以及旧首页抖店图片',()=>{
+  const old=shop.replace(' data-source="trade_shop_trade_overview"','')
+  assert.throws(()=>parseDelivery({...input,kind:'bundle',name:'日报.html',bytes:Buffer.from(valid),images}))
+  assert.throws(()=>parseDelivery({...input,bytes:Buffer.from(old),images:[{kind:'shop',html:old}]}),/成交概览/)
+})
+
+test('跨周一零点提交周报时，群防重键始终使用预览时核实的周期',async t=>{
+  const dir=await mkdtemp(join(tmpdir(),'pc-group-week-'))
+  t.after(()=>rm(dir,{recursive:true,force:true}))
+  t.mock.timers.enable({apis:['Date'],now:Date.parse('2026-06-28T23:59:59+08:00')})
+  const html=shop.replaceAll('日报','周报').replace('2026-06-16','2026-06-15 至 2026-06-21')
+    .replace('2026.06.16','2026.06.15 至 2026.06.21')
+  const packet={...input,period:'week',date:'2026-06-25',name:'抖店运营周报_2026-06-15.html',
+    bytes:Buffer.from(html),images:[{kind:'shop',html}],contacts:[],groups:[groupTarget],formats:['shop'],
+    batchId:'4f5aab86-0093-4afb-b396-8181b09b6b6e'}
+  let key=''
+  const sent=await sendPictures(dir,packet,{contacts:[],groups:[groupTarget],begin:()=>{},submit:async()=>{},
+    capture:async()=>{t.mock.timers.tick(2000);return Buffer.from('模拟图片')},
+    submitGroup:async(_id,_file,group,date,kind,period)=>{key=reportGroupKey(date,group,kind,period)}})
+  assert.equal(sent.submitted,1,sent.error)
+  assert.equal(key,reportGroupKey('2026-06-21',groupTarget,'shop','week'))
 })
 
 test('群推送防重统一企业名括号，兼容不同宽度的旧记录',async t=>{
@@ -98,7 +131,7 @@ test('主播日报群任务只允许已核验的群和单张独立日报，重�
   let service=await createLocalService(config)
   t.after(async()=>{await service.close();await rm(dir,{recursive:true,force:true,maxRetries:4})})
   const call=(name:string,raw:unknown=null)=>service.actions.get('center:'+name)!(raw)
-  const before=await call('daily-task')
+  const before=await call('daily-tasks')
   await assert.rejects(call('send-studio-group',request),/群/)
   for (const data of [{...group,members:0},{...group,organization:'公司\n其他人'},{...group,name:'其他群'}]) {
     await assert.rejects(call('save-studio-group',data))
@@ -126,14 +159,14 @@ test('主播日报群任务只允许已核验的群和单张独立日报，重�
   assert.ok(saved.started>0)
   assert.deepEqual(await call('studio-group-status','2026-06-17'),{group,started:null})
   assert.deepEqual(log,['核验','提交'])
-  assert.deepEqual(await call('daily-task'),before)
+  assert.deepEqual(await call('daily-tasks'),before)
   assert.deepEqual(await readdir(join(dir,'PushCenter','reports')),[])
 })
 
-test('钉钉附件限定为当前双页 HTML，检验收件人字段和文件名', () => {
+test('钉钉附件限定为当前单份 HTML，检验收件人字段和文件名', () => {
   assert.deepEqual(parseDelivery(input),input)
-  for (const value of [blank, valid.replace('2026-06-16','2026-06-15'), valid.replace(shopNames[0],shopNames[1]), valid.replace('pc-person','missing'), valid.replace('adRate','totalRate')]) {
-    assert.throws(()=>parseDelivery({...input,bytes:new TextEncoder().encode(value)}))
+  for (const value of [blank, shop.replace('2026-06-16','2026-06-15'), shop.replace(shopNames[0],shopNames[1]), shop.replace('adRate','totalRate')]) {
+    assert.throws(()=>parseDelivery({...input,bytes:new TextEncoder().encode(value),images:[{kind:'shop',html:value}]}))
   }
   assert.throws(()=>parseDelivery({...input,period:'week'}))
   for (const name of ['../../日报.html','日报.exe','排班表.xlsx','周报.html']) {
@@ -153,7 +186,7 @@ test('定位前单独暂存预览原件，核对联系人失败时清理，不�
   const run = async (id: string, name: string, contact: typeof input.contact) => {
     assert.match(id,/^[0-9a-f]{32}$/)
     assert.deepEqual(contact,input.contact)
-    assert.equal(name,'日报.html')
+    assert.equal(name,input.name)
     assert.deepEqual(await readFile(join(root,id,name)),Buffer.from(bytes))
   }
   await prepareAttachment(root,input,run)
@@ -162,7 +195,7 @@ test('定位前单独暂存预览原件，核对联系人失败时清理，不�
   await assert.rejects(prepareAttachment(root,input,async()=>{throw new Error('未找到')}),/未找到/)
   assert.deepEqual(await readdir(root),first)
 })
-test('独立模板各自可用，组合只接受同期两份独立原稿，不能把标签页当图片来源', () => {
+test('单份模板需与原稿一致，拒绝混合报告', () => {
   for (const {kind,html} of images) {
     const name = (kind === 'shop' ? '抖店运营日报' : '主播业绩日报')+'_2026-06-16.html'
     const file = {...input,kind,format:kind,bytes:new TextEncoder().encode(html),name,images:[{kind,html}]}
@@ -181,7 +214,7 @@ test('两张图分文件导出，遇到同名文件保留原件，单次钉钉�
     assert.ok(html===studio || html===shop)
     return Buffer.from(html===studio?'studio':'shop')
   }
-  const names=await savePictures(dir,'elsewhere',input,capture)
+  const names=[...await savePictures(dir,'elsewhere',groupRequest(studio),capture),...await savePictures(dir,'elsewhere',input,capture)]
   assert.deepEqual(names,['直播间-日报.png','抖店-日报.png'])
   assert.equal(await readFile(join(dir,names[0]),'utf8'),'studio')
   assert.equal(await readFile(join(dir,names[1]),'utf8'),'shop')
@@ -194,7 +227,7 @@ test('两张图分文件导出，遇到同名文件保留原件，单次钉钉�
   },capture)
 })
 
-test('周报和月报按周期生成两个独立文件名，第二张失败时回滚第一张', async t => {
+test('周报和月报按周期生成独立文件名，渲染失败时不留下文件', async t => {
   const dir = await mkdtemp(join(tmpdir(),'push-cycle-'))
   t.after(() => rm(dir, {recursive:true, force:true}))
   for (const [period,title,interval] of [
@@ -202,13 +235,10 @@ test('周报和月报按周期生成两个独立文件名，第二张失败时�
   ] as const) {
     const update = (doc: string) => doc.replaceAll('日报',title).replaceAll('2026-06-16',interval)
       .replaceAll('2026.06.16', interval.replaceAll('-','.'))
-    const file = { ...input, period, name:title + '.html', bytes: new TextEncoder().encode(update(valid)),
-      images:images.map(img=>({...img,html:update(img.html)})) }
-    const names = ['直播间-' + title + '.png','抖店-' + title + '.png']
-    await assert.rejects(savePictures(dir, 'elsewhere', file, async html => {
-      if (html.includes('抖店运营')) throw new Error('渲染中断')
-      return Buffer.from(html)
-    }), /渲染中断/)
+    const file = { ...input, period, name:'抖店运营' + title + '_' + interval.slice(0,10) + '.html',
+      bytes: new TextEncoder().encode(update(shop)), images:[{kind:'shop',html:update(shop)}] }
+    const names = ['抖店-' + title + '.png']
+    await assert.rejects(savePictures(dir, 'elsewhere', file, async () => { throw new Error('渲染中断') }), /渲染中断/)
     assert.ok(!(await readdir(dir)).includes(names[0]))
     assert.deepEqual(await savePictures(dir,'elsewhere',file,async html => Buffer.from(html)), names)
   }
@@ -218,7 +248,7 @@ test('多人推送先核对完整名单和图片，逐人逐张提交，失败�
   const root=await mkdtemp(join(tmpdir(),'pc-send-'))
   t.after(()=>rm(root,{recursive:true,force:true}))
   const contacts=[{...input.contact,department:'公司-运营组'}, {nickname:'小张',realName:'张测试',role:'运营主管',department:'公司-项目组'}]
-  const request={...input,batchId:'6a6f1416-b484-4b55-9bd8-8b3cf165a799', contacts, formats:['studio','shop']}
+  const request={...input,batchId:'6a6f1416-b484-4b55-9bd8-8b3cf165a799', contacts, formats:['shop']}
   const sent:string[]=[],started:string[]=[],captures:string[]=[]
   let fail=0
   const handlers={
@@ -237,15 +267,15 @@ test('多人推送先核对完整名单和图片，逐人逐张提交，失败�
   }
   await assert.rejects(sendPictures(root,{...request,contacts:[input.contact]},{...handlers,contacts:[input.contact]}),/部门/)
   assert.deepEqual([sent,started,captures],[[],[],[]])
-  assert.deepEqual(await sendPictures(root,request,handlers),{submitted:4})
-  assert.deepEqual(captures,[studio,shop])
+  assert.deepEqual(await sendPictures(root,request,handlers),{submitted:2})
+  assert.deepEqual(captures,[shop])
   assert.deepEqual(started,[request.batchId])
-  assert.deepEqual(sent,['小李直播间-日报.png','小李抖店-日报.png','小张直播间-日报.png','小张抖店-日报.png'])
+  assert.deepEqual(sent,['小李抖店-日报.png','小张抖店-日报.png'])
   assert.deepEqual(await readdir(root),[])
   sent.length=0
   fail=2
   assert.deepEqual(await sendPictures(root,request,handlers),{submitted:1,error:'请核对会话'})
-  assert.deepEqual(sent,['小李直播间-日报.png','小李抖店-日报.png'])
+  assert.deepEqual(sent,['小李抖店-日报.png','小张抖店-日报.png'])
   assert.deepEqual(await readdir(root),[])
   sent.length=0
   await assert.rejects(sendPictures(root,request,{...handlers,capture:async html=>{
@@ -254,4 +284,43 @@ test('多人推送先核对完整名单和图片，逐人逐张提交，失败�
   }}),/生成失败/)
   assert.deepEqual(sent,[])
   assert.deepEqual(await readdir(root),[])
+})
+
+test('分开推送日报给个人与群，群资料只接受完整已核验匹配，同一群可收两种日报',async t=>{
+  const dir=await mkdtemp(join(tmpdir(),'pc-people-and-groups-'))
+  t.after(()=>rm(dir,{recursive:true,force:true}))
+  const person={...input.contact,department:'公司-运营组'}
+  const group={name:'直播 1 组（上海）',organization:'示例公司',members:8,confidential:false}
+  assert.notEqual(reportGroupKey(input.date,group,'shop'),reportGroupKey(input.date,group,'studio'))
+  assert.notEqual(reportGroupKey(input.date,group,'shop'),reportGroupKey(input.date,group,'douyin'))
+  assert.notEqual(reportGroupKey(input.date,group,'shop','day'),reportGroupKey(input.date,group,'shop','week'))
+  assert.notEqual(reportGroupKey(input.date,group,'shop','month'),reportGroupKey(input.date,group,'shop','week'))
+  assert.equal(reportGroupKey('2026-06-17',group,'shop','week'),reportGroupKey(input.date,group,'shop','week'))
+  assert.equal(reportGroupKey(input.date,group,'studio'),studioGroupKey(input.date,group))
+  assert.equal(studioGroupKey(input.date,group),studioGroupKey(input.date,{...group,name:'直播 1 组(上海)'}))
+  assert.deepEqual(registeredGroups([group],[group]),[group])
+  const sent:string[]=[]
+  const packet={...input,contacts:[person],groups:[group],formats:['shop'],batchId:'6a6f1416-b484-4b55-9bd8-8b3cf165a799'}
+  const handlers={contacts:[person],groups:[group],begin:()=>{},capture:async()=>Buffer.from('模拟图片'),
+    submit:async()=>{sent.push('人')},
+    submitGroup:async (_id:string,filename:string,target:typeof groupTarget,date:string,kind:string)=>{
+      assert.deepEqual(target,group)
+      assert.equal(date,input.date)
+      sent.push([kind,filename].join(' '))
+    }}
+  for(const groups of [[{...group,confidential:true}],[{...group,members:6}],[group,group],[{...group,name:' 未知'}],
+    [{...group,confidential:'false'}],[{...group,organization:'其他公司'}],null]) {
+    await assert.rejects(sendPictures(dir,{...packet,groups},handlers))
+  }
+  await assert.rejects(sendPictures(dir,packet,{...handlers,submitGroup:undefined}))
+  const warning=groupHtml.replace('<body>','<body><p class="pc-warning">警告</p>')
+  const single={...packet,contacts:[],formats:['studio']}
+  for(const html of [warning,studio]) {
+    await assert.rejects(sendPictures(dir,{...single,...groupRequest(html)},handlers))
+  }
+  assert.deepEqual(sent,[])
+  assert.deepEqual(await sendPictures(dir,packet,handlers),{submitted:2})
+  assert.deepEqual(await sendPictures(dir,{...single,...groupRequest()},handlers),{submitted:1})
+  assert.deepEqual(sent,['人','shop 抖店-日报.png','studio 直播间-日报.png'])
+  assert.deepEqual(await readdir(dir),[])
 })

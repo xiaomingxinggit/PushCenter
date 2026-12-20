@@ -8,14 +8,16 @@ if (process.platform === 'win32') {
   const types = join(windows, 'System32', 'WinMetadata')
   const dlls = ['System.Runtime', 'System.Runtime.WindowsRuntime', 'System.Runtime.InteropServices.WindowsRuntime']
   const winmd = ['Foundation', 'Graphics', 'Globalization', 'Storage', 'Media']
-  mkdirSync('dist/native', { recursive: true })
+  const directory = process.argv[2] || 'dist/native'
+  mkdirSync(directory, { recursive: true })
   execFileSync(join(framework, 'csc.exe'), [
-    '/nologo', '/optimize+', '/platform:x64', '/codepage:65001', '/utf8output', '/out:' + join('dist', 'native', 'ReadRoster.exe'),
+    '/nologo', '/optimize+', '/platform:x64', '/codepage:65001', '/utf8output', '/out:' + join(directory, 'ReadRoster.exe'),
     '/r:System.Drawing.dll', '/r:System.Windows.Forms.dll',
     ...['UIAutomationClient', 'UIAutomationTypes', 'WindowsBase'].map(lib => '/r:' + join(framework, 'WPF', lib + '.dll')),
     ...dlls.map(lib => '/r:' + join(framework, lib + '.dll')),
     ...winmd.map(lib => '/r:' + join(types, 'Windows.' + lib + '.winmd')),
     join('native', 'ReadRoster.cs'), join('native', 'Contact.cs'), join('native', 'ContactMatch.cs'), join('native', 'PictureSender.cs'),
-    join('native', 'StudioGroup.cs'),
+    join('native', 'StudioGroup.cs'), join('native', 'Screenshot.cs'), join('native', 'DingTalkWindow.cs'),
   ], { stdio: 'inherit' })
+  if (!process.argv[2]) await import('./build-update.mjs')
 }

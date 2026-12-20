@@ -1,8 +1,39 @@
 using System;
+using System.Text;
 
 class VerifyContacts {
-    static void Must(bool valid) { if (!valid) throw new Exception("联系人核验错误"); }
-    static void Main() {
+    static void Must(bool valid, [System.Runtime.CompilerServices.CallerLineNumber] int line = 0) {
+        if (!valid) {
+            Console.Error.WriteLine("ContactMatchTests.cs line " + line);
+            Environment.Exit(1);
+        }
+    }
+
+    // 在临时目录充当原生助手的进程边界，不链接任何窗口操作或发送代码。
+    static void VerifyProtocol(string[] args) {
+        Console.InputEncoding = new UTF8Encoding(false);
+        string input = Console.In.ReadToEnd();
+        if (args.Length == 1) {
+            Must(args[0] == "check-report-group");
+            Must(input == "日报 A组（上海）\n测试公司\n18\ninternal\n");
+            Console.WriteLine("STUDIO_GROUP_VERIFIED");
+            return;
+        }
+        Must(args.Length == 3 && args[1] == new string('a', 32));
+        if (args[0] == "send-studio-group") {
+            Must(input == "直播测试群\n测试公司\n18\n" && args[2] == "直播间-日报.png");
+        } else {
+            Must(args[0] == "send-report-group");
+            if (args[2] == "抖店-日报.png" || args[2] == "视频组-周报.png") Must(input == "日报 A组（上海）\n测试公司\n18\ninternal\n");
+            else Must(input == "直播测试群\n测试公司\n18\nconfidential\n" && args[2] == "直播间-日报.png");
+        }
+        Console.WriteLine("STUDIO_GROUP_VERIFIED");
+        Console.WriteLine("SUBMITTING");
+        Console.WriteLine("PICTURE_SUBMITTED");
+    }
+
+    static void Main(string[] args) {
+        if (args.Length > 0) { VerifyProtocol(args); return; }
         const string nick = "小林", name = "林测试", role = "运营主管";
         Must(ContactMatch.Candidate("小林（姓名：林测试）",nick,name,true));
         Must(ContactMatch.Candidate("小林 ( 姓名 林测试",nick,name,true));
@@ -59,6 +90,11 @@ class VerifyContacts {
         Must(ContactMatch.Attachment("月报.html"));
         Must(ContactMatch.Attachment("主播业绩日报_2026-12-16.html"));
         Must(ContactMatch.Attachment("抖店运营周报_2026-12-14.html"));
+        Must(ContactMatch.Attachment("抖音数据月报_2026-12-01.html"));
+        Must(ContactMatch.Attachment("抖音数据-日报.png"));
+        Must(ContactMatch.Attachment("视频组月报_2026-12-01.html"));
+        Must(ContactMatch.Attachment("视频组-日报.png"));
+        Must(!ContactMatch.StudioPicture("视频组-日报.png"));
         Must(!ContactMatch.Attachment("../月报.html"));
         Must(!ContactMatch.Attachment("日报.png"));
         Must(!ContactMatch.Attachment("抖店-日报.png.exe"));
@@ -73,18 +109,59 @@ class VerifyContacts {
         Must(ContactMatch.AmbiguousGroup(new[]{"直播测试群（12）", "直播测试群（12）"}, group));
         Must(ContactMatch.GroupCandidate("直播测试群（12）内部群保密",group,12));
         Must(ContactMatch.GroupCandidate("直播测试群 (12)",group,12));
+        Must(ContactMatch.GroupCandidate("直播测试群（12）内部",group,12));
+        Must(ContactMatch.GroupCandidate("直播测试群（12）内",group,12));
+        Must(ContactMatch.GroupCandidate("直播测试群〔12）",group,12));
+        Must(ContactMatch.GroupCandidate("直播测试群（12〕内部群",group,12));
+        Must(ContactMatch.AmbiguousGroup(new[]{"直播测试群〔12〕", "直播测试群(16)内"},group));
+        Must(!ContactMatch.GroupCandidate("直播测试群〔112〕",group,12));
+        Must(!ContactMatch.GroupCandidate("直播测拭群〔12）",group,12));
+        Must(!ContactMatch.GroupCandidate("直播测试群〔12〕二群",group,12));
+        Must(!ContactMatch.GroupCandidate("直播测试群（112）内部",group,12));
+        Must(!ContactMatch.GroupCandidate("直播测试群02）内部",group,12));
+        Must(!ContactMatch.GroupCandidate("直播测试群（12）内部二群",group,12));
+        Must(ContactMatch.AmbiguousGroup(new[]{"直播测试群（12）内部", "直播测试群(14)内"},group));
         Must(ContactMatch.GroupCandidate("直播测试群（12）（种@00",group,12));
         Must(!ContactMatch.GroupCandidate("直播测试群（12）（123）",group,12));
         Must(!ContactMatch.GroupCandidate("直播测试群(112)",group,12));
         Must(!ContactMatch.GroupCandidate("直播测试群(12)二群",group,12));
         Must(!ContactMatch.GroupCandidate("其他直播测试群(12)",group,12));
         Must(!ContactMatch.GroupCandidate("直播测试群",group,12));
+        const string daily = "运营 A组（上海）-01_B";
+        Must(ContactMatch.GroupCandidate("运营A组(上海)-01_B (12) 内部群",daily,12));
+        Must(ContactMatch.AmbiguousGroup(new[]{"运营A组(上海)-01_B (12)", "运营 A组（上海）-01_B(13)"},daily));
+        Must(!ContactMatch.GroupCandidate("运营A组(上海)-01_B (13)",daily,12));
+        Must(ContactMatch.OcrGlyph("一",20,4,64) == "-");
+        Must(ContactMatch.OcrGlyph("一",64,6,64) == "一");
+        Must(ContactMatch.OcrGlyph("一",18,20,64) == "一");
+        Must(ContactMatch.OcrGlyph("二",20,4,64) == "二");
+        Must(!ContactMatch.GroupHeader("运营A组（上海）-01_B","归属于 测试公司","内部群,保密",daily,company));
         Must(ContactMatch.GroupHeader(group,"归属于 测试公司","内部群, 保密,",group,company));
         Must(!ContactMatch.GroupHeader("直播测试群2","归属于 测试公司","内部群, 保密,",group,company));
         Must(!ContactMatch.GroupHeader(group,"归属于 测试公司分部","内部群, 保密,",group,company));
         Must(!ContactMatch.GroupHeader(group,"归属于 测试公司","内部群,",group,company));
         Must(!ContactMatch.GroupHeader(group,"归属于 测试公司","外部群, 保密,",group,company));
         Must(!ContactMatch.GroupHeader(group,"小林（测试公司 | 运营主管）","",group,company));
+        Must(ContactMatch.GroupHeader(daily,"归属于 测试公司","内部群,",daily,company,false));
+        Must(!ContactMatch.GroupHeader(daily,"归属于 测试公司","内部",daily,company,false));
+        Must(!ContactMatch.GroupHeader(daily,"归属于 测试公司","内部群,保密,",daily,company,false));
+        Must(!ContactMatch.GroupHeader(daily,"归属于 测试公司","内部群,其他",daily,company,false));
+        Must(!ContactMatch.GroupHeader(daily,"归属于 测试公司","外部群,",daily,company,false));
+        Must(!ContactMatch.GroupHeader(daily,"归属于 其他公司","内部群,",daily,company,false));
+        Must(!ContactMatch.GroupHeader(daily,"归属于 测试公司","",daily,company,false));
+        Must(ContactMatch.ReportGroupName(daily));
+        Must(ContactMatch.ReportGroupName(new string('中',48)));
+        foreach (var invalid in new[]{"群",new string('中',49)," 群名","群名 ","群名\n","群/名","群名\t其他","群名:测试"})
+            Must(!ContactMatch.ReportGroupName(invalid));
+        Must(ContactMatch.ReportPicture("直播间-日报.png"));
+        Must(ContactMatch.ReportPicture("抖店-日报.png"));
+        Must(ContactMatch.ReportPicture("抖店-周报.png"));
+        Must(ContactMatch.ReportPicture("直播间-月报.png"));
+        Must(ContactMatch.ReportPicture("抖音数据-周报.png"));
+        Must(ContactMatch.ReportPicture("视频组-周报.png"));
+        Must(!ContactMatch.ReportPicture("视频组-年报.png"));
+        foreach (var invalid in new[]{"抖音数据-年报.png","抖店-日报.png.exe","直播间-月报.png\n","日报.html","../抖店-日报.png"})
+            Must(!ContactMatch.ReportPicture(invalid));
         Must(ContactMatch.StudioPicture("直播间-日报.png"));
         Must(!ContactMatch.StudioPicture("抖店-日报.png"));
         Must(!ContactMatch.StudioPicture("直播间-周报.png"));

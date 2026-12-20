@@ -76,7 +76,8 @@ export async function syncSchedule(dir: string, download: Download, polling = { 
     await rename(ready, destination).catch(() => {
       throw new Error('无法更新桌面排班表，请关闭占用这份文件的 Excel 后重试。')
     })
-    return { shifts: fresh.shifts, bytes: new Uint8Array(fresh.bytes), downloadedAt, sameContent }
+    return { shifts: fresh.shifts, ...(fresh.restDays.length ? {restDays:fresh.restDays} : {}),
+      bytes: new Uint8Array(fresh.bytes), downloadedAt, sameContent }
   } finally {
     await rm(ready, { force: true }).catch(() => {})
     await rm(staging, { force: true }).catch(() => {})

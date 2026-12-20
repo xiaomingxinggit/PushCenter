@@ -15,10 +15,29 @@ const at = '2026-06-03T08:05:00Z'
 const next = '2026-06-03T08:06:00Z'
 const record: Snapshot = { shop: stores[0], collectedAt: at, data: { startDate:day, endDate:day,
   rows:[{date:day,time:'09:00:00',cost:20,gmv:100}] } }
-const {indicators}=createRequire(import.meta.url)('./trade-fixture.cjs')
+const {indicators,segments}=createRequire(import.meta.url)('./trade-fixture.cjs')
 const values=Object.fromEntries(indicators.map(({key}:{key:string})=>[key,1]))
 const batch = { source:'trade_shop_trade_overview', start:day, end:day, collectedAt:at,
-  shops:shopNames.map(shop=>({shop,indicators,current:values,previous:values})) }
+  shops:shopNames.map(shop=>({shop,indicators,current:values,previous:values,segments:segments(values)})) }
+
+test('三店日归档一次写入五组，重启后共用该批数据，缺组不能替换',async t=>{
+  const dir=await mkdtemp(join(tmpdir(),'pc-five-scopes-'))
+  t.after(()=>rm(dir,{recursive:true,force:true,maxRetries:5}))
+  const db=await LocalStore.open(dir)
+  try {
+    await db.operations.save(batch)
+    const partial=structuredClone(batch)
+    partial.collectedAt=next
+    delete partial.shops[0].segments.partner
+    await assert.rejects(db.operations.save(partial),/明细|合作/)
+    await assert.rejects(db.operations.save({...partial,shops:partial.shops.map(({segments,...row})=>row)}),/明细|五组/)
+  } finally {db.close()}
+  const fresh=await LocalStore.open(dir)
+  try {
+    assert.deepEqual(fresh.dailyBatch(day,0),batch)
+    assert.deepEqual((await fresh.operations.summary()).batches,[batch])
+  } finally {fresh.close()}
+})
 
 test('旧首页归档不能导入、预览或定时发送，同一天可以重新采集成交概览',async t=>{
   const dir=await mkdtemp(join(tmpdir(),'pc-only-trade-'))
@@ -35,10 +54,10 @@ test('旧首页归档不能导入、预览或定时发送，同一天可以重�
     raw.close()
     assert.deepEqual(await db.operations.summary(),{batches:[],unreadable:[]})
     for(const shop of stores) await db.performance.save({...record,shop})
-    assert.throws(()=>db.dailySources(day,0),/不完整|成交概览/)
+    assert.throws(()=>db.dailyBatch(day,0),/不完整|成交概览/)
     await assert.rejects(db.operations.save(old),/成交概览/)
     await db.operations.save({...batch,collectedAt:next})
-    assert.deepEqual(db.dailySources(day,0).batch.shops[0].current,values)
+    assert.deepEqual(db.dailyBatch(day,0).shops[0].current,values)
     assert.equal((await db.operations.summary()).batches.length,1)
     assert.equal(await readFile(oldFile,'utf8'),JSON.stringify(old))
   } finally { db.close() }
@@ -142,19 +161,82 @@ test('旧联系人可补全部门，保留精确身份和跨重启的批次防�
   } finally {db.close()}
 })
 
+test('主播逐日存档拒绝缺日、缺小时和冲突，重启复用，三店中任一家单独变动后需重新核对',async t=>{
+  const dir=await mkdtemp(join(tmpdir(),'pc-roster-days-'))
+  let db=await LocalStore.open(dir)
+  t.after(async()=>{db.close();await rm(dir,{recursive:true,force:true,maxRetries:5})})
+  for (const shop of stores) await db.performance.save({...record,shop})
+  const slot={date:day,store:stores[0],person:'测试主播',role:'主播' as const,startMinute:540,endMinute:600,
+    original:'测试主播',sheet:'排班',cell:'A1',group:'一',time:'09:00-10:00'}
+  const since=Date.parse(at)
+  assert.throws(()=>db.saveRosterDay(day,since,{shifts:[]}),/排班/)
+  assert.throws(()=>db.saveRosterDay(day,since,{shifts:[{...slot,date:'2026-06-01',endMinute:1500}]}),/排班/)
+  assert.throws(()=>db.saveRosterDay(day,since,{shifts:[{...slot,endMinute:660}]}),/明细缺失/)
+  assert.throws(()=>db.saveRosterDay(day,since,{shifts:[slot,{...slot,person:'另一主播'}]}),/重叠/)
+  assert.equal(db.studioDay(day),undefined)
+  assert.equal(db.saveRosterDay(day,since,{shifts:[],restDays:[day]}).rest,true)
+  const saved=db.saveRosterDay(day,since,{shifts:[slot]})
+  db.close()
+  db=await LocalStore.open(dir)
+  assert.deepEqual(db.studioDay(day),saved)
+  await db.performance.save({...record,collectedAt:next})
+  assert.equal(db.studioDay(day),undefined)
+})
+
 test('定时日报只使用本轮三店同一天数据，排除旧归档和跨日采集',async t=>{
   const dir=await mkdtemp(join(tmpdir(),'pc-daily-source-'))
   const db=await LocalStore.open(dir)
   t.after(async ()=>{db.close();await rm(dir,{recursive:true,force:true})})
   await db.operations.save(batch)
   for(const shop of stores) await db.performance.save({...record,shop,data:{...record.data,endDate:'2026-06-03'}})
-  assert.throws(()=>db.dailySources(day,Date.parse(at)),/三店/)
+  assert.equal(db.dailyBatch(day,Date.parse(at)).start,day)
+  assert.throws(()=>db.dailyHours(day,Date.parse(at)),/三店/)
   for(const shop of stores) await db.performance.save({...record,shop})
-  const current=db.dailySources(day,Date.parse(at))
-  assert.equal(current.batch.start,day)
-  assert.equal(current.hours.length,3)
-  assert.ok(current.hours.every(x=>x.date===day))
-  assert.throws(()=>db.dailySources(day,Date.parse(next)),/三店/)
+  const current=db.dailyHours(day,Date.parse(at))
+  assert.equal(current.length,3)
+  assert.ok(current.every(x=>x.date===day))
+  assert.throws(()=>db.dailyBatch(day,Date.parse(next)),/三店/)
   await db.operations.save({...batch,collectedAt:next})
-  assert.throws(()=>db.dailySources(day,Date.parse(next)),/三店/)
+  assert.throws(()=>db.dailyHours(day,Date.parse(next)),/三店/)
+  assert.equal(db.dailyBatch(day,Date.parse(next)).collectedAt,next)
+})
+
+test('移除旧组合但保留联系人、群、防重和历史，旧核验群继续使用原身份',async t=>{
+  const dir=await mkdtemp(join(tmpdir(),'pc-task-migrate-'))
+  t.after(()=>rm(dir,{recursive:true,force:true,maxRetries:5}))
+  const file=join(dir,'pushcenter.sqlite')
+  const person={nickname:'小林',realName:'林测试',role:'运营经理',department:'测试公司-运营部'}
+  const group={name:'直播测试群',organization:'测试公司',members:15}
+  const legacy=new DatabaseSync(file)
+  legacy.exec(`
+    CREATE TABLE state(key TEXT PRIMARY KEY,value TEXT NOT NULL);
+    CREATE TABLE daily_runs(day TEXT PRIMARY KEY,payload TEXT NOT NULL);
+    CREATE TABLE dispatches(batchId TEXT PRIMARY KEY,started INTEGER NOT NULL);
+    INSERT INTO dispatches VALUES('daily:2026-06-02',1234);
+    INSERT INTO daily_runs VALUES('2026-06-03','{"phase":"submitted"}');
+  `)
+  const add=legacy.prepare('INSERT INTO state VALUES(?,?)')
+  add.run('daily',JSON.stringify({enabled:true,contacts:[person],time:'09:05',revision:3,savedAt:1}))
+  add.run('studioGroup',JSON.stringify(group))
+  legacy.close()
+  let db=await LocalStore.open(dir)
+  try {
+    assert.deepEqual(db.dailyTasks(),[])
+    assert.deepEqual(db.contacts(),[person])
+    assert.equal(db.dispatchStarted('daily:2026-06-02'),1234)
+    assert.deepEqual(db.groups(),[group])
+    const ordinary={...group,name:'单独运营群',confidential:false}
+    assert.deepEqual(db.saveGroup(ordinary),[group,ordinary])
+    assert.deepEqual(db.saveGroup({...ordinary,members:20}),[group,{...ordinary,members:20}])
+    assert.equal(db.studioGroup()?.name,group.name)
+    db.close()
+    db=await LocalStore.open(dir)
+    assert.deepEqual(db.dailyTasks(),[])
+    assert.deepEqual(db.groups(),[group,{...ordinary,members:20}])
+    const check=new DatabaseSync(file,{readOnly:true})
+    try {
+      assert.equal(check.prepare("SELECT value FROM state WHERE key='daily'").get(),undefined)
+      assert.equal(check.prepare('SELECT day FROM daily_runs').get()?.day,'2026-06-03')
+    } finally {check.close()}
+  } finally {db.close()}
 })

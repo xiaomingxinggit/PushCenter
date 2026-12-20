@@ -21,7 +21,8 @@ function shopOrder(name, type) {
 
 function loginChoice(names, type, expected) {
     const candidates = expected ? [expected] : shops;
-    const name = candidates.map(shop => shopName(shop, type)).find(target => names.includes(target));
+    const name = candidates.flatMap(shop => type === 'video' ? [shop, aliases.get(shop)] : [shopName(shop, type)])
+        .find(target => target && names.includes(target));
     if (name && names.filter(value => value === name).length === 1) return name;
 }
 
@@ -30,22 +31,32 @@ function isLogin(href) {
     return url.origin === origin && /^\/login\/?$/.test(url.pathname);
 }
 
-async function readIdentity(page, requireVisibleId = false, onVerification) {
+async function readIdentity(page, requireVisibleId = false, onVerification, allowCompact = false) {
     const url = new URL(page.url());
     if (url.origin !== origin) return null;
     const ids = url.searchParams.getAll('aavid');
     if (ids.length > 1) return null;
-    const info = await page.evaluate(() => {
+    const info = await page.evaluate(compact => {
         const visible = node => node.getClientRects().length && node.checkVisibility({ checkOpacity: true, checkVisibilityCSS: true });
         if ([...document.querySelectorAll('#captcha_container, iframe[src*="captcha"]')].some(visible)) return { verification: true };
         const names = [...document.querySelectorAll('.qc-navigator-account .shop-name:not(.gray)')].filter(visible);
+        // 窄窗口下千川把名称和编号折叠在可见的头像内。视频组还会核对地址和账户接口。
+        if (!names.length && compact) {
+            const slots = [...document.querySelectorAll('.qc-navigator-account [data-auto-id="popover-hover-slot"] .account-info-container')].filter(visible);
+            if (slots.length !== 1) return null;
+            const titles = slots[0].querySelectorAll('.shop-name:not(.gray)');
+            const labels = slots[0].querySelectorAll('.shop-name.gray');
+            if (titles.length !== 1 || labels.length !== 1) return null;
+            const id = (labels[0].title || labels[0].textContent || '').trim().replace(/^ID\s*[：:]\s*/i, '');
+            return { name: titles[0].textContent.trim(), account: id };
+        }
         if (names.length !== 1) return null;
         const title = names[0];
         const header = title.closest('.account-info-box') || title.closest('.qc-navigator-account');
         const label = [...header.querySelectorAll('.shop-name.gray')].find(visible);
         const account = (label?.title || label?.textContent || '').trim().replace(/^ID\s*[：:]\s*/i, '');
         return { name: title.textContent.trim(), account };
-    }).catch(() => null);
+    }, allowCompact && ids.length === 1).catch(() => null);
     if (info?.verification) return onVerification ? onVerification() : null;
     if (!info?.name || (requireVisibleId && !info.account) || (ids.length && info.account && ids[0] !== info.account) || page.url() !== url.href) return null;
     const account = info.account || ids[0];
@@ -53,7 +64,8 @@ async function readIdentity(page, requireVisibleId = false, onVerification) {
     return { name: info.name, account };
 }
 
-async function waitForAccount(page, { signal, progress, type, inspect, expected }, name, previousId, manual = false) {
+async function waitForAccount(page, checks, name, previousId, manual = false) {
+    const { signal, progress, type, inspect, expected } = checks;
     let start = Date.now();
     let timeout = name && !manual ? 30000 : 180000;
     let prompted = false;
@@ -67,7 +79,25 @@ async function waitForAccount(page, { signal, progress, type, inspect, expected 
         });
         const login = isLogin(page.url());
         if (!login && info && (!name || name === info.name) && info.account !== previousId) {
-            if (expected && info.name !== shopName(expected, type)) throw new ReportError('千川账号与目标店铺不符，请在内置浏览器核对登录。');
+            if (expected && info.name !== shopName(expected, type) &&
+                !(type === 'video' && info.name === aliases.get(expected))) {
+                // 抖店入口可能先打开本店基础账户。仅首次进入本店时允许切到配置的直播账户。
+                if (type !== 'performance' || name || info.name !== expected) {
+                    throw new ReportError('千川账号与目标店铺不符，请在内置浏览器核对登录。');
+                }
+                name = shopName(expected, type);
+                previousId = info.account;
+                progress('正在切换至 ' + name);
+                try {
+                    return await switchShop(page, name, checks, previousId);
+                } catch (error) {
+                    if (!(error instanceof MenuUnavailable)) throw error;
+                    progress('请在当前千川页面切换至 ' + name, true, page);
+                    prompted = true;
+                    start = Date.now();
+                    continue;
+                }
+            }
             if (prompted) progress('已核对千川账号', false);
             return info;
         }
@@ -182,7 +212,7 @@ function createVerificationCheck(signal, progress, read, source = '千川') {
 }
 
 async function openShops(page, type, signal, progress, expected) {
-    const inspect = createVerificationCheck(signal, progress, target => readIdentity(target, type === 'performance', () => true));
+    const inspect = createVerificationCheck(signal, progress, target => readIdentity(target, type === 'performance' || type === 'video', () => true, type === 'video'));
     const checks = { signal, type, progress, inspect, expected };
     const initial = await waitForAccount(page, checks);
     let active = initial;
@@ -227,6 +257,7 @@ async function openShops(page, type, signal, progress, expected) {
             page = replacement;
         },
         order: shopOrder(initial.name, type),
+        get current() { return active.name; },
         plansFirst: new URL(page.url()).pathname.startsWith('/overall-prom'),
         async select(shop) {
             const name = shopName(shop, type);

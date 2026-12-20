@@ -50,13 +50,27 @@ test('抖店首页按可见入口判断就绪，导航失败提示具体步骤',
   assert.equal(wait, 'commit')
 })
 
-for (const flaky of [false, true]) test(flaky ? '切店浮层消失时重新核对账户再重试' :
-  '女鞋使用直播账号，完成后不再切回原店', async () => {
+test('内置采集遇到其他店的千川账户时仍然拒绝', async () => {
+  const page = {
+    url: () => 'https://qianchuan.jinritemai.com/home?aavid=11',
+    isClosed: () => false,
+    evaluate: async () => ({ name: '示例鞋类旗舰店', account: '11' }),
+  }
+  await assert.rejects(openShops(page, 'performance', new AbortController().signal, () => {}, '示例女鞋旗舰店'),
+    /账号与目标店铺不符/)
+})
+
+for (const { title, flaky, embedded, manual } of [
+  { title: '女鞋使用直播账号，完成后不再切回原店' },
+  { title: '切店浮层消失时重新核对账户再重试', flaky: true },
+  { title: '内置采集从本店默认账户切到配置的直播账户后核验', embedded: true },
+  { title: '本店切换菜单不可用时保留原采集页，等待指定直播账户', embedded: true, manual: true },
+]) test(title, async () => {
   let attempts = 0
-  const stores = ['示例鞋类旗舰店', '示例女鞋旗舰店-6']
+  const stores = [embedded ? '示例女鞋旗舰店' : '示例鞋类旗舰店', '示例女鞋旗舰店-6']
   const origin = 'https://qianchuan.jinritemai.com'
   let current = 0
-  let url = origin + '/overall-prom/detail?aavid=11&adId=22'
+  let url = origin + (embedded ? '/home?aavid=11' : '/overall-prom/detail?aavid=11&adId=22')
   const targets = []
   const page = {
     url: () => url, isClosed: () => false, bringToFront: async () => {},
@@ -76,7 +90,7 @@ for (const flaky of [false, true]) test(flaky ? '切店浮层消失时重新核�
       async waitFor() {
         if (flaky && selector.includes('checkout-account') && ++attempts % 2) throw new Error('菜单意外关闭')
       },
-      async evaluate() {}, async hover() {},
+      async evaluate() {}, async hover() { if (manual) throw new Error('菜单未显示') },
       async click() {
         if (!this.target) return
         targets.push(this.target)
@@ -85,12 +99,19 @@ for (const flaky of [false, true]) test(flaky ? '切店浮层消失时重新核�
       },
     }),
   }
-  const shops = await openShops(page, 'performance', new AbortController().signal, () => {})
+  const prompts = []
+  const shops = await openShops(page, 'performance', new AbortController().signal, (_, waiting, target) => {
+    if (!waiting) return
+    prompts.push(target)
+    current = 1
+    url = origin + '/home?aavid=12'
+  }, embedded ? '示例女鞋旗舰店' : undefined)
   const identity = await shops.select('示例女鞋旗舰店')
   assert.equal(identity.account, '12')
   url = origin + '/overall-prom/detail?aavid=12&adId=33'
   assert.equal(shops.restore, undefined)
   assert.equal(current, 1)
-  assert.deepEqual(targets, [stores[1]])
+  assert.deepEqual(targets, manual ? [] : ['示例女鞋旗舰店-6'])
+  assert.deepEqual(prompts, manual ? [page] : [])
   if (flaky) assert.equal(attempts, 2)
 })

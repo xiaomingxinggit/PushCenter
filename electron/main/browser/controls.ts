@@ -4,6 +4,8 @@ import { exportProfile, importProfile } from '../profile.ts'
 import { handlersFor } from '../ipc.ts'
 import type { ShopBrowser } from './shops.ts'
 import type { BrowserCommand, ViewBounds } from '../../../src/center/browser.ts'
+import type { AssistantRequest } from '../../../src/center/assistant.ts'
+import { BrowserAssistant } from './assistant.ts'
 
 export const backgroundFlag='--pushcenter-background'
 
@@ -14,6 +16,15 @@ function loginItem() {
 }
 
 export function registerBrowser(windows:Set<BrowserWindow>,browser:ShopBrowser,directory:string) {
+  const assistant=new BrowserAssistant(browser,app.getPath('userData'))
+  const help=handlersFor(windows,'assistant')
+  help('status',()=>assistant.status())
+  help('set-key',(_window,key)=>assistant.setKey(key as string))
+  help('clear-key',()=>assistant.clearKey())
+  help('snapshot',(_window,id)=>assistant.snapshot(id as number))
+  help('ask',(_window,input)=>assistant.ask(input as AssistantRequest))
+  help('cancel',()=>assistant.cancel())
+  app.once('before-quit',()=>{void assistant.cancel()})
   const handle=handlersFor(windows,'browser')
   handle('state',async ()=>browser.state())
   handle('command',async (_window,request)=>browser.command(request as BrowserCommand))

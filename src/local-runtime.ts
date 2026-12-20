@@ -44,18 +44,30 @@ function localRuntime(token: string): DesktopRuntime {
 
   return {
     platform:'win32', electron:'', localWeb:true,
-    dailyTask: () => call('center/daily-task'),
+    dailyTasks: () => call('center/daily-tasks'),
+    deleteDailyTask: task => call('center/delete-daily-task',task),
+    groups: () => call('center/groups'),
+    saveGroup: group => call('center/save-group',group),
+    recognizeScreenshot: bytes => {
+      let binary = ''
+      for (let i=0; i<bytes.length; i+=16384) binary += String.fromCharCode(...bytes.subarray(i,i+16384))
+      return call('center/recognize-screenshot',btoa(binary))
+    },
     saveDailyTask: settings => call('center/save-daily-task',settings),
     contacts: () => call('center/contacts'),
     saveContact: contact => call('center/save-contact', contact),
     sendDingTalk: request => call('center/send-dingtalk', report(request)),
-    studioGroupStatus: date => call('center/studio-group-status', date),
-    sendStudioGroup: request => call('center/send-studio-group', report(request)),
     prepareDingTalk: request => call('center/prepare-dingtalk', report(request)),
     savePictures: request => call('center/save-pictures', report(request)),
     openPictures: folder => call('center/open-pictures',folder),
     saveExport: downloadFile,
     modules: {
+      video: {
+        list: () => call('video/list'),
+        status: () => call('video/status'),
+        collect: input => call('video/collect',input),
+        stop: id => call('video/stop',id),
+      },
       operations: {
         list: () => call('operations/list'),
         status: () => call('operations/status'),
@@ -65,7 +77,7 @@ function localRuntime(token: string): DesktopRuntime {
       hostPerformance: {
         savedSchedule: () => schedule('saved'),
         syncSchedule: () => sync(),
-        syncAndCollect: (range, operations) => sync({range, operations}),
+        syncAndCollect: range => sync({range}),
         loadHours: () => call('roi/hours'),
         collect: range => call('roi/collect',range),
         collectionStatus: () => call('roi/status'),

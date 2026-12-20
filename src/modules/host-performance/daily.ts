@@ -2,6 +2,13 @@ import { stores, summarize, total, type Boundary, type Hour } from './roi.ts'
 import { addDays } from '../../center/common.ts'
 import type { Slot } from './workbooks.ts'
 
+// 跨夜班的尾段不能证明次日排班已齐。无班次的日期必须在原表明确标为休息。
+export function requireRosterDate(day:string, shifts:Slot[], restDays:string[]=[]) {
+  if (!shifts.some(s=>s.role==='主播' && s.date===day) && !restDays.includes(day)) {
+    throw new Error('缺少 '+day+' 的主播排班，请核对排班表。')
+  }
+}
+
 // 趋势和排名共享同一次按分钟匹配，按班次日统计时保留跨夜时间轴，自然周期内合并同一小时。
 export function dailyReport(slots: Slot[], hours: Hour[], date: string, end = date, boundary: Boundary = 'shift') {
   const sales = new Map<number, number>()

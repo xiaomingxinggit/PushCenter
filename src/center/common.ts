@@ -34,10 +34,16 @@ export const titles = { day: '日报', week: '周报', month: '月报' } as cons
 export const periods = Object.keys(titles) as Period[]
 
 export function rangeFor(date: string, period: Period, today = todayShanghai()): Range | null {
-  if (!validDay(date) || !periods.includes(period)) return null
-  const { start, end } = periodRange(date, period)
-  if (start >= today) return null
-  return { start, end: end >= today ? addDays(today, -1) : end }
+  if (!validDay(date) || !periods.includes(period) || date > today) return null
+  const range = periodRange(date, period)
+  if (range.end < today) return range
+  return period==='day' ? null : periodRange(addDays(range.start,-1),period)
+}
+
+export function calendarDays({start,end}: Range) {
+  const days:string[]=[]
+  for (let day=start; day<=end; day=addDays(day,1)) days.push(day)
+  return days
 }
 
 export function intervalLabel({start,end}: Range) {

@@ -17,6 +17,7 @@ export function mockSite(shop,index,options) {
       return html('<button onclick="location.href=\'https://qianchuan.jinritemai.com/home?aavid='+account+'\'">授权</button>')
     }
     if (url.host==='fxg.jinritemai.com') {
+      if (options.video) options.video.entries?.push(shop.name)
       if (options.login===shop.name) return html('<div id="captcha_container">需要人工验证</div>')
       if (options.authorize===shop.name) return html('<button onclick="window.open(\'https://sso.douyin.com/authorize\')">巨量千川</button>')
       return html('<button onclick="window.open(\'https://qianchuan.jinritemai.com/home?aavid='+account+'\')">巨量千川</button>')
@@ -38,12 +39,54 @@ export function mockSite(shop,index,options) {
           url.searchParams.get('scene_identity')==='trade_shop_trade_overview') return Response.json(trade.config())
       if (url.pathname==='/compass_api/shop/common/trade/core_index_v3' &&
           url.searchParams.get('index_selected')===trade.indicators.map(m=>m.key).join(',')) {
-        const result=trade.card(index)
-        result.data.shop_id=shop.compassId
+        const pair=url.searchParams.get('operate_type')+'/'+url.searchParams.get('content_type')
+        const scope=['0/0','1/1','1/2','1/3','2/0'].indexOf(pair)
+        if (scope<0 || url.searchParams.get('date_type')!=='2') return new Response('',{status:400})
+        const result=trade.card(index+scope*100)
+        Object.assign(result.data,Object.fromEntries(url.searchParams),{shop_id:shop.compassId})
         return Response.json(result)
       }
     }
     if (url.host==='qianchuan.jinritemai.com') {
+      if (options.video) {
+        const id=url.searchParams.get('aavid')
+        const accounts=options.video.stores.flatMap((store,i)=>[
+          {store,name:store.liveName,id:String(701+i)},
+          ...(store.name===store.liveName?[]:[{store,name:store.name,id:String(901+i)}]),
+        ])
+        const current=accounts.find(a=>a.id===id)
+        if (!current) return new Response('',{status:404})
+        const {name,store}=current
+        const header='<header class="qc-navigator-account"><button data-auto-id="popover-hover-slot">'+
+          '<span class="account-info-container"><span class="qc-navigator-fake-account-avatar">账户</span>'+
+          '<span class="account-info-box"'+(options.video.compact?' hidden':'')+'><span class="shop-name">'+name+'</span>'+
+          '<span class="shop-name gray">ID：'+id+'</span></span></span></button></header>'+
+          '<button class="checkout-account">切换</button><div class="qc-ui-navigator-account-item">'+
+          accounts.filter(a=>a.id!==id).map(a=>'<a class="account-name" href="/home?aavid='+a.id+'">'+a.name+'</a>').join('')+'</div>'
+        if (url.pathname==='/home') return html(header)
+        if (url.pathname==='/dataV3/roi2-material-analysis') {
+          const query={DataSetKey:'roi2_video_material_analysis',StartTime:'2026-01-01 00:00:00',EndTime:'2026-01-01 23:59:59',
+            PageParams:{Offset:0,Limit:10},Filters:{Conditions:[{Field:'material_type',Values:['3']},{Field:'marketing_goal',Values:['1']}]}}
+          return html(header+'<button role="tab" aria-selected="true">视频素材</button>'+
+            '<label><input name="mode" value="2" type="radio" checked>推直播间</label>'+
+            '<label><input name="mode" value="1" type="radio">'+(index?'推商品':'推商品卡')+'</label>'+
+            '<script>setTimeout(()=>fetch("/ad/api/v1/account/user/info?aavid='+id+'"),'+(options.video.identityDelay??0)+');document.onchange=e=>{'+
+            'const q='+JSON.stringify(query)+';q.Filters.Conditions[1].Values=[e.target.value];'+
+            'fetch("/ad/api/data/v1/common/statQuery?aavid='+id+'&reqFrom=roi2_material_list",{method:"POST",'+
+            'headers:{"Content-Type":"application/json"},body:JSON.stringify(q)})}</script>')
+        }
+        if(url.pathname==='/ad/api/v1/account/user/info') return Response.json({status_code:0,data:{
+          accountInfo:{advName:name,advId:id},shopInfo:{shopName:store.name,shopId:options.video.wrong===id?'77':store.compassId},
+        }})
+        if(url.pathname==='/ad/api/data/v1/common/statQuery') {
+          const body=await request.json()
+          options.video.queries.push({id,body,session:shop.name})
+          const Rows=Array.from({length:7},(_,i)=>({Dimensions:{material_id:{Value:String(200+i)},material_name_v2:{Value:'测试素材 '+i}},
+            Metrics:{stat_cost_for_roi2:{Value:Number(id)-i}}}))
+          return Response.json({status_code:0,data:{StatsData:{TotalCount:Rows.length,Rows}}})
+        }
+        return new Response('',{status:404})
+      }
       if (url.pathname==='/home') return html(identity())
       if (url.pathname==='/overall-prom') return html(identity()+
         '<div role="tablist"><span role="tab" aria-selected="true" aria-controls="live">直播</span><span role="tab">商品</span></div>'+

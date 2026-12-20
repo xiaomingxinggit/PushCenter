@@ -1,28 +1,36 @@
 import { join } from 'node:path'
 import { lockCollector } from './service-lock.ts'
-import { validDay, type Range } from '../../src/center/common.ts'
+import { calendarDays, periodRange, validDay, type Period, type Range } from '../../src/center/common.ts'
+import type { Picture } from '../../src/center/attachments.ts'
+import type { AutomationKind } from '../../src/center/preferences.ts'
 import { LocalStore } from './local-store.ts'
-import { parseStudioGroup, prepareAttachment, sendPictures, sendStudioGroup, studioGroupKey } from './delivery.ts'
+import { parseStudioGroup, prepareAttachment, reportGroupKey, sendPictures, sendStudioGroup, studioGroupKey } from './delivery.ts'
+import type { StudioGroup } from '../../src/runtime.ts'
 import { inProgress } from '../../src/modules/operations/runtime.ts'
 import type { OperationJobs } from './operations-jobs.ts'
-import { locateContact, studioGroup, StudioGroupBlocked, type downloadRoster } from './dingtalk.ts'
+import { locateContact, recognizeScreenshot, reportGroup, studioGroup, StudioGroupBlocked, type downloadRoster } from './dingtalk.ts'
 import { registerHostPerformance, type Collector } from './host-performance.ts'
 import { registerOperations } from './operations.ts'
+import { VideoJobs, type VideoDriver } from './video-jobs.ts'
 import { DailyTask } from './daily-task.ts'
 import { prepareDaily } from './daily-prepare.ts'
 import { installProfile, loadProfile, type Profile } from './profile.ts'
 import type { ShopBrowser } from './browser/shops.ts'
 import type { renderDaily } from '../../src/modules/daily-preview.ts'
 
+type CollectorBrowser=Pick<ShopBrowser,'open'> & Partial<Pick<ShopBrowser,'videoEntry'>>
 export type LocalConfig = {
-  createBrowser?: (shops:Profile['shops'])=>Pick<ShopBrowser,'open'>
+  onAutomation?: (kind:AutomationKind)=>void
+  createBrowser?: (shops:Profile['shops'])=>CollectorBrowser
   adapters?: {
     now?: () => number
     download: typeof downloadRoster
     contact?: typeof locateContact
-    group?: typeof studioGroup
+    group?: typeof reportGroup
+    recognize?: typeof recognizeScreenshot
     host?: Collector
     shop?: ConstructorParameters<typeof OperationJobs>[1]
+    video?: VideoDriver
   }
   appDir: string
   appData: string
@@ -34,12 +42,12 @@ export type LocalConfig = {
   renderDaily?: typeof renderDaily
   capture: (html: string) => Promise<Buffer>
 }
-export type CollectorConfig = LocalConfig & { browser?:Pick<ShopBrowser,'open'> }
+export type CollectorConfig = LocalConfig & { browser?:CollectorBrowser }
 export type Activity = {
   requireShops: () => void
   locating: boolean
   closing: boolean
-  sync?: { id: string; message: string; range?: Range; paired: boolean; finished:Promise<void> }
+  sync?: { id: string; message: string; range?: Range; finished:Promise<void> }
 }
 
 type Action = (arg: unknown, notify?: (message: string) => void) => Promise<unknown>
@@ -53,16 +61,18 @@ export async function createLocalService(config: LocalConfig) {
   let db:LocalStore
   try {
     if (profile) installProfile(profile,config.appDir)
-    db=await LocalStore.open(directory)
+    db=await LocalStore.open(directory,profile?.shops)
   } catch (error) { unlock(); throw error }
   const activity: Activity = { locating:false, closing:false, requireShops:()=>{
     if (!profile && !(config.adapters?.host && config.adapters.shop)) throw new Error(config.createBrowser ?
       '请先在内置浏览器中导入三店配置。' : '请先按 README 配置三店 profile.local.json 并重启服务。')
   } }
   const actions = new Map<string, Action>()
+  let updating=false
   const register = (scope: string): RegisterAction => (name, action, fallback) => {
     actions.set(scope + ':' + name, async (arg, notify) => {
       if (activity.closing) throw new Error('本机服务正在退出。')
+      if (updating) throw new Error('正在准备更新，请稍后重试。')
       try { return await action(arg, notify) }
       catch (error) {
         if (fallback && !(error instanceof Error && /[\u4e00-\u9fff]/.test(error.message))) throw new Error(fallback)
@@ -73,67 +83,131 @@ export async function createLocalService(config: LocalConfig) {
 
   try {
     if (profile) db.seedProfile(profile)
-    const collectors={...config,browser:config.createBrowser?.(profile?.shops ?? [])}
+    // 界面跟随是旁路通知。窗口关闭或回调失败不能打断任务，尤其不能影响发送防重。
+    async function onAutomation(kind:AutomationKind) {
+      try { await config.onAutomation?.(kind) } catch { /* 保持任务执行 */ }
+    }
+    const collectors={...config,onAutomation,browser:config.createBrowser?.(profile?.shops ?? [])}
     const operations = registerOperations(register('operations'), collectors, db, activity)
-    const {collection:host,syncDaily} = await registerHostPerformance(register('roi'), collectors, db, activity, operations)
+    const videos=new VideoJobs(db.video,collectors)
+    const videoOriginal=(range:Range,period:Period)=>{
+      const batch=videos.usable(range)
+      if (!batch || !config.renderDaily) return
+      return config.renderDaily({kind:'video',date:range.end,period,batch,targets:db.video.targets}).images[0]?.html
+    }
+    const {collection:host,syncDaily} = await registerHostPerformance(register('roi'), collectors, db, activity, operations, videos)
+    const usingHost=()=>!!activity.sync || ['running','stopping'].includes(host.view().state)
+    const video=register('video')
+    video('list',async()=>db.video.list(),'视频素材归档读取失败。')
+    video('status',async()=>videos.view())
+    video('collect',async input=>{
+      activity.requireShops()
+      if (usingHost()) throw new Error('主播业绩正在使用千川，请等待采集完成。')
+      return videos.start(input)
+    })
+    video('stop',async id=>videos.stop(id))
     const center = register('center')
     center('contacts', async () => db.contacts())
     center('save-contact', async input => db.saveContact(input))
+    center('recognize-screenshot',async bytes=>{
+      if (!(bytes instanceof Uint8Array)) throw new Error('请选择 PNG 截图。')
+      return (config.adapters?.recognize ?? recognizeScreenshot)(config.native,bytes)
+    })
     const root = join(config.temp, 'PushCenter', 'reports')
     const locate = config.adapters?.contact ?? locateContact
     let dispatch: Promise<unknown> | undefined
-    function withDingTalk<T>(run: () => Promise<T>) {
+    function withDingTalk<T>(run: (start:()=>void) => Promise<T>) {
       if (activity.locating || activity.sync) throw new Error('钉钉正在处理其他任务，请稍后重试。')
       activity.locating = true
-      const task = run().finally(() => { activity.locating = false; dispatch = undefined })
+      // 同一批次可能调用多次原生助手。在首次真正调用前通知，跳过无效输入和重复提交。
+      let started=false
+      const task = run(()=>{
+        if (started) return
+        started=true
+        void onAutomation('dingtalk')
+      }).finally(() => { activity.locating = false; dispatch = undefined })
       dispatch = task
       return task
     }
-    center('prepare-dingtalk', async request => withDingTalk(() =>
-      prepareAttachment(root, request, (id,name,person) => locate(config.native, id, name, person, 'contact'), config.capture)))
+    center('prepare-dingtalk', async request => withDingTalk(start =>
+      prepareAttachment(root, request, (id,name,person) => {
+        start()
+        return locate(config.native, id, name, person, 'contact')
+      }, config.capture,videoOriginal)))
+    const deliverGroup=config.adapters?.group ?? reportGroup
+    const deliverStudio=config.adapters?.group ?? studioGroup
+    center('groups',async()=>db.groups())
+    center('save-group',async raw=>withDingTalk(async start=>{
+      const group=parseStudioGroup(raw)
+      start()
+      await deliverGroup(config.native,group)
+      return db.saveGroup(group)
+    }))
+    async function submitGroup(key:string,group:StudioGroup,file:{id:string;filename:string},start:()=>void,deliver=deliverGroup) {
+      if (activity.closing) throw new Error('本机服务正在退出，未发送报告。')
+      if (db.dispatchStarted(key)!==null) throw new Error('该周期的群推送已发起，已拦截重复提交。请先在钉钉核对结果。')
+      const started=db.beginDispatch(key)
+      start()
+      try { await deliver(config.native,group,file) }
+      catch (error) {
+        if (error instanceof StudioGroupBlocked) db.cancelGroupCheck(key,started)
+        throw error
+      }
+    }
     const send = (request:unknown, capture:LocalConfig['capture'], progress?:(count:number)=>void, beforeSubmit?:()=>void) =>
-      withDingTalk(async () => sendPictures(root, request, {
-        contacts: db.contacts(), begin: id => db.beginDispatch(id), capture, progress,
+      withDingTalk(async start => sendPictures(root, request, {
+        contacts:db.contacts(), groups:db.groups(), begin: id => db.beginDispatch(id), capture, progress, videoOriginal,
+        submitGroup: async (id,filename,group,date,kind,period)=>{
+          beforeSubmit?.()
+          await submitGroup(reportGroupKey(date,group,kind,period),group,{id,filename},start)
+        },
         submit: async (id, name, person) => {
           if (activity.closing) throw new Error('服务退出，剩余图片未发送。')
           beforeSubmit?.()
+          start()
           await locate(config.native, id, name, person, 'send-picture')
         },
       }))
     center('send-dingtalk', async request => send(request,config.capture))
-    const groupDelivery=config.adapters?.group ?? studioGroup
     center('studio-group',async()=>db.studioGroup())
     center('studio-group-status',async date=>{
       if (typeof date!=='string' || !validDay(date)) throw new Error('请核对主播日报日期。')
       const group=db.studioGroup()
       return group && {group,started:db.dispatchStarted(studioGroupKey(date,group))}
     })
-    center('save-studio-group',async raw=>withDingTalk(async()=>{
+    center('save-studio-group',async raw=>withDingTalk(async start=>{
       const target=parseStudioGroup(raw)
-      await groupDelivery(config.native,target)
+      start()
+      await deliverStudio(config.native,target)
       return db.saveStudioGroup(target)
     }))
-    center('send-studio-group',async request=>withDingTalk(()=>sendStudioGroup(root,request,db.studioGroup(),config.capture,
-      async(key,group,file)=>{
-        if (activity.closing) throw new Error('本机服务正在退出，未发送主播日报。')
-        if (db.dispatchStarted(key)!==null) throw new Error('此日群推送已发起，已拦截重复提交。请先在钉钉核对结果。')
-        const started=db.beginDispatch(key)
-        try { await groupDelivery(config.native,group,file) }
-        catch (error) {
-          if (error instanceof StudioGroupBlocked) db.cancelGroupCheck(key,started)
-          throw error
-        }
-      })))
+    center('send-studio-group',async request=>withDingTalk(start=>sendStudioGroup(root,request,db.studioGroup(),config.capture,
+      (key,group,file)=>submitGroup(key,group,file,start,deliverStudio))))
 
     // Web 和桌面共用同一份计时和防重记录。只有接入后台渲染的服务才能启动计划。
     let daily:DailyTask | undefined
     if (config.renderDaily) {
-      const renderer = {capture:config.capture, renderDaily:config.renderDaily}
-      const prepare = prepareDaily(renderer,db,{collection:host,syncDaily},operations,send)
-      const busy = () => activity.locating || !!activity.sync || inProgress(operations.view()) ||
-        ['running','stopping','paused'].includes(host.view().state)
-      const task = new DailyTask(db, prepare, config.adapters?.now, busy)
-      center('daily-task', async () => task.view())
+      const renderer = {capture:config.capture, renderDaily:config.renderDaily,videoOriginal}
+      const prepare = prepareDaily(renderer,db,{collection:host,syncDaily},operations,videos,send)
+      const busy = (kind:Picture,sending:boolean,date:string,period:Period) => {
+        if (updating) return true
+        if (sending) return activity.locating || !!activity.sync
+        if (kind==='video') return (videos.busy || usingHost()) && !videos.usable(periodRange(date,period))
+        const occupied=kind==='studio' ?
+          activity.locating || videos.busy || usingHost() || host.view().state==='paused' :
+          inProgress(operations.view())
+        if (!occupied) return false
+        // 生成已归档的报告不占用浏览器。验证码等待只阻塞还要补采的任务。
+        const range=periodRange(date,period)
+        if (kind==='shop') return !db.tradeBatch(range)
+        return calendarDays(range).some(day=>kind==='studio' ? !db.studioDay(day) : !db.tradeBatch({start:day,end:day}))
+      }
+      const task = new DailyTask(db, (date,signal,kind,period)=>{
+        activity.requireShops()
+        return prepare(date,signal,kind,period)
+      },config.adapters?.now,busy)
+      center('daily-tasks', async () => task.view())
+      center('delete-daily-task', async settings => task.remove(settings))
       center('save-daily-task', async settings => {
         if ((settings as {enabled?:boolean})?.enabled) activity.requireShops()
         return task.save(settings)
@@ -148,12 +222,23 @@ export async function createLocalService(config: LocalConfig) {
       const dailyFinished = daily?.close()
       const job = operations.view()
       if (job.state === 'running') operations.stop(job.id)
+      const materials=videos.view()
+      if (materials.state==='running') videos.stop(materials.id)
       host.interrupt()
-      await Promise.allSettled([activity.sync?.finished, operations.settled(), host.finished, dispatch, dailyFinished])
+      await Promise.allSettled([activity.sync?.finished, operations.settled(), videos.finished, host.finished, dispatch, dailyFinished])
       db.close()
       unlock()
     }
-    return { actions, close, daily }
+    // 最后确认和助手握手之间不允许新采集或提交，失败后恢复服务。
+    function reserveUpdate() {
+      if (activity.closing || updating || activity.locating || activity.sync || daily?.busyForUpdate ||
+          inProgress(operations.view()) || videos.busy || usingHost()) {
+        throw new Error('正在处理排班、采集或推送，请在任务结束后重试更新。')
+      }
+      updating=true
+      return ()=>{updating=false}
+    }
+    return { actions, close, daily, reserveUpdate, videoOriginal }
   } catch (error) {
     db.close()
     unlock()

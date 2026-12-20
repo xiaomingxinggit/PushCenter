@@ -17,12 +17,16 @@ using Microsoft.Win32;
 using Windows.Globalization;
 using Windows.Graphics.Imaging;
 using Windows.Media.Ocr;
+using PreviewIdentity = System.Tuple<System.IntPtr, int, string, string>;
+using TabStrip = System.Tuple<string[], int, System.Action>;
 
 static partial class ReadRoster {
     const string Title = "全新直播间排班表";
     static OcrEngine engine;
     static int mainPid;
     static IntPtr main;
+    static volatile DingTalkWindow mainLayout;
+    static volatile bool timedOut;
     static int scale = 2;
 
     [StructLayout(LayoutKind.Sequential)]
@@ -40,6 +44,7 @@ static partial class ReadRoster {
     [DllImport("user32.dll")] static extern int GetWindowThreadProcessId(IntPtr w, out int pid);
     [DllImport("user32.dll", CharSet=CharSet.Unicode)] static extern int GetWindowText(IntPtr w, StringBuilder text, int size);
     [DllImport("user32.dll")] static extern bool IsWindowVisible(IntPtr w);
+    [DllImport("user32.dll")] static extern bool IsWindowEnabled(IntPtr w);
     [DllImport("user32.dll")] static extern bool IsIconic(IntPtr w);
     [DllImport("user32.dll")] static extern bool GetWindowRect(IntPtr w, out Rect r);
     [DllImport("user32.dll")] static extern bool ShowWindow(IntPtr w, int cmd);
@@ -50,6 +55,8 @@ static partial class ReadRoster {
     [DllImport("user32.dll")] static extern void mouse_event(int flags, int x, int y, int data, UIntPtr extra);
     [DllImport("user32.dll")] static extern IntPtr WindowFromPoint(Point p);
     [DllImport("user32.dll")] static extern short GetAsyncKeyState(int key);
+    [DllImport("user32.dll")] static extern IntPtr SendMessageTimeout(IntPtr w, uint message, IntPtr wp,
+        IntPtr lp, uint flags, uint timeout, out UIntPtr result);
 
     static int Pid(IntPtr w) { int pid; GetWindowThreadProcessId(w, out pid); return pid; }
     static string Caption(IntPtr w) {
@@ -77,7 +84,19 @@ static partial class ReadRoster {
         return GetForegroundWindow() == w;
     }
     static IntPtr MainWindow() {
-        return Find(w => Caption(w) == "钉钉" && ProcessName(w) == "dingtalk");
+        IntPtr window = Find(w => Caption(w) == "钉钉" && ProcessName(w) == "dingtalk");
+        if (window == IntPtr.Zero) return window;
+        // 必须在 Activate 恢复最小化窗口之前取一次原始状态，启动器重试时不可覆盖。
+        if (mainLayout == null) {
+            var identity = Identity(window);
+            if (identity.Item2 <= 0 || identity.Item3 != "dingtalk" || identity.Item4 != "钉钉")
+                throw new Exception("无法核实钉钉主窗口，已停止。");
+            mainPid = identity.Item2;
+            mainLayout = new DingTalkWindow(window, () => identity.Equals(Identity(window)));
+        } else if (window != mainLayout.Handle || Pid(window) != mainPid) {
+            throw new Exception("钉钉主窗口已切换，已停止。");
+        }
+        return window;
     }
     static void Launch() {
         main = MainWindow();
@@ -97,11 +116,13 @@ static partial class ReadRoster {
             }
         }
         if (main == IntPtr.Zero) throw new Exception("未找到钉钉主窗口，请完成登录后重试。");
-        mainPid = Pid(main);
         if (GetForegroundWindow() != main) throw new Exception("钉钉未进入前台，请先打开主窗口再同步。");
-        Thread.Sleep(300);
+        Check(main);
+        mainLayout.Center(GetDpiForWindow(main));
+        Check(main);
     }
     static void Check(IntPtr w) {
+        if (timedOut) throw new Exception("钉钉操作超时，已停止。");
         if (w == IntPtr.Zero || GetForegroundWindow() != w || (Pid(w) != mainPid && ProcessName(w) != "dingtalkdoc"))
             throw new Exception("钉钉窗口已切换，操作已停止，请重新同步。");
         if (new[] { 0x10, 0x11, 0x12, 0x5B, 0x5C }.Any(k => GetAsyncKeyState(k) < 0))
@@ -140,7 +161,8 @@ static partial class ReadRoster {
         public int Top;
     }
 
-    static List<Label> Labels(IntPtr w, int maxHeight, int skipLeft = 0) {
+    static List<Label> Labels(IntPtr w, int maxHeight, int skipLeft = 0, bool restoreDash = false,
+        int groupThreshold = 0) {
         Check(w);
         Rect rect; GetWindowRect(w, out rect);
         rect.Left += skipLeft;
@@ -157,7 +179,9 @@ static partial class ReadRoster {
             enlarged.UnlockBits(bits);
             // 搜索关键词用浅橙色显示。用颜色中最暗的通道还原文字，避免 OCR 漏掉“全新”。
             for (int i = 0; i < pixels.Length; i += 4) {
-                byte dark = Math.Min(pixels[i], Math.Min(pixels[i + 1], pixels[i + 2]));
+                // 群名呈橙色，人数为深色。必要时二值化蓝通道，减轻相邻蓝色徽标对人数的干扰。
+                byte dark = groupThreshold > 0 ? (byte)(pixels[i] < groupThreshold ? 0 : 255)
+                    : Math.Min(pixels[i], Math.Min(pixels[i + 1], pixels[i + 2]));
                 pixels[i] = pixels[i+1] = pixels[i+2] = dark;
                 pixels[i+3] = 255;
             }
@@ -170,8 +194,14 @@ static partial class ReadRoster {
                 var result = op.GetResults();
                 return result.Lines.Where(l => l.Words.Count > 0).Select(l => {
                     var word = l.Words[l.Words.Count / 2].BoundingRect;
+                    string text = l.Text;
+                    if (restoreDash && text.Contains("一")) {
+                        double lineHeight = l.Words.Max(x => x.BoundingRect.Height);
+                        text = String.Concat(l.Words.Select(x => ContactMatch.OcrGlyph(
+                            x.Text, x.BoundingRect.Width, x.BoundingRect.Height, lineHeight)));
+                    }
                     return new Label {
-                        Text=Regex.Replace(l.Text, @"\s+", ""),
+                        Text=Regex.Replace(text, @"\s+", ""),
                         Top=(int)word.Y / scale,
                         Center=new Point(rect.Left + (int)(word.X + word.Width / 2) / scale,
                             rect.Top + (int)(word.Y + word.Height / 2) / scale)
@@ -195,7 +225,7 @@ static partial class ReadRoster {
         return panel;
     }
 
-    static void Search() {
+    static HashSet<IntPtr> Search() {
         var panel = SearchPanel("全新");
         for (int i = 0; i < 8; i++) {
             scale = 4 - i % 3;
@@ -203,22 +233,36 @@ static partial class ReadRoster {
             var matches = labels.Where(l => Regex.IsMatch(l.Text, "^" + Title + @"[.。\u00b7]xlsx$", RegexOptions.IgnoreCase)).ToArray();
             if (matches.Length > 1) throw new Exception("发现多份同名排班表，请手动选择正确文件。");
             if (matches.Length == 1) {
+                // 旧版单页预览只能关闭新窗口。新版多标签窗口另行核对活动标签。
+                var existing = new HashSet<IntPtr>();
+                bool complete = EnumWindows((h, _) => { existing.Add(h); return true; }, IntPtr.Zero);
                 Click(panel, matches[0].Center);
-                return;
+                return complete ? existing : null;
             }
             Thread.Sleep(500);
         }
         throw new Exception("钉钉没有显示唯一的《全新直播间排班表.xlsx》，请检查文档权限或手动导入。");
     }
 
-    static IntPtr Preview() {
+    static IntPtr Preview(PreviewIdentity expected = null) {
         for (int i = 0; i < 18; i++) {
             Thread.Sleep(480);
             IntPtr w = GetForegroundWindow();
-            if (ProcessName(w) != "dingtalkdoc") continue;
+            var document = Identity(w);
+            if (document.Item3 != "dingtalkdoc" || document.Item4 == "另存为" ||
+                (expected != null && !expected.Equals(document))) continue;
+            // 先最大化文档外壳，避免窄窗口截断文件名。旧版预览要先识别出排班表。
+            bool shell = document.Item4 == "钉钉 - 文档";
+            Check(w);
+            if (shell) DingTalkWindow.MaximizeDocument(w);
             scale = 2 + i % 2;
             var lines = Labels(w, 150);
-            if (lines.Any(l => l.Text.Contains(Title) && l.Top > 40)) return w;
+            if (!lines.Any(l => l.Text.Contains(Title) && l.Top > 40)) continue;
+            Check(w);
+            if (!document.Equals(Identity(w))) continue;
+            if (!shell) DingTalkWindow.MaximizeDocument(w);
+            Check(w);
+            return w;
         }
         throw new Exception("没有确认到指定的钉钉文档预览，请检查文件访问权限。");
     }
@@ -275,16 +319,143 @@ static partial class ReadRoster {
         Console.WriteLine("SAVED");
     }
 
+    static PreviewIdentity Identity(IntPtr w) {
+        return Tuple.Create(w, Pid(w), ProcessName(w), Caption(w));
+    }
+
+    // 只读取钉钉文档外壳的标签栏，不在工作表、下载面板或钉钉主窗口中找关闭按钮。
+    // 返回有序标签名、唯一活动标签的位置及其关闭操作。没有标签时仍需识别文档首页。
+    static TabStrip DocumentTabs(PreviewIdentity preview) {
+        if (preview.Item3 != "dingtalkdoc" || preview.Item4 != "钉钉 - 文档") return null;
+        // 冷启动时第一次 Windows 辅助功能查询才会触发 Chromium 构建文档树。
+        for (int attempt = 0; attempt < 5; attempt++) {
+            if (attempt != 0) Thread.Sleep(100);
+            var tabs = ReadDocumentTabs(preview);
+            if (tabs != null) return tabs;
+        }
+        return null;
+    }
+
+    static TabStrip ReadDocumentTabs(PreviewIdentity preview) {
+        try {
+            var w = preview.Item1;
+            var shell = AutomationElement.FromHandle(w).FindFirst(TreeScope.Descendants, new AndCondition(
+                new PropertyCondition(AutomationElement.ControlTypeProperty, ControlType.Document),
+                new PropertyCondition(AutomationElement.NameProperty, "appName")));
+            if (shell == null) return null;
+            var items = shell.FindAll(TreeScope.Children, Condition.TrueCondition).Cast<AutomationElement>().ToArray();
+            var groups = items.Where(item => item.Current.ControlType == ControlType.Group).ToArray();
+            if (groups.Length == 0 || groups[0].Current.Name != "文档首页" ||
+                !items.Any(item => item.Current.ControlType == ControlType.Button && item.Current.Name == "新建")) return null;
+            var titles = groups.Skip(1).Select(item => item.Current.Name).ToArray();
+            int selected = -1;
+            Action close = null;
+            for (int i = 0; i < titles.Length; i++) {
+                var buttons = groups[i+1].FindAll(TreeScope.Children,
+                    new PropertyCondition(AutomationElement.ControlTypeProperty, ControlType.Button));
+                if (buttons.Count == 0) continue;
+                if (buttons.Count != 1 || selected != -1) return null;
+                var button = buttons[0];
+                selected = i;
+                object pattern;
+                if (titles[i] != Title + ".xlsx" || !button.Current.IsEnabled || button.Current.IsOffscreen ||
+                    !Regex.IsMatch(button.Current.Name, "^(关闭(此?标签页)?)?$") ||
+                    !button.TryGetCurrentPattern(InvokePattern.Pattern, out pattern)) continue;
+                close = () => {
+                    Check(w);
+                    if (IsWindowEnabled(w) && preview.Equals(Identity(w))) ((InvokePattern)pattern).Invoke();
+                };
+            }
+            return Tuple.Create(titles, selected, close);
+        } catch (Exception) { return null; }
+    }
+
+    enum PreviewClose { WaitingForFile, Keep, Requested }
+
+    // 保存按钮的 Invoke 会先于文件落盘返回。只在文件可读且已没有写入者时收起预览。
+    static PreviewClose TryCloseRoster(PreviewIdentity preview, HashSet<IntPtr> existing, string target,
+        Func<PreviewIdentity> active, Func<string[]> headers, Action<IntPtr> close, TabStrip before, Func<TabStrip> readTabs) {
+        IntPtr w = preview.Item1;
+        if (existing == null || w == IntPtr.Zero || w == main ||
+            preview.Item2 <= 0 || preview.Item3 != "dingtalkdoc" || !preview.Equals(active())) return PreviewClose.Keep;
+        if (before == null && (existing.Contains(w) || preview.Item4 == "钉钉 - 文档")) return PreviewClose.Keep;
+        try {
+            using (var file = File.Open(target, FileMode.Open, FileAccess.Read, FileShare.Read)) {
+                if (file.Length == 0) return PreviewClose.WaitingForFile;
+            }
+        } catch (IOException) { return PreviewClose.WaitingForFile; }
+        // 文档可能在同一窗口内切换。OCR 只接受完整文件名，识别后再核对前台窗口。
+        if (headers().Count(text => Regex.IsMatch(text, "^" + Title + @"(?:[.。\u00b7]xlsx)?$", RegexOptions.IgnoreCase)) != 1
+            || !preview.Equals(active())) return PreviewClose.Keep;
+        if (before != null) {
+            var current = readTabs();
+            int index = before.Item2;
+            if (current == null || current.Item3 == null || index < 0 || index >= before.Item1.Length ||
+                before.Item1[index] != Title + ".xlsx" || current.Item2 != index ||
+                !current.Item1.SequenceEqual(before.Item1) || !preview.Equals(active())) return PreviewClose.Keep;
+            var remaining = before.Item1.Where((name, i) => i != index).ToArray();
+            current.Item3();
+            // 等到本次标签确实消失。末页自动关闭、切换前台或出现保存提示时不再操作。
+            for (int i = 0; ; i++) {
+                Thread.Sleep(100);
+                if (!preview.Equals(active())) return PreviewClose.Keep;
+                var after = readTabs();
+                if (after != null && after.Item1.SequenceEqual(remaining)) break;
+                if (i >= 14 || (after != null && !after.Item1.SequenceEqual(before.Item1))) return PreviewClose.Keep;
+            }
+            if (!preview.Equals(active())) return PreviewClose.Keep;
+        }
+        close(w);
+        return PreviewClose.Requested;
+    }
+
+    static void CloseSavedRoster(PreviewIdentity preview, HashSet<IntPtr> existing, IntPtr dialog, string target, TabStrip before) {
+        if (existing == null) return;
+        try {
+            for (int i = 0; i < 40; i++) {
+                Thread.Sleep(250);
+                if (IsWindowVisible(dialog) || GetForegroundWindow() == dialog) continue;
+                var result = TryCloseRoster(preview, existing, target,
+                    () => IsWindowEnabled(preview.Item1) && IsWindowVisible(preview.Item1) ? Identity(GetForegroundWindow()) : null,
+                    () => Labels(preview.Item1, 150).Where(l => l.Top > 40).Select(l => l.Text).ToArray(),
+                    w => {
+                        Check(w);
+                        if (!IsWindowEnabled(w) || !preview.Equals(Identity(w))) return;
+                        UIntPtr response;
+                        // WM_CLOSE 只发给已核验的文档窗口，不向前台发送全局快捷键。
+                        SendMessageTimeout(w, 0x0010, IntPtr.Zero, IntPtr.Zero, 2, 1200, out response);
+                    }, before, () => DocumentTabs(preview));
+                if (result != PreviewClose.WaitingForFile) return;
+            }
+        } catch (Exception) {
+            // 切换窗口或无法核验时保留文档，已下载的文件仍交给主进程校验。
+        }
+    }
+
     [MTAThread]
     static int Main(string[] args) {
         Console.OutputEncoding = new UTF8Encoding(false);
+        Timer deadline = null;
         try {
+            if (args.Length == 1 && args[0] == "ocr-screenshot") return RecognizeScreenshot();
             SetProcessDpiAwarenessContext(new IntPtr(-4));
+            // UI 自动化若阻塞，宿主强制结束进程不会执行 finally，提前给窗口归还留出时间。
+            int timeout;
+            if (Int32.TryParse(Environment.GetEnvironmentVariable("PUSHCENTER_DINGTALK_TIMEOUT_MS"), out timeout)
+                && timeout >= 5000) {
+                deadline = new Timer(_ => {
+                    timedOut = true;
+                    if (mainLayout != null) mainLayout.Dispose();
+                }, null, timeout - 2000, Timeout.Infinite);
+            }
             if (args.Length == 3 && (args[0] == "contact" || args[0] == "send-picture"))
                 return PrepareContact(args[1], args[2], args[0] == "send-picture");
-            if (args.Length == 1 && args[0] == "check-studio-group") return StudioGroup(null);
+            if (args.Length == 1 && args[0] == "check-studio-group") return GroupDelivery(null, true);
             if (args.Length == 3 && args[0] == "send-studio-group" && ContactMatch.StudioPicture(args[2]))
-                return StudioGroup(ReportFile(args[1], args[2]));
+                return GroupDelivery(ReportFile(args[1], args[2]), true);
+            if (args.Length == 1 && args[0] == "check-report-group") return GroupDelivery(null, false);
+            if (args.Length == 3 && args[0] == "send-report-group" && ContactMatch.ReportPicture(args[2]))
+                return GroupDelivery(ReportFile(args[1], args[2]), false);
             string folder = Path.Combine(Path.GetTempPath(), "PushCenter", "roster");
             Directory.CreateDirectory(folder);
             if (args.Length != 1 || !Regex.IsMatch(args[0], @"^roster-[0-9a-f]{32}\.xlsx$"))
@@ -294,14 +465,17 @@ static partial class ReadRoster {
             if (engine == null) throw new Exception("请先安装 Windows 简体中文 OCR 语言包，或手动导入排班表。");
             Launch();
             Console.WriteLine("READY");
-            Search();
+            var existing = Search();
             var preview = Preview();
+            var identity = Identity(preview);
             Console.WriteLine("OPENED");
             DownloadPoint(preview);
             Key(preview, 0x11, 0x52); // 仅限排班表预览的 Ctrl+R。
             Console.WriteLine("REFRESH");
             Thread.Sleep(1800);
-            if (Preview() != preview) throw new Exception("文档窗口发生变化，已停止下载。");
+            if (Preview(identity) != preview || !identity.Equals(Identity(preview)))
+                throw new Exception("文档窗口发生变化，已停止下载。");
+            var before = DocumentTabs(identity);
             var point = DownloadPoint(preview);
             Click(preview, point);
             Console.WriteLine("DOWNLOAD");
@@ -312,12 +486,16 @@ static partial class ReadRoster {
                 if (Pid(w) != Pid(preview)) throw new Exception("下载对话框失去焦点，请重新同步。");
                 if (Caption(w) != "另存为") continue;
                 SaveAs(w, target);
+                CloseSavedRoster(identity, existing, w, target, before);
                 return 0;
             }
             throw new Exception("未出现钉钉另存为对话框，请检查下载设置。");
         } catch (Exception e) {
             Console.WriteLine("ERROR " + e.Message.Replace('\n', ' '));
             return 1;
+        } finally {
+            if (deadline != null) deadline.Dispose();
+            if (mainLayout != null) mainLayout.Dispose();
         }
     }
 }

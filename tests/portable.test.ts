@@ -4,6 +4,7 @@ import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
 import { createRequire } from 'node:module'
+import { DatabaseSync } from 'node:sqlite'
 import { loadProfile, parseProfile, runtimePaths, installProfile, exportProfile, importProfile } from '../electron/main/profile.ts'
 import { shopLabels, shortStore } from '../src/center/shops.ts'
 import { stores, storeOf } from '../src/modules/host-performance/roi.ts'
@@ -16,6 +17,33 @@ const shops=['云朵一店','云朵二店','云朵三店'].map((name,i)=>({
 const person={nickname:'小林',realName:'林测试',role:'运营经理',department:'测试公司-测试运营部'}
 const profile={version:1,shops,time:'08:55',contacts:[person]}
 
+test('旧配置导出可回读旧计划的时间和已选联系人，升级后不恢复任务或携带启用状态',async t=>{
+  const dir=await mkdtemp(join(tmpdir(),'pc-profile-old-'))
+  t.after(()=>rm(dir,{recursive:true,force:true,maxRetries:5}))
+  const selected={...person,nickname:'迁移联系人'}
+  const old={time:'09:45',contacts:[selected],revision:2,enabled:true,savedAt:1234}
+  await writeFile(join(dir,'profile.local.json'),JSON.stringify(profile))
+  const legacy=new DatabaseSync(join(dir,'pushcenter.sqlite'))
+  legacy.exec(`CREATE TABLE state(key TEXT PRIMARY KEY,value TEXT NOT NULL);
+    CREATE TABLE contacts(id INTEGER PRIMARY KEY,nickname TEXT,realName TEXT,role TEXT,department TEXT, UNIQUE(nickname,realName,role));`)
+  legacy.prepare('INSERT INTO contacts VALUES(1,?,?,?,?)').run(selected.nickname,selected.realName,selected.role,selected.department)
+  legacy.prepare("INSERT INTO state VALUES('daily',?)").run(JSON.stringify(old))
+  legacy.close()
+  const verify=async (name:string)=>{
+    const target=join(dir,name)
+    assert.equal(await exportProfile(dir,target),1)
+    assert.deepEqual(JSON.parse(await readFile(target,'utf8')),{...profile,time:'09:45',contacts:[selected]})
+  }
+  await verify('before.json')
+  const db=await LocalStore.open(dir)
+  try {
+    db.seedProfile(profile)
+    assert.deepEqual(db.dailyTasks(),[])
+    assert.deepEqual(db.contacts(),[selected,person])
+    await verify('after.json')
+  } finally {db.close()}
+})
+
 test('导入后重启前新增的部门冲突不阻止启动，也不误选同名联系人',async t=>{
   const dir=await mkdtemp(join(tmpdir(),'pc-profile-race-'))
   t.after(()=>rm(dir,{recursive:true,force:true,maxRetries:5}))
@@ -25,8 +53,7 @@ test('导入后重启前新增的部门冲突不阻止启动，也不误选同�
     store.saveContact(known)
     store.seedProfile(profile)
     assert.deepEqual(store.contacts(),[known])
-    assert.deepEqual(store.dailySettings().contacts,[])
-    assert.equal(store.dailySettings().enabled,false)
+    assert.deepEqual(store.dailyTasks(),[])
   } finally {store.close()}
 })
 
@@ -48,8 +75,8 @@ test('迁移前核对本机已有联系人，部门冲突时仍可重启并重�
   const reopened=await LocalStore.open(dir)
   try {
     reopened.seedProfile((await loadProfile(dir))!)
-    assert.deepEqual(reopened.dailySettings().contacts,[known])
-    assert.equal(reopened.dailySettings().enabled,false)
+    assert.deepEqual(reopened.contacts(),[known])
+    assert.deepEqual(reopened.dailyTasks(),[])
   } finally {reopened.close()}
 })
 
@@ -92,7 +119,7 @@ test('迁移仅允许三家唯一的店铺和指定联系人，拒绝路径、�
   }
 })
 
-test('迁移到干净目录后保留选中联系人但默认暂停，重启不覆盖用户的定时设置',async t=>{
+test('迁移只录入联系人，重启不覆盖计划，导出多计划时只包含去重后勾选的联系人和首条时间',async t=>{
   const dir=await mkdtemp(join(tmpdir(),'pc-profile-'))
   let opened:LocalStore|undefined
   t.after(async()=>{opened?.close();await rm(dir,{recursive:true,force:true,maxRetries:5})})
@@ -114,18 +141,22 @@ test('迁移到干净目录后保留选中联系人但默认暂停，重启不�
   const db=opened=await LocalStore.open(dir)
   db.seedProfile(parsed)
   assert.deepEqual(db.contacts(),[person])
-  const initial=db.dailySettings()
-  assert.equal(initial.enabled,false)
-  assert.equal(initial.time,'08:55')
-  assert.deepEqual(initial.contacts,[person])
+  assert.deepEqual(db.dailyTasks(),[])
+  const backup=join(dir,'initial.private.json')
+  await exportProfile(dir,backup)
+  assert.deepEqual(JSON.parse(await readFile(backup,'utf8')),profile)
   db.saveContact({...person,nickname:'其他联系人'})
-  db.saveDaily({enabled:true,time:'09:30',contacts:[person],revision:2},1234)
+  const second={...person,nickname:'第二位'}
+  db.saveContact(second)
+  const task={id:'first',name:'主播日报',kind:'studio' as const,enabled:true,time:'09:30',contacts:[person],groups:[],revision:2}
+  db.saveDaily(task,1234)
+  db.saveDaily({...task,id:'second',time:'09:50',kind:'shop',contacts:[person,second]},1235)
   db.seedProfile(parsed)
-  assert.equal(db.dailySettings().time,'09:30')
-  assert.equal(db.dailySettings().enabled,true)
+  assert.equal(db.dailyTasks()[0].time,'10:00','旧计划按十点执行，导出仍保留原配置')
+  assert.equal(db.dailyTasks()[0].enabled,true)
   const out=join(dir,'backup.private.json')
-  await exportProfile(dir,out)
+  assert.equal(await exportProfile(dir,out),2)
   const exported=JSON.parse(await readFile(out,'utf8'))
-  assert.deepEqual(exported,{...profile,time:'09:30'})
+  assert.deepEqual(exported,{...profile,time:'09:30',contacts:[person,second]})
   await assert.rejects(exportProfile(dir,out),/已有|EEXIST/)
 })

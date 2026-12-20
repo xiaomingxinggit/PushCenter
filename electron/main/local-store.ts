@@ -3,15 +3,32 @@ import { mkdir } from 'node:fs/promises'
 import { join } from 'node:path'
 import { Archive, summarizeSnapshots } from './archive.ts'
 import { OperationsArchive } from './operations-archive.ts'
-import type { DailyRun, DailySettings } from '../../src/center/schedule.ts'
+import { VideoArchive } from './video-archive.ts'
+import { videoTargets } from '../../src/modules/video/model.ts'
+import { earliestTime, validTime, type DailyRun, type DailySettings } from '../../src/center/schedule.ts'
+import { reportTitles } from '../../src/center/attachments.ts'
 import { transferableContacts, type Profile } from './profile.ts'
-import { parseContact, parseStudioGroup } from './delivery.ts'
+import { parseContact, parseStudioGroup, studioGroupKey } from './delivery.ts'
 import { mergeSnapshots, stores, type Snapshot, type Store } from '../../src/modules/host-performance/roi.ts'
-import { parseBatch, tradeSource, type Batch } from '../../src/modules/operations/model.ts'
-import { todayShanghai, type Range } from '../../src/center/common.ts'
+import { dailyReport, requireRosterDate } from '../../src/modules/host-performance/daily.ts'
+import type { Slot } from '../../src/modules/host-performance/workbooks.ts'
+import { parseBatch, parseCollection, tradeSource, type Batch } from '../../src/modules/operations/model.ts'
+import { addDays, clean, periods, todayShanghai, type Range } from '../../src/center/common.ts'
 
 type Kind = 'host' | 'shop'
 type Entry = { shop: string; start: string; end: string; payload: string; captured: number }
+export type SavedTask = DailySettings & { savedAt:number }
+
+function readTask(row:Record<string,unknown>):SavedTask {
+  const task=JSON.parse(String(row.payload)) as SavedTask
+  if (row.id!==task.id || !task.id || typeof task.kind!=='string' || !Object.hasOwn(reportTitles,task.kind) ||
+      (task.period!==undefined && !periods.includes(task.period)) ||
+      typeof task.enabled!=='boolean' || !validTime(task.time) || !Number.isSafeInteger(task.revision) ||
+      !Number.isFinite(task.savedAt) || !Array.isArray(task.contacts) || !Array.isArray(task.groups)) {
+    throw new Error('定时任务存档无效，请检查本机资料。')
+  }
+  return {...task,name:clean(task.name),period:task.period??'day',time:task.time<earliestTime?earliestTime:task.time}
+}
 
 function checkTime(value: string, lastDay: string) {
   const time = Date.parse(value)
@@ -33,12 +50,16 @@ export class LocalStore {
   private badHosts = 0
   private badShops: string[] = []
 
-  private constructor(db: DatabaseSync) { this.db = db }
+  readonly video: VideoArchive
+  private constructor(db: DatabaseSync, shops?:Profile['shops']) {
+    this.db = db
+    this.video = new VideoArchive(db,videoTargets(shops))
+  }
 
-  static async open(dir: string) {
+  static async open(dir: string, shops?:Profile['shops']) {
     await mkdir(dir, { recursive: true })
     const db = new DatabaseSync(join(dir, 'pushcenter.sqlite'))
-    const store = new LocalStore(db)
+    const store = new LocalStore(db,shops)
     try {
       db.exec(`
         PRAGMA busy_timeout=5000;
@@ -49,12 +70,27 @@ export class LocalStore {
           captured INTEGER NOT NULL, payload TEXT NOT NULL CHECK (json_valid(payload)),
           PRIMARY KEY (source,shop,start,end)
         ) STRICT;
+        CREATE TABLE IF NOT EXISTS video_reports (
+          profile TEXT NOT NULL, start TEXT NOT NULL, end TEXT NOT NULL,
+          captured INTEGER NOT NULL, payload TEXT NOT NULL CHECK(json_valid(payload)),
+          PRIMARY KEY(profile,start,end)
+        ) STRICT;
         CREATE TABLE IF NOT EXISTS contacts (
           id INTEGER PRIMARY KEY, nickname TEXT NOT NULL, realName TEXT NOT NULL, role TEXT NOT NULL,
           UNIQUE(nickname,realName,role)
         ) STRICT;
-        CREATE TABLE IF NOT EXISTS daily_runs (
-          day TEXT PRIMARY KEY, payload TEXT NOT NULL CHECK(json_valid(payload))
+        CREATE TABLE IF NOT EXISTS daily_tasks (
+          id TEXT PRIMARY KEY, payload TEXT NOT NULL CHECK(json_valid(payload))
+        ) STRICT;
+        CREATE TABLE IF NOT EXISTS daily_rosters (
+          day TEXT PRIMARY KEY, since INTEGER NOT NULL, payload TEXT NOT NULL CHECK(json_valid(payload))
+        ) STRICT;
+        CREATE TABLE IF NOT EXISTS task_runs (
+          taskId TEXT NOT NULL, day TEXT NOT NULL, payload TEXT NOT NULL CHECK(json_valid(payload)),
+          PRIMARY KEY (taskId,day)
+        ) STRICT;
+        CREATE TABLE IF NOT EXISTS report_groups (
+          identity TEXT PRIMARY KEY, payload TEXT NOT NULL CHECK(json_valid(payload))
         ) STRICT;
         CREATE TABLE IF NOT EXISTS dispatches (
           batchId TEXT PRIMARY KEY, started INTEGER NOT NULL
@@ -64,6 +100,7 @@ export class LocalStore {
       if (!db.prepare('PRAGMA table_info(contacts)').all().some(row => row.name === 'department')) {
         db.exec("ALTER TABLE contacts ADD COLUMN department TEXT NOT NULL DEFAULT ''")
       }
+      store.retireLegacyPlan()
       await store.importArchives(dir)
       return store
     } catch (error) {
@@ -74,17 +111,36 @@ export class LocalStore {
 
   close() { this.db.close() }
 
-  // 迁移只在空白配置上预选联系人，绝不打开定时发送或覆盖已有计划。
+  // 原组合不拆分为新计划。只保留迁移可用的时间和联系人，历史运行与防重表不变。
+  private retireLegacyPlan() {
+    const row=this.db.prepare("SELECT value FROM state WHERE key='daily'").get()
+    if (!row) return
+    const {contacts,time}=JSON.parse(String(row.value))
+    this.db.exec('BEGIN IMMEDIATE')
+    try {
+      this.seedContacts({contacts,time})
+      this.db.prepare("DELETE FROM state WHERE key='daily'").run()
+      this.db.exec('COMMIT')
+    } catch (error) {
+      this.db.exec('ROLLBACK')
+      throw error
+    }
+  }
+
+  private seedContacts({contacts,time}:Pick<Profile,'contacts'|'time'>) {
+    const selected=transferableContacts(contacts.map(parseContact),this.contacts())
+    for (const person of selected) this.saveContact(person)
+    this.db.prepare("INSERT OR IGNORE INTO state(key,value) VALUES('dailyDefaults',?)")
+      .run(JSON.stringify({time,contacts:selected}))
+  }
+
+  // 配置导入不创建、启用或覆盖任何定时计划。
   seedProfile({contacts,time}:Pick<Profile,'contacts'|'time'>) {
     if (this.db.prepare("SELECT 1 FROM state WHERE key='profileImported'").get()) return
     this.db.exec('BEGIN IMMEDIATE')
     try {
       // 配置落盘到重启间也能新增联系人。保留本机部门，冲突者不预选。
-      const selected=transferableContacts(contacts,this.contacts())
-      for (const person of selected) this.saveContact(person)
-      if (!this.db.prepare("SELECT 1 FROM state WHERE key='daily'").get()) {
-        this.saveDaily({enabled:false,contacts:selected,time,revision:0},Date.now())
-      }
+      this.seedContacts({contacts,time})
       this.db.prepare("INSERT INTO state(key,value) VALUES('profileImported','true')").run()
       this.db.exec('COMMIT')
     } catch (error) {
@@ -177,7 +233,7 @@ export class LocalStore {
       return { batches, unreadable }
     },
     save: async (raw: unknown, expected?: Range) => {
-      const item = parseBatch(raw, expected)
+      const item = parseCollection(raw, expected)
       checkTime(item.collectedAt, item.end)
       if (!this.write('shop',tradeSource,item.start,item.end,item)) throw new Error('已有相同或较新的三店归档，未覆盖。')
       return item
@@ -185,44 +241,102 @@ export class LocalStore {
   }
 
   // 定时日报按自然日读取本次成功的快照，不能混入旧的跨日归档或手动导入文件。
-  dailySources(date:string, since:number) {
-    const rows=this.db.prepare(`SELECT source,shop,captured,payload FROM reports
-      WHERE start=? AND end=? AND captured>=? AND (source='host' OR shop=?)`).all(date,date,since,tradeSource)
+  private studioSnapshots(date:string, since:number) {
+    const rows=this.db.prepare(`SELECT shop,captured,payload FROM reports
+      WHERE source='host' AND start=? AND end=? AND captured>=?`).all(date,date,since)
     const bad=new Error('本轮三店数据不完整或日期不匹配，已停止推送。')
-    const snapshots=stores.map(shop=>{
-      const row=rows.find(r=>r.source==='host' && r.shop===shop)
+    return stores.map(shop=>{
+      const row=rows.find(r=>r.shop===shop)
       if (!row) throw bad
       const snapshot=validateSnapshot(JSON.parse(String(row.payload)))
       if (snapshot.shop!==shop || snapshot.data.startDate!==date || snapshot.data.endDate!==date ||
           Date.parse(snapshot.collectedAt)!==row.captured) throw bad
       return snapshot
     })
-    const entry=rows.find(r=>r.source==='shop' && r.shop===tradeSource)
-    if (!entry) throw bad
-    const batch=parseBatch(JSON.parse(String(entry.payload)),{start:date,end:date})
-    checkTime(batch.collectedAt,date)
-    if (Date.parse(batch.collectedAt)!==entry.captured) throw bad
-    return {batch,hours:mergeSnapshots(snapshots)}
   }
 
-  dailySettings(): DailySettings & { savedAt:number } {
-    const row = this.db.prepare("SELECT value FROM state WHERE key='daily'").get()
-    return row ? JSON.parse(String(row.value)) : { enabled:false, time:'08:55', contacts:[], revision:0, savedAt:0 }
+  dailyHours(date:string, since:number) {
+    return mergeSnapshots(this.studioSnapshots(date,since))
+  }
+
+  // 只保留和当日千川记录配对的主播班次。昨天跨夜的尾段也影响当天，周月报边界由 dailyReport 统一裁剪。
+  saveRosterDay(day:string, since:number, roster:{shifts:Slot[];restDays?:string[]}) {
+    requireRosterDate(day,roster.shifts,roster.restDays)
+    const previous=addDays(day,-1)
+    const shifts=roster.shifts.filter(s=>s.role==='主播' && (s.date===day || (s.date===previous && s.endMinute>1440)))
+    const rest=roster.restDays?.includes(day)??false
+    const snapshots=this.studioSnapshots(day,since)
+    const hours=mergeSnapshots(snapshots)
+    const report=dailyReport(shifts,hours,day,day,'calendar')
+    if (report.conflicts || report.total.matched!==report.total.minutes) {
+      throw new Error('主播排班存在重叠或明细缺失，请核对 '+day+' 的数据。')
+    }
+    const captured=snapshots.map(s=>s.collectedAt)
+    this.db.prepare('INSERT OR REPLACE INTO daily_rosters(day,since,payload) VALUES(?,?,?)')
+      .run(day,since,JSON.stringify({shifts,rest,captured}))
+    return {shifts,hours,rest}
+  }
+
+  studioDay(day:string) {
+    const row=this.db.prepare('SELECT since,payload FROM daily_rosters WHERE day=?').get(day)
+    if (!row) return
+    try {
+      const {shifts,rest,captured}=JSON.parse(String(row.payload)) as {shifts:Slot[];rest:boolean;captured:string[]}
+      if (!Array.isArray(shifts) || shifts.some(s=>!stores.includes(s.store) || s.role!=='主播' ||
+        (s.date!==day && !(s.date===addDays(day,-1) && s.endMinute>1440)))) return
+      requireRosterDate(day,shifts,rest===true?[day]:[])
+      const snapshots=this.studioSnapshots(day,Number(row.since))
+      // 部分店铺被单独更新后，不能再把原排班和不同批次的小时数拼在一起。
+      if (snapshots.some((s,i)=>s.collectedAt!==captured[i])) return
+      return {shifts,hours:mergeSnapshots(snapshots),rest}
+    } catch { return }
+  }
+
+  tradeBatch({start,end}:Range,since=0) {
+    const entry=this.db.prepare(`SELECT captured,payload FROM reports
+      WHERE source='shop' AND shop=? AND start=? AND end=? AND captured>=?`).get(tradeSource,start,end,since)
+    if (!entry) return
+    const batch=parseBatch(JSON.parse(String(entry.payload)),{start,end})
+    checkTime(batch.collectedAt,end)
+    if (Date.parse(batch.collectedAt)!==entry.captured) throw new Error('三店数据采集时间不符。')
+    if (start===end && !batch.shops[0].segments) return
+    return batch
+  }
+
+  dailyBatch(date:string, since:number) {
+    const batch=this.tradeBatch({start:date,end:date},since)
+    if (!batch) throw new Error('本轮三店数据不完整或日期不匹配，已停止推送。')
+    return batch
+  }
+
+  dailyTasks() {
+    return this.db.prepare('SELECT id,payload FROM daily_tasks ORDER BY rowid').all().map(readTask)
+  }
+
+  dailySettings(id:string) {
+    const row=this.db.prepare('SELECT id,payload FROM daily_tasks WHERE id=?').get(id)
+    return row && readTask(row)
   }
 
   saveDaily(settings:DailySettings, savedAt:number) {
-    this.db.prepare("INSERT INTO state(key,value) VALUES('daily',?) ON CONFLICT(key) DO UPDATE SET value=excluded.value")
-      .run(JSON.stringify({...settings,savedAt}))
+    this.db.prepare('INSERT INTO daily_tasks(id,payload) VALUES(?,?) ON CONFLICT(id) DO UPDATE SET payload=excluded.payload')
+      .run(settings.id,JSON.stringify({...settings,savedAt}))
   }
 
-  lastDaily(through='9999-12-31'): DailyRun | null {
-    const row = this.db.prepare('SELECT payload FROM daily_runs WHERE day<=? ORDER BY day DESC LIMIT 1').get(through)
-    return row ? JSON.parse(String(row.payload)) : null
+  deleteDaily(id:string) {
+    this.db.prepare('DELETE FROM daily_tasks WHERE id=?').run(id)
   }
 
-  recordDaily(run:DailyRun) {
-    this.db.prepare('INSERT INTO daily_runs(day,payload) VALUES(?,?) ON CONFLICT(day) DO UPDATE SET payload=excluded.payload')
-      .run(run.day,JSON.stringify(run))
+  lastDaily(id:string,through='9999-12-31'): DailyRun | null {
+    const row=this.db.prepare('SELECT payload FROM task_runs WHERE taskId=? AND day<=? ORDER BY day DESC LIMIT 1').get(id,through)
+    if (!row) return null
+    const run=JSON.parse(String(row.payload)) as DailyRun
+    return {...run,message:clean(run.message)}
+  }
+
+  recordDaily(id:string,run:DailyRun) {
+    this.db.prepare(`INSERT INTO task_runs(taskId,day,payload) VALUES(?,?,?)
+      ON CONFLICT(taskId,day) DO UPDATE SET payload=excluded.payload`).run(id,run.day,JSON.stringify(run))
   }
 
   beginDispatch(batchId: string) {
@@ -234,12 +348,13 @@ export class LocalStore {
 
   dispatchStarted(batchId:string) {
     // 已写入的旧键可能使用企业全角括号，与会话核验采用相同口径。
-    const row=this.db.prepare("SELECT started FROM dispatches WHERE replace(replace(batchId,'（','('),'）',')')=? LIMIT 1").get(batchId)
+    const row=this.db.prepare("SELECT started FROM dispatches WHERE replace(replace(batchId,'（','('),'）',')')=? LIMIT 1")
+      .get(batchId.replaceAll('（','(').replaceAll('）',')'))
     return row ? Number(row.started) : null
   }
 
   cancelGroupCheck(batchId:string,started:number) {
-    if (!batchId.startsWith('studio-group:')) throw new Error('群任务编号无效。')
+    if (!/^(studio|shop|douyin|video)-group:/.test(batchId)) throw new Error('群任务编号无效。')
     this.db.prepare('DELETE FROM dispatches WHERE batchId=? AND started=?').run(batchId,started)
   }
 
@@ -250,6 +365,21 @@ export class LocalStore {
   studioGroup() {
     const row=this.db.prepare("SELECT value FROM state WHERE key='studioGroup'").get()
     return row ? parseStudioGroup(JSON.parse(String(row.value))) : null
+  }
+
+  groups() {
+    const groups=this.db.prepare('SELECT payload FROM report_groups ORDER BY rowid').all()
+      .map(row=>parseStudioGroup(JSON.parse(String(row.payload))))
+    const legacy=this.studioGroup()
+    if (legacy && !groups.some(g=>studioGroupKey('',g)===studioGroupKey('',legacy))) groups.unshift(legacy)
+    return groups
+  }
+
+  saveGroup(raw:unknown) {
+    const group=parseStudioGroup(raw)
+    this.db.prepare(`INSERT INTO report_groups(identity,payload) VALUES(?,?)
+      ON CONFLICT(identity) DO UPDATE SET payload=excluded.payload`).run(studioGroupKey('',group),JSON.stringify(group))
+    return this.groups()
   }
 
   saveStudioGroup(raw:unknown) {

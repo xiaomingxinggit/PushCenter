@@ -8,6 +8,7 @@ const { openShops } = require('./shop.cjs');
 const { collectPerformance } = require('./live.cjs');
 const { enterFromDoudian, prepareReportPage } = require('./entry.cjs');
 const { createCollectionStatus } = require('./collection-status.cjs');
+const { activityFor } = require('./activity.cjs');
 
 function createDriver(directory) {
     const settings = new BrowserSettings(path.join(directory, 'settings'));
@@ -86,23 +87,31 @@ function createEmbeddedDriver(browser) {
         async collect(job, pending, signal, update, save) {
             for (const shop of pending) {
                 signal.throwIfAborted();
-                let tab, page;
+                let tab, page, activity;
                 const progress = (text, waiting, target) => {
                     if (signal.aborted) return;
-                    if (waiting) tab?.show(target || page);
+                    if (waiting) {
+                        const current = target || page || tab.page;
+                        tab.show(current);
+                        activity?.(current, '等待登录、验证或账户切换');
+                    }
                     if (waiting === false) tab?.resume();
                     update(text, waiting, shop);
                 };
                 try {
                     progress('正在打开内置浏览器 ' + shop);
                     tab = await browser.open(shop, 'live', signal);
-                    page = await enterFromDoudian(tab.page, signal, progress, { embedded: true });
+                    activity = activityFor(tab, signal);
+                    page = await enterFromDoudian(tab.page, signal, progress, { embedded: true, activity });
+                    activity?.(page, '正在核对千川直播账户');
                     await prepareReportPage(page);
                     const shops = await openShops(page, 'performance', signal, progress, shop);
                     const identity = await shops.select(shop);
+                    activity?.(page, '已核对千川直播账户');
                     progress('正在采集直播业绩', false);
-                    const result = await collectPerformance({ page, shop, job, signal, progress, ...identity });
+                    const result = await collectPerformance({ page, shop, job, signal, progress, activity, embedded: true, ...identity });
                     signal.throwIfAborted();
+                    activity?.(page, '正在复核千川直播账户');
                     await identity.verify(page);
                     signal.throwIfAborted();
                     await save({ shop, collectedAt: new Date().toISOString(), data: result.performance });

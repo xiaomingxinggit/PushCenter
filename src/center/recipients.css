@@ -1,0 +1,30 @@
+.target-picker .dispatch-heading { flex-wrap:wrap; gap:4px 10px; }
+.target-picker .dispatch-heading strong { margin-right:auto; }
+.target-picker .dispatch-heading button { gap:2px; }
+.target-picker > input { width:100%; margin:6px 0; }
+.target-picker .target-empty { border:1px dashed var(--border); background:var(--raised); padding:16px; border-radius:10px; text-align:center; }
+.dispatch-modal .target-picker .dispatch-contacts { margin-block:6px; max-height:clamp(158px,30dvh,320px); }
+.target-picker .target-row { display:flex; align-items:center; border-radius:9px; border:1px solid var(--line); padding-right:5px; }
+.target-picker .target-row + .target-row { margin-top:6px; }
+.target-picker .target-row:has(:checked) { border-color:var(--accent); background:var(--tint); }
+.dispatch-modal .target-row label { flex:1; min-width:0; margin:0; border:none; grid-template-columns:18px minmax(0,1fr); }
+.dispatch-modal .target-row label:has(:checked) { border:none; }
+.target-picker .target-row button { font-size:12px; }
+.dispatch-modal .target-drop {
+  padding:15px 8px; width:100%; color:var(--accent); gap:12px; font-size:14px;
+  background:var(--tint); border:1px dashed var(--accent); margin:16px 0 2px;
+  text-align:left; white-space:normal;
+}
+.dispatch-modal .target-drop svg { width:26px; height:26px; }
+.dispatch-modal .target-drop small { display:block; margin:3px 0 0; font-weight:400; }
+.dispatch-modal.recipient-editor details { font-size:13px; color:var(--sub); margin-top:10px; }
+.dispatch-modal.recipient-editor details p { white-space:pre-line; background:var(--raised); padding:10px; }
+.dispatch-modal.recipient-editor input[readonly] { color:var(--sub); background:var(--raised); }
+.dispatch-modal.recipient-editor label { grid-template-columns:78px minmax(0,1fr); }
+.dispatch-modal.recipient-editor::backdrop { background:#07173b5c; }
+@media(max-width:480px) {
+  .target-picker .dispatch-heading button { padding-inline:0; }
+  .target-picker .dispatch-heading { column-gap:6px; }
+  .dispatch-modal .target-row .dispatch-person { font-size:14px; }
+  .dispatch-modal .target-row .dispatch-person small { margin:2px 0 0; }
+}

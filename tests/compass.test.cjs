@@ -10,7 +10,7 @@ test('专用窗口的罗盘店名和编号必须一致', () => {
   assert.throws(() => checkedShop({...shop,account_id:shopIds[other]}), /店铺/)
 })
 
-test('仅查询全店成交概览，忽略展示勾选并请求全部指标，日期和终端等筛选固定', () => {
+test('多日区间查询全店成交概览，忽略展示勾选并请求全部指标', () => {
   assert.equal(configPath,'/compass_api/config_center/shop/index_config?scene_identity=trade_shop_trade_overview')
   const fields=configuredIndicators(config())
   assert.equal(fields.length,58)
@@ -21,6 +21,31 @@ test('仅查询全店成交概览，忽略展示勾选并请求全部指标，�
     begin_date:'2026/02/01 00:00:00',end_date:'2026/02/02 00:00:00',date_type:'999',activity_id:'',is_activity:'false',
     operate_type:'0',content_type:'0',traffic_channel:'1',terminal_code:'all',index_selected:indicators.map(m=>m.key).join(','),
   })
+})
+
+test('单日按所选自然日请求五组完整指标，核对每组筛选与日期回显', () => {
+  const scopes={all:['0','0'],live:['1','1'],video:['1','2'],card:['1','3'],partner:['2','0']}
+  for (const date of ['2024-02-29','2026-12-19']) {
+    const range={start:date,end:date}
+    const day=date.replaceAll('-','/')+' 00:00:00'
+    for (const [key,[operate_type,content_type]] of Object.entries(scopes)) {
+      const url=new URL(tradeQuery(range,indicators,key),'https://compass.jinritemai.com')
+      assert.deepEqual(Object.fromEntries(url.searchParams),{
+        begin_date:day,end_date:day,date_type:'2',activity_id:'',is_activity:'false',
+        operate_type,content_type,traffic_channel:'1',terminal_code:'all',index_selected:indicators.map(m=>m.key).join(','),
+      })
+      const body=card()
+      const meta={operate_type:+operate_type,content_type:+content_type,date_type:2,traffic_channel:1}
+      body.data.module_data.homepage_core_index.compass_general_multi_index_card_value.meta=meta
+      assert.equal(readCard(body,indicators,range,'',key).current.ad_cost,3)
+      meta.date_type=999
+      assert.throws(()=>readCard(body,indicators,range,'',key),/日期/)
+      meta.date_type=2
+      meta.content_type=content_type==='0'?1:0
+      assert.throws(()=>readCard(body,indicators,range,'',key),/筛选/)
+    }
+    for (const invalid of ['other','constructor','__proto__']) assert.throws(()=>tradeQuery(range,indicators,invalid),/筛选/)
+  }
 })
 
 test('每次按店解析多级指标配置，去重、排除不可选项，缺失配置不退回首页',()=>{

@@ -42,31 +42,52 @@ static class ContactMatch {
     }
 
     public static bool Attachment(string name) {
-        return Regex.IsMatch(name, @"\A(?:(?:主播业绩|抖店运营)[日周月]报_[0-9]{4}-[0-9]{2}-[0-9]{2}\.html|[日周月]报\.html|(?:直播间|抖店)-[日周月]报\.png)\z");
+        return ReportPicture(name) || Regex.IsMatch(name, @"\A(?:(?:主播业绩|抖店运营|抖音数据|视频组)[日周月]报_[0-9]{4}-[0-9]{2}-[0-9]{2}\.html|[日周月]报\.html)\z");
     }
 
     public static bool StudioPicture(string name) {
         return name == "直播间-日报.png";
     }
 
+    public static bool ReportPicture(string name) {
+        return Regex.IsMatch(name, @"\A(?:直播间|抖店|抖音数据|视频组)-[日周月]报\.png\z");
+    }
+
+    public static bool ReportGroupName(string name) {
+        return name == name.Trim() && Regex.IsMatch(name, @"\A[\u3400-\u9fffA-Za-z0-9（）() _-]{2,48}\z");
+    }
+
+    public static string OcrGlyph(string text, double width, double height, double lineHeight) {
+        return text == "一" && width < lineHeight * 0.55 && height < lineHeight * 0.25 ? "-" : text;
+    }
+
+    // 中文 OCR 偶尔把人数两侧的圆括号读作六角括号，甚至只错读一侧。仅规范搜索卡片。
+    static string GroupCardText(string label) {
+        return Normal(label).Replace('〔', '(').Replace('〕', ')');
+    }
+
     public static bool AmbiguousGroup(string[] labels, string name) {
         // 同名群人数可能变化，不能靠旧人数区分两个同名群。
-        return labels.Select(Normal).Count(text => text == name ||
-            text.StartsWith(name + "(", StringComparison.Ordinal)) > 1;
+        var key = Normal(name);
+        return labels.Select(GroupCardText).Count(text => text == key ||
+            text.StartsWith(key + "(", StringComparison.Ordinal)) > 1;
     }
 
     public static bool GroupCandidate(string label, string name, int members) {
         // 搜索结果里的圆角徽标会被 OCR 合并到人数之后。只用卡片定位，
-        // 群名、企业和两个徽标在打开会话后还必须由原生标题栏逐项证实。
-        var prefix = name + "(" + members + ")";
-        var text = Normal(label);
+        // 搜索时忽略 OCR 空格与括号宽度，打开后仍须用原始群名精确核对标题栏。
+        var prefix = Normal(name) + "(" + members + ")";
+        var text = GroupCardText(label);
         if (!text.StartsWith(prefix, StringComparison.Ordinal)) return false;
-        return Regex.IsMatch(text.Substring(prefix.Length), @"\A(?:(?:内部群)?(?:保密)?|\((?!\d+\)).{1,16})\z");
+        // 蓝色“内部群”徽标可能只读到前一两个字。此处仅定位，GroupHeader 仍校验完整标识。
+        var badge = text.Substring(prefix.Length);
+        return badge == "内" || badge == "内部" ||
+            Regex.IsMatch(badge, @"\A(?:(?:内部群)?(?:保密)?|\((?!\d+\)).{1,16})\z");
     }
 
-    public static bool GroupHeader(string title, string owner, string tags, string name, string organization) {
+    public static bool GroupHeader(string title, string owner, string tags, string name, string organization, bool confidential = true) {
         return title == name && Normal(owner) == "归属于" + Normal(organization)
-            && Normal(tags).TrimEnd(',') == "内部群,保密";
+            && Normal(tags).TrimEnd(',') == (confidential ? "内部群,保密" : "内部群");
     }
 
     public static bool ClipboardMatches(uint before, uint after, byte[] expected, byte[] actual) {

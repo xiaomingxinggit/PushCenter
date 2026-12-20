@@ -1,7 +1,7 @@
 import { randomUUID } from 'node:crypto'
-import { rangeFor } from '../../src/center/common.ts'
-import { inProgress, type Request } from '../../src/modules/operations/runtime.ts'
+import { inProgress } from '../../src/modules/operations/runtime.ts'
 import type { OperationJobs } from './operations-jobs.ts'
+import type { VideoJobs } from './video-jobs.ts'
 import type { Activity, CollectorConfig, RegisterAction } from './local-service.ts'
 import type { LocalStore } from './local-store.ts'
 import { mkdir } from 'node:fs/promises'
@@ -21,7 +21,7 @@ export type Collector = Driver & {
 }
 
 export async function registerHostPerformance(handle: RegisterAction, config: CollectorConfig, db: LocalStore,
-  activity: Activity, operations: OperationJobs) {
+  activity: Activity, operations: OperationJobs, videos:VideoJobs) {
   const { scheduleDir: dir, native, appData, appDir } = config
   const storage = join(appData, 'PushCenter')
   const collector = config.adapters?.host ? undefined : createRequire(import.meta.url)(join(appDir, 'electron/collector/index.cjs'))
@@ -31,7 +31,7 @@ export async function registerHostPerformance(handle: RegisterAction, config: Co
   const archive = db.performance
   const collection = new PerformanceCollection(archive, driver)
   await collection.restore()
-  const collecting = () => ['running', 'stopping'].includes(collection.view().state)
+  const collecting = () => videos.busy || ['running', 'stopping'].includes(collection.view().state)
   handle('saved', () => desktopSchedule(dir), rosterError)
   handle('hours', () => archive.summary())
   handle('status', async () => {
@@ -53,8 +53,11 @@ export async function registerHostPerformance(handle: RegisterAction, config: Co
   }
   handle('resume', async (id) => {
     activity.requireShops()
+    if (videos.busy) throw new Error('视频组正在采集千川素材，请稍后继续。')
     if (activity.sync) throw new Error('排班同步中，请稍后继续。')
-    return collection.resume(String(id))
+    const state=collection.resume(String(id))
+    config.onAutomation?.('live')
+    return state
   })
   handle('stop', async (id) => collection.stop(String(id)))
   handle('folder', async () => {
@@ -63,32 +66,33 @@ export async function registerHostPerformance(handle: RegisterAction, config: Co
   }, rosterError)
   handle('collect', async (arg) => {
     activity.requireShops()
+    if (videos.busy) throw new Error('视频组正在采集千川素材，请稍后重试。')
     if (activity.sync) throw new Error('排班同步中，请稍后重试。')
-    return collection.start(arg as Range)
+    const state=collection.start(arg as Range)
+    config.onAutomation?.('live')
+    return state
   })
   handle('progress', async () => activity.sync?.message ?? '')
   async function sync(input:unknown, notify?:(message:string)=>void, scheduled?:AbortSignal) {
-    if (activity.sync || collecting() || activity.locating || inProgress(operations.view())) {
+    if (activity.sync || collecting() || activity.locating || (!scheduled && inProgress(operations.view()))) {
       throw new Error('请等待当前采集或钉钉操作完成。')
     }
-    const options = input as { range: Range; operations?: Request } | null
+    const options = input as { range: Range } | null
     const range = options?.range
-    const shops = options?.operations
     if (options != null) {
       activity.requireShops()
+      if (Object.hasOwn(options,'operations')) throw new Error('请分别启动主播业绩和抖店运营采集。')
       if (!range || collection.view().state === 'paused') throw new Error('请检查采集区间或继续未完成的任务。')
       collectionRange(range)
-      if (shops) {
-        const match = rangeFor(shops.date, shops.period)
-        if (!match || match.start !== range.start || match.end !== range.end) throw new Error('两份报告的采集日期必须一致。')
-      }
     }
     // 完全退出要等原生助手交还钉钉和排班文件，避免重启后同时操作。
     let finish!:()=>void
     const finished=new Promise<void>(resolve=>{finish=resolve})
-    const task = { id:randomUUID(), message:'正在打开钉钉', range, paired:!!shops, finished }
+    const task = { id:randomUUID(), message:'正在打开钉钉', range, finished }
     activity.sync = task
     try {
+      // 一键更新和定时日报从排班开始跟随，转入千川后沿用本次跟随状态。
+      config.onAutomation?.(range?'live':'roster')
       const saved = await download(native, dir, message => {
         task.message = message
         notify?.(message)
@@ -97,7 +101,6 @@ export async function registerHostPerformance(handle: RegisterAction, config: Co
       if (activity.closing) throw new Error('本机服务正在退出。')
       scheduled?.throwIfAborted()
       if (range) collection.start(range,scheduled?'calendar':'shift')
-      if (shops) operations.start(shops)
       return saved
     } finally {
       activity.sync = undefined
@@ -105,6 +108,6 @@ export async function registerHostPerformance(handle: RegisterAction, config: Co
     }
   }
   handle('sync', (input,notify) => sync(input,notify), rosterError)
-  const syncDaily = (date:string, signal:AbortSignal) => sync({range:{start:date,end:date},operations:{date,period:'day'}},undefined,signal)
+  const syncDaily = (date:string, signal:AbortSignal) => sync({range:{start:date,end:date}},undefined,signal)
   return {collection,syncDaily}
 }

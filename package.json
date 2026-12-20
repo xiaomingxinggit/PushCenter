@@ -1,6 +1,6 @@
 {
   "name": "push-center",
-  "version": "0.2.0",
+  "version": "0.2.1",
   "private": true,
   "description": "PushCenter 推送中心，支持三店采集、排班业绩核算与钉钉日报推送",
   "type": "module",
@@ -32,10 +32,18 @@
   },
   "dependencies": {
     "@e965/xlsx": "0.20.3",
+    "@modelcontextprotocol/sdk": "1.32.3",
+    "@playwright/mcp": "0.0.88",
     "exceljs": "4.4.0",
     "playwright-core": "1.66.0",
     "react": "19.2.7",
     "react-dom": "19.2.7"
+  },
+  "overrides": {
+    "@playwright/mcp": {
+      "playwright": "$playwright-core",
+      "playwright-core": "$playwright-core"
+    }
   },
   "devDependencies": {
     "@types/node": "^22.0.0",

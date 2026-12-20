@@ -1,6 +1,6 @@
 // 只查询「全店成交分析 / 成交概览」。指标来自本店当次配置，无需改写页面上的勾选。
 const { ReportError } = require('./network.cjs')
-const { source, filters, required } = require('./trade-schema.json')
+const { source, filters, scopes, required } = require('./trade-schema.json')
 const configPath = '/compass_api/config_center/shop/index_config?scene_identity=' + source
 const endpoint = '/compass_api/shop/common/trade/core_index_v3'
 const units = {price:3, ratio:4, number:5}
@@ -42,35 +42,44 @@ function configuredIndicators(body) {
   return [...fields.values()]
 }
 
-function tradeQuery({start,end},indicators) {
+const dateType = ({start,end}) => start===end ? '2' : '999'
+
+function scopeFilters(scope) {
+  if (!Object.hasOwn(scopes,scope)) throw new ReportError('成交概览筛选条件无效。')
+  const {operate_type,content_type}=scopes[scope]
+  return {...filters,operate_type,content_type}
+}
+
+function tradeQuery(range,indicators,scope='all') {
   const day = value => value.replaceAll('-', '/') + ' 00:00:00'
   return endpoint + '?' + new URLSearchParams({
-    begin_date:day(start),end_date:day(end),date_type:'999',activity_id:'',is_activity:'false',
-    ...filters,index_selected:indicators.map(item=>item.key).join(','),
+    begin_date:day(range.start),end_date:day(range.end),date_type:dateType(range),activity_id:'',is_activity:'false',
+    ...scopeFilters(scope),index_selected:indicators.map(item=>item.key).join(','),
   })
 }
 
-function checkPeriod(data,range,shopId) {
+function checkPeriod(data,range,shopId,scope='all') {
   if (!data || !range) return
+  if (data.date_type!=null && String(data.date_type)!==dateType(range)) throw new ReportError('罗盘回显日期类型不符，未保存。')
   for (const [key,date] of [['begin_date',range.start],['end_date',range.end]]) {
     if (data[key]!=null && String(data[key]).slice(0,10).replaceAll('/','-')!==date) {
       throw new ReportError('罗盘回显日期与查询不符，未保存。')
     }
   }
   if (shopId && data.shop_id!=null && String(data.shop_id)!==shopId) throw new ReportError('罗盘回显店铺不符。')
-  for (const [key,value] of Object.entries(filters)) {
+  for (const [key,value] of Object.entries(scopeFilters(scope))) {
     if (data[key]!=null && String(data[key])!==value) throw new ReportError('成交概览的筛选条件不符，未保存。')
   }
 }
 
-function readCard(body,indicators,range,shopId) {
+function readCard(body,indicators,range,shopId,scope) {
   const data=checkedData(body)
   // 成交概览的返回结构仍使用 homepage_core_index 作为模块名。
   const mod=data.module_data?.homepage_core_index
   const card=mod?.compass_general_multi_index_card_value
-  for (const item of [data,mod,card?.meta]) checkPeriod(item,range,shopId)
+  for (const item of [data,mod,card?.meta]) checkPeriod(item,range,shopId,scope)
   const rows=card?.data
-  if (!Array.isArray(rows) || rows.length!==1) throw new ReportError('罗盘成交概览缺少唯一的全店数据行。')
+  if (!Array.isArray(rows) || rows.length!==1) throw new ReportError('罗盘成交概览缺少唯一的数据行。')
   const output={indicators,current:{},previous:{}}
   for (const {key,unit,label} of indicators) {
     const cell=rows[0]?.[key]?.index_value

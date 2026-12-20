@@ -2,7 +2,6 @@ import { useEffect, useMemo, useRef, useState } from 'react'
 import { clean, type Hour, type Range, type Store } from './roi.ts'
 import { maxFileSize, readHours, readRoster, scheduleName, type Slot } from './workbooks.ts'
 import { readColors, buildReport, roomWorkbook, hoursCsv } from './reports.ts'
-import type { Request } from '../operations/runtime.ts'
 import { saveFile } from '../../center/save.ts'
 import type { Collection, Connection, ConnectionPatch, HourResult, ScheduleResult } from './runtime.ts'
 
@@ -29,6 +28,7 @@ export function useData() {
   const [state, setState] = useState<Collection>()
   const [connection, setConnection] = useState<Connection>()
   const [busy, setBusy] = useState(api ? '正在读取本机数据' : '')
+  const [syncing, setSyncing] = useState(false)
   const [message, setMessage] = useState('')
   const [error, setError] = useState('')
   const [failedSources, setFailedSources] = useState<Partial<Record<SourceKey, boolean>>>({})
@@ -86,7 +86,7 @@ export function useData() {
   }, [])
 
   useEffect(() => {
-    if (!api || !state || (!running && !window.desktopRuntime?.dailyTask)) return
+    if (!api || !state || (!running && !window.desktopRuntime?.dailyTasks)) return
     let active = true
     let timer: number
     async function check() {
@@ -140,17 +140,18 @@ export function useData() {
     finally { locked.current = false; setBusy('') }
   }
 
-  function update(range?: Range, schedule = true, operations?: Request) {
+  function update(range?: Range, schedule = true) {
     return run(schedule ? '正在打开钉钉' : '正在开始采集', async () => {
       if (!api) return
       const coordinated = schedule && range && api.syncAndCollect
       if (schedule) {
+        setSyncing(true)
         await replaceSource('roster', async () => {
-          const saved = coordinated && range ? await coordinated(range, operations) : await api.syncSchedule()
+          const saved = coordinated && range ? await coordinated(range) : await api.syncSchedule()
           setBusy('正在核对排班和字体颜色')
           await loadRoster(saved)
           setMessage(saved.sameContent ? '已刷新钉钉文档，排班内容与上次一致。' : '已刷新并保存最新排班表。')
-        })
+        }).finally(() => setSyncing(false))
       }
       if (range) {
         const next = await replaceSource('collection', () => coordinated ? api.collectionStatus() : api.collect(range))
@@ -219,6 +220,6 @@ export function useData() {
 
   const folder = () => run('正在打开文件夹', async () => { await api?.openFolder() })
   return { api, archive, files, hours, failedSources, state, roster, sheet, sheets, setSheet, colors, colorWarning, connection, pending, running, busy, error,
-    message, update, control, resetFile, openFile, settings, folder, exportFile, dismiss: () => { setError(''); setMessage('') } }
+    syncing: syncing || !!state?.syncing, message, update, control, resetFile, openFile, settings, folder, exportFile, dismiss: () => { setError(''); setMessage('') } }
 }
 export type Data = ReturnType<typeof useData>

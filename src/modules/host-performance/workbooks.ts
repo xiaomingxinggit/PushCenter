@@ -67,7 +67,7 @@ export function readRoster(bytes: Uint8Array): Slot[] {
   return rosterFromBook(workbook(bytes))
 }
 
-function rosterFromBook(book: XLSX.WorkBook): Slot[] {
+function rosterFromBook(book: XLSX.WorkBook, rest?: Set<string>): Slot[] {
   const shifts: Slot[] = []
   for (const name of book.SheetNames) {
     const rows = grid(book, name)
@@ -82,6 +82,7 @@ function rosterFromBook(book: XLSX.WorkBook): Slot[] {
         const date = dateOf(rows[0]?.[col], book)
         if (!store || !date || asText(rows[marker + 1]?.[col]) === '中控') continue
         for (let i = marker + 2; i < end; i++) {
+          if (rest && /^(休|休息|空班|停播)$/.test(asText(rows[i]?.[col]))) rest.add(date)
           for (const offset of [0, 1]) {
             const shift = readShift(rows[i]?.[col + offset])
             if (!shift) continue
@@ -104,7 +105,10 @@ export function readSchedule(bytes: Uint8Array) {
 export function scheduleInfo(bytes: Uint8Array) {
   const book = workbook(bytes)
   const modified = book.Props?.ModifiedDate
-  return { shifts: rosterFromBook(book).filter(s => s.role === '主播'),
+  const rest=new Set<string>()
+  const shifts=rosterFromBook(book,rest).filter(s => s.role === '主播')
+  for (const shift of shifts) rest.delete(shift.date)
+  return { shifts, restDays:[...rest],
     modifiedAt: modified instanceof Date && Number.isFinite(modified.getTime()) ? modified.getTime() : null }
 }
 

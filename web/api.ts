@@ -47,10 +47,17 @@ export function webApi(actions: Actions) {
     if (!run) return reply(res,404,{error:'未知操作。'})
     const preview = key === 'center:save-pictures' || key === 'center:prepare-dingtalk' ||
       key === 'center:send-dingtalk' || key === 'center:send-studio-group'
+    const screenshot = key === 'center:recognize-screenshot'
     let input: unknown
     try {
-      input = await readBody(req,preview ? 16 * 1024 * 1024 : 64 * 1024)
+      input = await readBody(req,preview ? 16 * 1024 * 1024 : screenshot ? 12 * 1024 * 1024 : 64 * 1024)
       if (input === undefined) return reply(res,413,{error:'请求过大。'})
+      if (screenshot) {
+        if (typeof input !== 'string' || !input) throw new Error()
+        const png = Buffer.from(input,'base64')
+        if (png.length > 8 * 1024 * 1024 || png.toString('base64') !== input) throw new Error()
+        input = png
+      }
       if (preview) {
         const { html, ...rest } = input as { html: string }
         if (typeof html !== 'string') throw new Error()

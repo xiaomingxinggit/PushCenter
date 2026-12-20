@@ -1,0 +1,121 @@
+import assert from 'node:assert/strict'
+import { test } from 'node:test'
+import { mkdtemp, rm } from 'node:fs/promises'
+import { join } from 'node:path'
+import { tmpdir } from 'node:os'
+import { DatabaseSync } from 'node:sqlite'
+import { LocalStore } from '../electron/main/local-store.ts'
+import { createLocalService, type LocalConfig } from '../electron/main/local-service.ts'
+import { videoBatch, videoShops } from './video-fixture.ts'
+import type { VideoJob } from '../src/modules/video/runtime.ts'
+
+const range={start:'2026-05-01',end:'2026-05-31'}
+const date='2026-05-09'
+const invalid=async()=>{throw new Error('不应访问其他服务')}
+
+test('商品卡榜单按完整区间和账户配置隔离，仅返回归档字段，拒绝缺少后缀账户或冒名的批次',async t=>{
+  const dir=await mkdtemp(join(tmpdir(),'pc-video-'))
+  let db=await LocalStore.open(dir,videoShops)
+  t.after(async()=>{db.close(); await rm(dir,{recursive:true,force:true,maxRetries:5})})
+  const data=videoBatch(range)
+  data.accounts[0].materials=[]
+  data.accounts[1].materials[0].title='  示例\u00b7视频\n一 '
+  const saved=db.video.save({...data,extra:'do not archive'},range)
+  assert.equal('extra' in saved,false)
+  assert.equal(saved.accounts[1].materials[0].title,'示例 视频 一')
+  assert.equal(saved.accounts.length,4)
+  assert.equal(saved.accounts[2].materials[0].materialId,saved.accounts[3].materials[0].materialId)
+  assert.equal(db.video.read({start:date,end:date}),undefined)
+  assert.deepEqual(db.video.read(range),saved)
+  db.close()
+  db=await LocalStore.open(dir,videoShops)
+  assert.deepEqual(db.video.read(range),saved)
+  const variant=videoBatch(range)
+  variant.collectedAt='2026-09-02T02:00:00.000Z'
+  const [first,second]=variant.accounts
+  assert.throws(()=>db.video.save({...variant,accounts:[first,{...second,accountId:'999'},...variant.accounts.slice(2)]},range),/账户/)
+  assert.deepEqual(db.video.read(range),saved)
+  for (const patch of [
+    {source:'trade_shop_trade_overview'}, {start:date}, {collectedAt:'2026-05-31T01:00:00Z'},
+    {accounts:variant.accounts.slice(0,-1)},
+    {accounts:[first,{...second,accountId:first.accountId},...variant.accounts.slice(2)]},
+    {accounts:[{...first,shop:second.shop},...variant.accounts.slice(1)]},
+    {accounts:[{...first,materials:[...first.materials,first.materials[0]]},...variant.accounts.slice(1)]},
+    {accounts:[{...first,materials:[...first.materials].reverse()},...variant.accounts.slice(1)]},
+    {accounts:[{...first,materials:[{...first.materials[0],spendFen:0}]},...variant.accounts.slice(1)]},
+    {accounts:[{...first,materials:[first.materials[0],first.materials[0]]},...variant.accounts.slice(1)]},
+  ]) assert.throws(()=>db.video.save({...variant,...patch},range))
+  assert.throws(()=>db.video.save({...variant,collectedAt:'2026-06-30T12:00:00Z'},range),/较新/)
+  assert.deepEqual(db.video.list(),{batches:[saved],unreadable:[]})
+  assert.deepEqual((await db.operations.summary()).batches,[])
+  db.close()
+  db=await LocalStore.open(dir,videoShops.map(s=>({...s,compassId:'9'+s.compassId})))
+  assert.equal(db.video.read(range),undefined)
+  db.close()
+  const raw=new DatabaseSync(join(dir,'pushcenter.sqlite'))
+  raw.exec("UPDATE video_reports SET payload='{}'")
+  raw.close()
+  db=await LocalStore.open(dir,videoShops)
+  assert.deepEqual(db.video.list(),{batches:[],unreadable:[range.start+'_'+range.end]})
+  assert.equal(db.video.read(range),undefined)
+})
+
+test('视频采集与主播的千川页面互斥，失败、取消或退出均不覆盖已有整批结果',async t=>{
+  const dir=await mkdtemp(join(tmpdir(),'pc-video-job-'))
+  const wait=async(signal:AbortSignal)=>{
+    signal.throwIfAborted()
+    await new Promise(resolve=>signal.addEventListener('abort',resolve,{once:true}))
+    signal.throwIfAborted()
+  }
+  let calls=0
+  const events:string[]=[]
+  const data=videoBatch(range)
+  const config:LocalConfig={appDir:dir,appData:dir,temp:dir,scheduleDir:dir,native:'',openFolder:invalid,capture:invalid,
+    onAutomation:kind=>events.push(kind),
+    adapters:{shop:invalid,download:invalid,host:{settings:invalid,importConnection:invalid,configure:invalid,
+      collect:async(_job,_pending,signal)=>wait(signal)},video:async(r,signal,progress)=>{
+        assert.deepEqual(r,range)
+        progress('正在按账户采集',1)
+        if(++calls===1) return data
+        if(calls===2) return {...data,accounts:data.accounts.slice(1)}
+        await wait(signal)
+      }}}
+  const service=await createLocalService(config)
+  t.after(async()=>{await service.close(); await rm(dir,{recursive:true,force:true,maxRetries:5})})
+  const call=(name:string,input:unknown=null)=>service.actions.get('video:'+name)!(input) as Promise<VideoJob>
+  const start=()=>call('collect',{date,period:'month'})
+  async function finished() {
+    for(let i=0;i<50;i++) {
+      const job=await call('status')
+      if(!['running','stopping','saving'].includes(job.state)) return job
+      await new Promise(resolve=>setTimeout(resolve,10))
+    }
+    throw new Error('任务未结束')
+  }
+  assert.ok(service.actions.has('video:collect'))
+  await assert.rejects(call('collect',{date,period:'year'}),/日期|周期/)
+  await start()
+  assert.equal((await finished()).state,'done')
+  assert.deepEqual(events,['video'])
+  await start()
+  assert.equal((await finished()).state,'failed')
+  const busy=await start()
+  assert.equal(busy.total,4)
+  await assert.rejects(start(),/采集/)
+  await assert.rejects(service.actions.get('roi:collect')!(range),/视频|千川/)
+  await assert.rejects(service.actions.get('roi:sync')!({range}),/采集|千川/)
+  assert.throws(()=>service.reserveUpdate(),/采集/)
+  await assert.rejects(call('stop','wrong'),/变化/)
+  await call('stop',busy.id)
+  assert.equal((await finished()).state,'stopped')
+  assert.deepEqual(await call('list'),{batches:[data],unreadable:[]})
+  await service.actions.get('roi:collect')!(range)
+  await assert.rejects(start(),/主播|千川/)
+  await service.close()
+  const reopened=await createLocalService(config)
+  try {
+    await reopened.actions.get('video:collect')!({date,period:'month'})
+  } finally {await reopened.close()}
+  const db=await LocalStore.open(join(dir,'PushCenter'))
+  try {assert.deepEqual(db.video.read(range),data)} finally {db.close()}
+})

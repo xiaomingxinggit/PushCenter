@@ -1,7 +1,7 @@
 import { randomUUID } from 'node:crypto'
 import { copyFile, mkdir, readFile, readdir, rename, rm, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
-import { parseBatch, type Batch } from '../../src/modules/operations/model.ts'
+import { parseBatch, parseCollection, type Batch } from '../../src/modules/operations/model.ts'
 import type { Range } from '../../src/center/common.ts'
 
 class DamagedBatch extends Error {}
@@ -29,7 +29,7 @@ export class OperationsArchive {
   }
 
   async save(raw: unknown, expected?: Range) {
-    const batch = parseBatch(raw, expected)
+    const batch = parseCollection(raw, expected)
     const name = batch.start + '_' + batch.end + '.json'
     const path = join(this.dir, name)
     const temp = path + '.' + randomUUID()

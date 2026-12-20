@@ -2,7 +2,8 @@
 import { chromium } from 'playwright-core'
 import { spawn, execFileSync } from 'node:child_process'
 import { once } from 'node:events'
-import { mkdtemp, readFile, rm } from 'node:fs/promises'
+import { copyFile, mkdtemp, readFile, rm } from 'node:fs/promises'
+import { randomBytes } from 'node:crypto'
 import { tmpdir } from 'node:os'
 import { dirname, join, resolve } from 'node:path'
 import { setTimeout as delay } from 'node:timers/promises'
@@ -10,13 +11,16 @@ import { fileURLToPath } from 'node:url'
 import assert from 'node:assert/strict'
 import pkg from '../package.json' with {type:'json'}
 
-const exe=resolve('release','PushCenter-Portable-'+pkg.version+'.exe')
 const home=await mkdtemp(join(tmpdir(),'pc-portable-'))
+const exe=join(home,'便携版 测试.exe')
+await copyFile(resolve(process.argv[2] ?? join('release','PushCenter-Portable-'+pkg.version+'.exe')),exe)
+const ack=randomBytes(16).toString('hex')
 const launch=args=>{
-  const child=spawn(exe,args,{cwd:home,env:{...process.env,PUSHCENTER_HOME:home},windowsHide:true,stdio:'ignore'})
+  const child=spawn(exe,args,{cwd:home,env:{...process.env,PUSHCENTER_HOME:home,PUSHCENTER_TEST_OFFLINE:'1',
+    PUSHCENTER_UPDATE_ACK:ack},windowsHide:true,stdio:'ignore'})
   return {child,done:once(child,'exit')}
 }
-const first=launch(['--remote-debugging-port=0','--pushcenter-background'])
+const first=launch(['--remote-debugging-port=0','--pushcenter-background','--updated'])
 let second,browser
 try {
   const file=join(home,'PushCenter','desktop','DevToolsActivePort')
@@ -35,14 +39,25 @@ try {
   await page.getByRole('heading',{name:'推送中心',exact:true}).waitFor()
   const helper=resolve(dirname(fileURLToPath(page.url())),'../../../native/ReadRoster.exe')
   const original=await readFile(helper)
+  assert.equal((await page.evaluate(()=>window.desktopRuntime.updates.state())).mode,'portable')
+  assert.equal(await readFile(join(home,'.PushCenter-'+ack+'.ready'),'utf8'),'ready')
+  const updater=join(dirname(helper),'UpdateInstall.exe')
+  assert.deepEqual(await readFile(updater),await readFile('dist/native/UpdateInstall.exe'))
   second=launch([])
   const exit=await Promise.race([second.done,delay(40000,undefined,{ref:false})])
   assert.equal(exit?.[0],0,'第二次启动应交还首个实例并退出')
   // 同一构建共用解压目录时，第二个外壳退出会把首个实例的助手删掉。
   assert.deepEqual(await readFile(helper),original)
+  assert.deepEqual(await readFile(updater),await readFile('dist/native/UpdateInstall.exe'))
   await page.reload()
   await page.getByRole('heading',{name:'推送中心',exact:true}).waitFor()
-  assert.equal((await page.evaluate(()=>window.desktopRuntime.dailyTask())).settings.enabled,false)
+  await page.getByRole('link',{name:'定时任务',exact:true}).click()
+  await page.getByRole('main',{name:'定时任务'}).getByText('还没有定时任务',{exact:true}).waitFor()
+  assert.deepEqual(await page.evaluate(()=>window.desktopRuntime.dailyTasks()),[])
+  await page.getByRole('link',{name:'内置浏览器',exact:true}).click()
+  await page.getByRole('button',{name:'AI 助手',exact:true}).click()
+  await page.getByRole('button',{name:'读取本页'}).waitFor()
+  assert.equal((await page.evaluate(()=>window.desktopRuntime.assistant.status())).configured,false)
   console.log('免安装版重复启动后，原窗口、原生助手和定时服务正常')
 } finally {
   if (browser) {

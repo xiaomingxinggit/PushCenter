@@ -1,69 +1,154 @@
 import { randomUUID } from 'node:crypto'
-import type { Contact, BatchResult } from '../../src/runtime.ts'
+import type { BatchResult, PictureBatch } from '../../src/runtime.ts'
 import type { DailyPreview } from '../../src/modules/daily-preview.ts'
 import type { LocalStore } from './local-store.ts'
 import type { LocalConfig } from './local-service.ts'
 import type { registerHostPerformance } from './host-performance.ts'
 import type { OperationJobs } from './operations-jobs.ts'
+import type { VideoJobs } from './video-jobs.ts'
 import type { Prepare } from './daily-task.ts'
-import { parsePreview } from './delivery.ts'
+import { parsePreview, type VideoOriginal } from './delivery.ts'
 import { shopLabels } from '../../src/center/shops.ts'
+import { calendarDays, periodRange, type Period, type Range } from '../../src/center/common.ts'
+import type { Hour } from '../../src/modules/host-performance/roi.ts'
+import type { Slot } from '../../src/modules/host-performance/workbooks.ts'
+import { requireRosterDate } from '../../src/modules/host-performance/daily.ts'
 
 type Host = Awaited<ReturnType<typeof registerHostPerformance>>
-type Sender = (request:DailyPreview & {batchId:string; contacts:Contact[]; formats:string[]},
-  capture:LocalConfig['capture'], progress:(count:number)=>void, beforeSubmit:()=>void) => Promise<BatchResult>
+type Sender = (request:DailyPreview & PictureBatch, capture:LocalConfig['capture'],
+  progress:(count:number)=>void, beforeSubmit:()=>void) => Promise<BatchResult>
 
-export function prepareDaily(config:Required<Pick<LocalConfig,'capture'|'renderDaily'>>, db:LocalStore, {collection:host,syncDaily}:Host,
-  operations:OperationJobs, send:Sender):Prepare {
-  return async (date,signal) => {
+type Roster = {shifts:Slot[];restDays?:string[]}
+
+async function collectStudio({collection:host,syncDaily}:Host,date:string,signal:AbortSignal,roster?:Roster) {
+  if (roster) {
+    requireRosterDate(date,roster.shifts,roster.restDays)
+    host.start({start:date,end:date},'calendar')
+  } else {
+    const {shifts,restDays}=await syncDaily(date,signal)
+    roster={shifts,restDays}
+  }
+  const {id}=host.view()
+  const cancel=()=>{
+    const current=host.view()
+    if (current.id===id && (current.state==='running' || current.state==='paused')) host.stop(id)
+  }
+  if (signal.aborted) cancel()
+  signal.addEventListener('abort',cancel,{once:true})
+  try {
+    await host.finished
+    signal.throwIfAborted()
+    const current=host.view()
+    if (current.id!==id) throw new Error('采集任务已更换，取消本轮定时发送。')
+    if (current.state!=='completed' || current.completed!==3 || current.start!==date || current.end!==date) {
+      throw new Error('千川未完成三店采集。'+current.message)
+    }
+    return roster
+  } finally {
+    signal.removeEventListener('abort',cancel)
+    // 仅清理本轮自动采集的未完成进度，手工任务仍可恢复。
+    if (host.view().id===id && host.view().state==='paused') {
+      host.stop(id)
+      await host.finished
+    }
+  }
+}
+
+async function studioData(db:LocalStore,host:Host,range:Range,signal:AbortSignal) {
+  const shifts:Slot[]=[],hours:Hour[]=[],restDays:string[]=[]
+  let roster:Roster|undefined
+  for (const date of calendarDays(range)) {
+    signal.throwIfAborted()
+    let saved=db.studioDay(date)
+    if (!saved) {
+      const started=Date.now()
+      roster=await collectStudio(host,date,signal,roster)
+      saved=db.saveRosterDay(date,started,roster)
+    }
+    shifts.push(...saved.shifts)
+    hours.push(...saved.hours)
+    if (saved.rest) restDays.push(date)
+  }
+  return {shifts,hours,restDays}
+}
+
+async function collectShop(operations:OperationJobs,range:Range,period:Period,source:'shop'|'douyin',signal:AbortSignal) {
+  const {id}=operations.start({date:range.end,period,source})
+  let detach!:()=>void
+  const detached=new Promise<void>(resolve=>{detach=resolve})
+  const cancel=()=>{
+    const current=operations.view()
+    if (current.id!==id || current.state!=='running') return
+    // 过期后仍允许用户完成已打开的人工验证，结果仅用于本地归档。
+    if (signal.reason?.name==='TimeoutError' && operations.hasVerificationWindow()) detach()
+    else operations.stop(id)
+  }
+  signal.addEventListener('abort',cancel,{once:true})
+  try {
+    await Promise.race([operations.settled(),detached])
+    signal.throwIfAborted()
+    const current=operations.view()
+    if (current.id!==id) throw new Error('采集任务已更换，取消本轮定时发送。')
+    if (current.state!=='done' || current.completed!==3 || current.range?.start!==range.start || current.range.end!==range.end) {
+      throw new Error('抖店未完成三店采集。'+current.message)
+    }
+  } finally {signal.removeEventListener('abort',cancel)}
+}
+
+async function videoData(videos:VideoJobs,range:Range,period:Period,signal:AbortSignal) {
+  const saved=videos.usable(range)
+  if (saved) return saved
+  const {id}=videos.start({date:range.end,period})
+  const cancel=()=>{
+    const job=videos.view()
+    if (job.id===id && job.state==='running') videos.stop(id)
+  }
+  signal.addEventListener('abort',cancel,{once:true})
+  try {
+    await videos.finished
+    signal.throwIfAborted()
+    const job=videos.view()
+    if (job.id!==id || job.state!=='done') throw new Error('千川视频素材采集未完成。'+job.message)
+    const batch=videos.usable(range)
+    if (!batch) throw new Error('本轮千川素材榜单不完整，未生成视频组报告。')
+    return batch
+  } finally { signal.removeEventListener('abort',cancel) }
+}
+
+export function prepareDaily(config:Required<Pick<LocalConfig,'capture'|'renderDaily'>> & {videoOriginal:VideoOriginal}, db:LocalStore, host:Host,
+  operations:OperationJobs, videos:VideoJobs, send:Sender):Prepare {
+  return async (date,signal,kind,period) => {
+    signal.throwIfAborted()
+    const range=periodRange(date,period)
+    if (range.end!==date) throw new Error('只能发送已结束的完整自然周期。')
     const started=Date.now()
-    const saved=await syncDaily(date,signal)
-    const hostId=host.view().id
-    const shopId=operations.view().id
-    let detach!:()=>void
-    const detached=new Promise<void>(resolve=>{detach=resolve})
-    const cancel=()=>{
-      const h=host.view(), s=operations.view()
-      if (h.id===hostId && (h.state==='running' || h.state==='paused')) host.stop(hostId)
-      if (s.id===shopId && s.state==='running') {
-        // 错过发送时段后保留已进入人工验证的采集，只更新本地归档。
-        if (signal.reason?.name==='TimeoutError' && operations.hasVerificationWindow()) detach()
-        else operations.stop(shopId)
-      }
+    const labels=shopLabels()
+    let report:DailyPreview
+    if (kind==='studio') {
+      const data=await studioData(db,host,range,signal)
+      report=config.renderDaily({kind,date,period,labels,...data})
+    } else if (kind==='video') {
+      const batch=await videoData(videos,range,period,signal)
+      report=config.renderDaily({kind,date,period,labels,batch,targets:db.video.targets})
+    } else if (kind==='douyin') {
+      const dates=calendarDays(range)
+      if (dates.some(day=>!db.tradeBatch({start:day,end:day}))) await collectShop(operations,range,period,kind,signal)
+      const batches=dates.map(day=>db.dailyBatch(day,0))
+      report=config.renderDaily({kind,date,period,labels,batches})
+    } else {
+      const saved=db.tradeBatch(range)
+      if (!saved) await collectShop(operations,range,period,kind,signal)
+      const batch=saved??db.tradeBatch(range,started)
+      if (!batch) throw new Error('三店数据不完整，未生成运营报告。')
+      report=config.renderDaily({kind,date,period,labels,batch})
     }
-    if (signal.aborted) cancel()
-    signal.addEventListener('abort',cancel,{once:true})
-    try {
-      await Promise.all([host.finished,Promise.race([operations.settled(),detached])])
-      signal.throwIfAborted()
-      const h=host.view(), s=operations.view()
-      if (h.id!==hostId || s.id!==shopId) throw new Error('采集任务已更换，取消本轮定时发送。')
-      if (h.state!=='completed' || h.completed!==3 || h.start!==date || h.end!==date) {
-        throw new Error('千川未完成三店采集。'+h.message)
-      }
-      if (s.state!=='done' || s.completed!==3 || s.range?.start!==date || s.range.end!==date) {
-        throw new Error('抖店未完成三店采集。'+s.message)
-      }
-    } finally {
-      signal.removeEventListener('abort',cancel)
-      // 只清理本轮自动采集的未完成进度，手工任务保留原来的恢复能力。
-      if (host.view().id===hostId && host.view().state==='paused') {
-        host.stop(hostId)
-        await host.finished
-      }
-    }
-    const report=config.renderDaily({date, shifts:saved.shifts, labels:shopLabels(), ...db.dailySources(date,started)})
-    if (report.date!==date || report.period!=='day' || report.kind!=='bundle') throw new Error('生成的日报日期有误。')
-    const preview=parsePreview(report)
-    const pictures=new Map<string,Buffer>()
-    for (const image of preview.images) {
-      signal.throwIfAborted()
-      pictures.set(image.html,await config.capture(image.html))
-    }
-    return (contacts,progress,beforeSubmit)=>send({...report,contacts,batchId:randomUUID(),formats:['studio','shop']},async html=>{
-      const data=pictures.get(html)
-      if (!data) throw new Error('日报图片与本轮数据不符。')
-      return data
+    if (report.date!==date || report.period!==period || report.kind!==kind) throw new Error('生成的报告日期或类型有误。')
+    const {html}=parsePreview(report,config.videoOriginal).images[0]
+    signal.throwIfAborted()
+    const picture=await config.capture(html)
+    return (targets,progress,beforeSubmit)=>send({...report,...targets,batchId:randomUUID(),formats:[kind]},async source=>{
+      if (source!==html) throw new Error('报告图片与本轮数据不符。')
+      return picture
     },progress,beforeSubmit)
   }
 }

@@ -1,18 +1,25 @@
 import trade from '../../../electron/collector/trade-schema.json' with { type:'json' }
-import { clean, todayShanghai, validDay, type Range } from '../../center/common.ts'
+import { calendarDays, clean, todayShanghai, validDay, type Range } from '../../center/common.ts'
 import { shopNames } from '../../center/shops.ts'
 export { titles, periods, rangeFor } from '../../center/common.ts'
 
 export { shopNames }
 export type Shop = typeof shopNames[number]
 export const tradeSource = trade.source
+export const tradeScopes = trade.scopes
+export type TradeScope = keyof typeof tradeScopes
+export type Segment = Exclude<TradeScope,'all'>
+export const scopeKeys = Object.keys(tradeScopes) as TradeScope[]
+export const segmentKeys = scopeKeys.filter(key => key !== 'all')
 export type Indicator = {key:string; label:string; unit:'price'|'ratio'|'number'; group:string}
 type Metric = number | null
 export type Values = Record<string, Metric>
+type Comparison = {current:Values; previous:Values}
+type ShopRow = Comparison & {shop:Shop; indicators:Indicator[]; segments?:Record<Segment,Comparison>}
 export type Batch = Range & {
   source:string
   collectedAt:string
-  shops:{shop:Shop; indicators:Indicator[]; current:Values; previous:Values}[]
+  shops:ShopRow[]
 }
 
 function parseIndicators(input:Indicator[]): Indicator[] {
@@ -45,6 +52,15 @@ function parseValues(input:Values,indicators:Indicator[]): Values {
   return result
 }
 
+function parseComparison(row:Comparison | undefined,indicators:Indicator[],label:string): Comparison {
+  if (!row) throw new Error(label + ' 明细缺失，请重新采集。')
+  const current = parseValues(row.current,indicators)
+  if (Object.keys(trade.required).every(key => current[key] === null)) {
+    throw new Error(label + ' 关键指标未出数，未覆盖已有归档。')
+  }
+  return {current,previous:parseValues(row.previous,indicators)}
+}
+
 export function parseBatch(value: unknown, expected?: Range): Batch {
   const { source, start, end, shops, collectedAt } = (value ?? {}) as Batch
   if (source!==tradeSource) throw new Error('仅支持全店成交分析的成交概览归档，请重新采集。')
@@ -56,16 +72,31 @@ export function parseBatch(value: unknown, expected?: Range): Batch {
     throw new Error('运营归档日期不符或统计周期未结束。')
   }
   if (!Array.isArray(shops) || shops.length !== shopNames.length) throw new Error('运营归档必须包含完整三店数据。')
+  const detailed = shops.some(row => row?.segments !== undefined)
+  if (detailed && start !== end) throw new Error('成交概览明细仅支持单个自然日。')
   return { source, start, end, collectedAt, shops: shopNames.map(shop => {
     const row = shops.find(item => item?.shop === shop)
     if (!row) throw new Error('运营归档店铺缺失或重复。')
     const indicators = parseIndicators(row.indicators)
-    const current = parseValues(row.current,indicators)
-    if (Object.keys(trade.required).every(key => current[key] === null)) {
-      throw new Error(shop + ' 关键指标未出数，未覆盖已有归档。')
+    const result:ShopRow = { shop, indicators, ...parseComparison(row,indicators,shop) }
+    if (detailed) {
+      const segments = {} as Record<Segment,Comparison>
+      for (const key of segmentKeys) {
+        segments[key] = parseComparison(row.segments?.[key],indicators,shop+' '+tradeScopes[key].label)
+      }
+      result.segments = segments
     }
-    return { shop, indicators, current, previous:parseValues(row.previous,indicators) }
+    return result
   }) }
+}
+
+// 历史归档可以查看。日采集入库和定时日报都必须拿到同一次完整的三店五组数据。
+export function parseCollection(value: unknown, expected?: Range): Batch {
+  const batch=parseBatch(value,expected)
+  if (batch.start===batch.end && batch.shops.some(row=>!row.segments)) {
+    throw new Error('日采集缺少自营或合作明细，请重新采集三店五组数据。')
+  }
+  return batch
 }
 
 export function divide(a: Metric, b: Metric): Metric {
@@ -92,3 +123,36 @@ export function evaluateReport(batch: Batch) {
 }
 
 export type Report = ReturnType<typeof evaluateReport>
+
+export function dailyTrade(batches:Batch[],range:Range) {
+  const byDay=new Map(batches.filter(b=>b.start===b.end && b.source===tradeSource &&
+    b.shops.length===shopNames.length && b.shops.every(row=>row.segments)).map(b=>[b.start,b]))
+  const dates=calendarDays(range)
+  const missing=dates.filter(date=>!byDay.has(date))
+  return {missing,days:dates.flatMap(date=>byDay.get(date) ?? [])}
+}
+
+export function douyinReport(batches:Batch[],range:Range) {
+  const {days,missing}=dailyTrade(batches,range)
+  if (missing.length || !days.length) throw new Error('缺少 '+(missing[0]??range.start)+' 的三店明细，请先补采。')
+  function group(key:Segment) {
+    return shopNames.map((shop,i)=>{
+      const rows=days.map(day=>day.shops[i].segments![key].current)
+      const sum=(field:string)=>{
+        let cents=0
+        for (const row of rows) {
+          if (row[field]==null) return null
+          cents+=Math.round(row[field]*100)
+        }
+        return cents/100
+      }
+      const ad=sum('ad_cost'),gmv=sum('income_amt'),gsv=sum('net_income_amt')
+      return {shop,ad,gmv,gsv,roi:divide(gmv,ad),netRoi:divide(gsv,ad)}
+    })
+  }
+  const groups={} as Record<Segment,ReturnType<typeof group>>
+  for (const key of segmentKeys) groups[key]=group(key)
+  const collectedAt=days.reduce((latest,b)=>Date.parse(b.collectedAt)>Date.parse(latest)?b.collectedAt:latest,days[0].collectedAt)
+  return {...range,groups,collectedAt}
+}
+export type DouyinReport = ReturnType<typeof douyinReport>

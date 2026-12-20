@@ -1,31 +1,48 @@
 import type { Preview } from '../runtime.ts'
+import type { Picture } from '../center/attachments.ts'
+import type { Draft } from '../center/catalog.ts'
+import { calendarDays, periodRange, type Period } from '../center/common.ts'
 import { setShopLabels, type ShopLabel } from '../center/shops.ts'
-import { dailyReport } from './host-performance/daily.ts'
+import { dailyReport, requireRosterDate } from './host-performance/daily.ts'
 import { dailyDraft } from './host-performance/DailyMessage.tsx'
 import { timeStamp } from './host-performance/display.ts'
 import type { Slot } from './host-performance/workbooks.ts'
 import type { Hour } from './host-performance/roi.ts'
-import type { Batch } from './operations/model.ts'
+import { douyinReport, type Batch } from './operations/model.ts'
+import { douyinDocument } from './operations/DouyinMessage.tsx'
 import { shopDocument } from './operations/ShopMessage.tsx'
-import { combinedDocument } from './operations/CombinedMessage.tsx'
+import { parseVideoBatch, type VideoBatch, type VideoTarget } from './video/model.ts'
+import { videoDocument } from './video/VideoMessage.tsx'
 
-type Source = {date:string; shifts:Slot[]; hours:Hour[]; batch:Batch; labels?:ShopLabel[]}
-export type DailyPreview = Preview & {kind:'bundle'; period:'day'; date:string}
+type Source = {date:string; period?:Period; labels?:ShopLabel[]} & (
+  {kind:'studio'; shifts:Slot[]; hours:Hour[]; restDays?:string[]} | {kind:'shop'; batch:Batch} | {kind:'douyin'; batches:Batch[]}
+  | {kind:'video';batch:VideoBatch;targets?:VideoTarget[]}
+)
+export type DailyPreview = Preview & {kind:Picture; period:Period; date:string}
 
 // 与手动预览共用组件，日期由服务端决定，不读取当前浏览器的模板和日期。
-export function renderDaily({date,shifts,hours,batch,labels}:Source):DailyPreview {
+export function renderDaily(input:Source):DailyPreview {
+  const {date,kind,labels,period='day'}=input
+  const range=periodRange(date,period)
+  if (range.end!==date) throw new Error('定时报表必须使用完整的自然周期。')
   if (labels) setShopLabels(labels)
-  if (batch.start!==date || batch.end!==date || hours.some(hour=>hour.date!==date)) {
-    throw new Error('定时日报的数据必须来自昨天。')
-  }
-  const report=dailyReport(shifts,hours,date,date,'calendar')
-  const source='最近采集 '+timeStamp(report.collectedAt)
-  const draft=dailyDraft(report,source)
+  let draft:Draft
+  if (kind==='shop') {
+    if (input.batch.start!==range.start || input.batch.end!==range.end) throw new Error('运营数据与定时周期不符。')
+    draft=shopDocument(input.batch,period).draft
+  } else if (kind==='douyin') {
+    draft=douyinDocument(douyinReport(input.batches,range),period)
+  } else if (kind==='video') {
+    draft=videoDocument(parseVideoBatch(input.batch,range,input.targets),period)
+  } else if (kind==='studio') {
+    for (const day of calendarDays(range)) requireRosterDate(day,input.shifts,input.restDays)
+    if (input.hours.some(hour=>hour.date<range.start || hour.date>range.end)) throw new Error('千川数据与定时周期不符。')
+    const report=dailyReport(input.shifts,input.hours,range.start,range.end,'calendar')
+    draft=dailyDraft(report,'最近采集 '+timeStamp(report.collectedAt),'',period)
+    if (report.total.matched!==report.total.minutes || report.conflicts) {
+      throw new Error('本期主播排班存在重叠或明细缺失，已停止推送。')
+    }
+  } else throw new Error('请选择有效的报告类型。')
   if (draft.status!=='ready') throw new Error(draft.message)
-  if (report.total.matched!==report.total.minutes || report.conflicts) {
-    throw new Error('昨天的主播排班存在重叠或明细缺失，已停止推送。')
-  }
-  const combined=combinedDocument(shopDocument(batch,'day'), {report,source,warning:'',draft},'day')
-  return {date,kind:'bundle',period:'day',name:combined.filename,images:combined.images!,
-    bytes:new TextEncoder().encode(combined.html)}
+  return {date,kind,period,name:draft.filename,images:draft.images ?? [],bytes:new TextEncoder().encode(draft.html)}
 }

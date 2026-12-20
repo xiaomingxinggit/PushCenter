@@ -2,17 +2,54 @@ import { contextBridge, ipcRenderer } from 'electron'
 import { bindPreview, type DesktopRuntime } from '../../src/runtime.ts'
 import { caller } from './call.ts'
 import { hostPerformance } from './host-performance.ts'
+import type { AutomationKind } from '../../src/center/preferences.ts'
+import type { UpdateState } from '../../src/center/updates.ts'
 
 const center = caller('center')
 const operations = caller('operations')
+const video = caller('video')
 const browser = caller('browser')
+const assistant = caller('assistant')
+const updates = caller('updates')
+const preferences = caller('preferences')
 const runtime: DesktopRuntime = {
+  preferences:{
+    read:()=>preferences('read'),
+    save:patch=>preferences('save',patch),
+    onOpen:handler=>{
+      const listener=()=>handler()
+      ipcRenderer.on('preferences:open',listener)
+      return ()=>{ipcRenderer.removeListener('preferences:open',listener)}
+    },
+    onAutomation:handler=>{
+      const listener=(_:unknown,kind:AutomationKind)=>handler(kind)
+      ipcRenderer.on('preferences:automation',listener)
+      void preferences('ready').catch(()=>{})
+      return ()=>{ipcRenderer.removeListener('preferences:automation',listener)}
+    },
+  },
+  updates:{
+    state:()=>updates('state'),
+    check:()=>updates('check'),
+    download:()=>updates('download'),
+    install:()=>updates('install'),
+    onChange:handler=>{
+      const listener=(_:unknown,state:UpdateState)=>handler(state)
+      ipcRenderer.on('updates:change',listener)
+      return ()=>{ipcRenderer.removeListener('updates:change',listener)}
+    },
+  },
   browser:{
     state:()=>browser('state'),
     command:request=>browser('command',request),
     place:bounds=>browser('place',bounds),
+    onAddressFocus:handler=>{
+      const listener=()=>handler()
+      ipcRenderer.on('browser:address',listener)
+      return ()=>{ipcRenderer.removeListener('browser:address',listener)}
+    },
     onChange:handler=>{
-      const listener=(_:unknown,reveal:boolean)=>handler(reveal)
+      const listener=(_:unknown,reveal:boolean,waiting:boolean)=>handler(reveal,waiting)
       ipcRenderer.on('browser:change',listener)
       return ()=>{ipcRenderer.removeListener('browser:change',listener)}
     },
@@ -21,13 +58,31 @@ const runtime: DesktopRuntime = {
     startup:()=>browser('startup'),
     setStartup:enabled=>browser('set-startup',enabled),
   },
-  dailyTask:()=>center('daily-task'),
+  assistant:{
+    status:()=>assistant('status'),
+    setKey:key=>assistant('set-key',key),
+    clearKey:()=>assistant('clear-key'),
+    snapshot:id=>assistant('snapshot',id),
+    ask:request=>assistant('ask',request),
+    cancel:()=>assistant('cancel'),
+  },
+  dailyTasks:()=>center('daily-tasks'),
+  deleteDailyTask:task=>center('delete-daily-task',task),
+  groups:()=>center('groups'),
+  saveGroup:group=>center('save-group',group),
+  recognizeScreenshot:bytes=>center('recognize-screenshot',bytes),
   saveDailyTask:settings=>center('save-daily-task',settings),
   shopLabels: process.argv.find(arg=>arg.startsWith('--pushcenter-shops='))?.slice('--pushcenter-shops='.length),
   platform: process.platform,
   electron: process.versions.electron,
   modules: {
     hostPerformance,
+    video: {
+      list: () => video('list'),
+      status: () => video('status'),
+      collect: request => video('collect',request),
+      stop: id => video('stop',id),
+    },
     operations: {
       list: () => operations('list'),
       status: () => operations('status'),
@@ -38,8 +93,6 @@ const runtime: DesktopRuntime = {
   contacts: () => center('contacts'),
   saveContact: contact => center('save-contact', contact),
   sendDingTalk: request => center('send-dingtalk', bindPreview(request)),
-  studioGroupStatus: date => center('studio-group-status', date),
-  sendStudioGroup: request => center('send-studio-group', bindPreview(request)),
   prepareDingTalk: request => center('prepare-dingtalk', bindPreview(request)),
   savePictures: request => center('save-pictures', bindPreview(request)),
   saveExport: (name, bytes) => center('save-export', { name, bytes }),

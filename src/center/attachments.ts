@@ -1,6 +1,7 @@
-export const pictureTitles = { studio: '直播间', shop: '抖店' } as const
+export const pictureTitles = { studio: '直播间', shop: '抖店', douyin:'抖音数据', video:'视频组' } as const
+export const reportTitles = { studio:'主播业绩', shop:'抖店运营', douyin:'抖音数据', video:'视频组' } as const
 export type Picture = keyof typeof pictureTitles
-export type Scope = Picture | 'bundle'
+export type Scope = Picture
 export type Format = 'html' | Picture
 export type PictureSource = { kind: Picture; html: string }
 

@@ -67,7 +67,7 @@ function networkError(request) {
     if (networkErrors.has(code)) return code;
 }
 
-function observe(page, account, signal, log) {
+function observe(page, account, signal, log, onRecord = undefined) {
     const records = [];
     const pending = new Map();
     const lateFailures = new WeakMap();
@@ -161,6 +161,7 @@ function observe(page, account, signal, log) {
         };
         records.push(record);
         if (records.length > 100) records.shift();
+        onRecord?.(page, record);
         record.done = (async () => {
             try {
                 const response = await request.response();

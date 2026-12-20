@@ -1,21 +1,22 @@
 import { randomUUID } from 'node:crypto'
 import { shortStore } from '../../src/center/shops.ts'
-import { rangeFor } from '../../src/modules/operations/model.ts'
+import { dailyTrade, rangeFor } from '../../src/modules/operations/model.ts'
 import { inProgress, type Job, type Request } from '../../src/modules/operations/runtime.ts'
 import type { Range } from '../../src/center/common.ts'
 import type { OperationsArchive } from './operations-archive.ts'
 
 type Driver = (range: Range, signal: AbortSignal, progress: (message: string, completed: number, retained?: string[]) => void) => Promise<unknown>
+type Archive = Pick<OperationsArchive, 'save'|'summary'>
 
 export class OperationJobs {
   private job: Job = { state: 'idle', id: '', completed: 0, message: '' }
   private cancel?: AbortController
   private pending?: Promise<void>
-  private archive: Pick<OperationsArchive, 'save'>
+  private archive: Archive
   private driver: Driver
   private retained: string[] = []
 
-  constructor(archive: Pick<OperationsArchive, 'save'>, driver: Driver) {
+  constructor(archive: Archive, driver: Driver) {
     this.archive = archive
     this.driver = driver
   }
@@ -33,13 +34,14 @@ export class OperationJobs {
 
   start(input: unknown) {
     if (inProgress(this.job)) throw new Error('已有运营采集正在进行。')
-    const { date, period } = (input ?? {}) as Request
+    const { date, period, source='shop' } = (input ?? {}) as Request
+    if (source!=='shop' && source!=='douyin') throw new Error('请选择有效的抖店报告。')
     const range = typeof date === 'string' && rangeFor(date, period)
     if (!range) throw new Error('请选择有效日期，最晚统计到北京时间昨天。')
     this.cancel = new AbortController()
     this.retained = []
-    this.job = { id: randomUUID(), range, completed: 0, state: 'running', message: '准备三店采集' }
-    this.pending = this.run(range, this.cancel.signal)
+    this.job = { id: randomUUID(), range, source, completed: 0, state: 'running', message: '准备采集三店成交概览' }
+    this.pending = this.run(range, this.cancel.signal, source==='douyin' && period!=='day')
     return this.view()
   }
 
@@ -51,17 +53,26 @@ export class OperationJobs {
     return this.view()
   }
 
-  private async run(range: Range, signal: AbortSignal) {
+  private async run(range: Range, signal: AbortSignal, fillDays:boolean) {
     try {
-      const batch = await this.driver(range, signal, (message, completed, retained) => {
-        if (retained) this.retained = retained
-        if (!signal.aborted) Object.assign(this.job, { message, completed })
-      })
+      const ranges=fillDays ? dailyTrade((await this.archive.summary()).batches,range).missing
+        .map(date=>({start:date,end:date})) : [range]
+      for (const [i,part] of ranges.entries()) {
+        signal.throwIfAborted()
+        const prefix=fillDays ? '补采 '+(i+1)+'/'+ranges.length+' '+part.start+'　' : ''
+        const batch = await this.driver(part, signal, (message, completed, retained) => {
+          if (retained) this.retained = retained
+          if (!signal.aborted) Object.assign(this.job, { message:prefix+message, completed })
+        })
+        signal.throwIfAborted()
+        if (i===ranges.length-1) this.job.state = 'saving'
+        this.job.message = prefix+'保存三店数据'
+        await this.archive.save(batch, part)
+      }
       signal.throwIfAborted()
-      this.job.state = 'saving'
-      this.job.message = '保存三店数据'
-      await this.archive.save(batch, range)
-      Object.assign(this.job, { state: 'done', message: '三店数据已更新。', completed: 3 })
+      const message = fillDays ? '自然日数据已齐，补采 '+ranges.length+' 天。' :
+        range.start===range.end ? '三店数据已更新，运营汇总和抖音每日数据共用本次采集。' : '三店数据已更新。'
+      Object.assign(this.job, { state: 'done', message, completed: 3 })
     } catch (error) {
       const text = error instanceof Error ? error.message : ''
       this.job.state = signal.aborted ? 'stopped' : 'failed'

@@ -4,11 +4,17 @@ import type { Batch } from './model.ts'
 export type Job = {
   id: string
   range?: Range
+  source?: Request['source']
   state: 'idle' | 'preparing' | 'running' | 'stopping' | 'saving' | 'done' | 'stopped' | 'failed'
   message: string
   completed: number
 }
-export type Request = { date: string; period: Period }
+export type Request = { date: string; period: Period; source?:'shop'|'douyin' }
+export function sameCollection(job:Job, range:Range, source:NonNullable<Request['source']>) {
+  return job.range?.start===range.start && job.range.end===range.end &&
+    (range.start===range.end || job.source===source)
+}
+
 export interface OperationsRuntime {
   list(): Promise<{ batches: Batch[]; unreadable: string[] }>
   status(): Promise<Job>

@@ -13,19 +13,19 @@ function guardDispatch(marker) {
     const proto = HTMLIFrameElement.prototype;
     const installed = Symbol.for('PushCenter.qianchuan.dispatch');
     if (proto[installed]) return;
-    const address = 'bytedance://dispatch_message/';
+    const isDispatch = value => /^\s*bytedance:\/\/dispatch_message(?:[/?#]|$)/i.test(String(value));
     const src = Object.getOwnPropertyDescriptor(proto, 'src');
     const setAttribute = proto.setAttribute;
     Object.defineProperty(proto, 'src', {
         ...src,
         set(value) {
-            if (value !== address) src.set.call(this, value);
+            if (!isDispatch(value)) src.set.call(this, value);
         }
     });
     Object.defineProperty(proto, 'setAttribute', {
         configurable: true, writable: true,
         value(name, value) {
-            if (value === address && typeof name === 'string' && name.toLowerCase() === 'src') return;
+            if (typeof name === 'string' && name.toLowerCase() === 'src' && isDispatch(value)) return;
             return setAttribute.apply(this, arguments);
         }
     });
@@ -48,8 +48,9 @@ async function prepareReportPage(page, marker) {
     }
 }
 
-async function enterFromDoudian(page, signal, progress, { embedded = false } = {}) {
+async function enterFromDoudian(page, signal, progress, { embedded = false, activity } = {}) {
     signal.throwIfAborted();
+    activity?.(page, '正在打开抖店');
     progress('正在打开抖店');
     await page.addInitScript(watchNoticeOverlays);
     // 抖店有不影响入口的慢资源，页面提交后只等待确切入口或验证码。
@@ -58,7 +59,10 @@ async function enterFromDoudian(page, signal, progress, { embedded = false } = {
         signal.throwIfAborted();
         throw new ReportError('未能加载抖店首页，请检查网络和浏览器连接后继续。');
     }
-    const links = page.getByText('巨量千川', { exact: true }).filter({ visible: true });
+    const text = page.getByText('巨量千川', { exact: true }).filter({ visible: true });
+    // 窄屏顶部仅保留图标。容器内已有可见文字时，仍沿用文字入口，避免重复计算。
+    const icons = page.locator('[aria-label="巨量千川"], [title="巨量千川"]').filter({ visible: true, hasNot: text });
+    const links = text.or(icons);
     const captcha = page.locator('#captcha_container:visible, iframe[src*="captcha"]:visible').first();
     const inspect = createVerificationCheck(signal, progress, () => captcha.isVisible(), '抖店');
     let prompted = false;
@@ -95,6 +99,7 @@ async function enterFromDoudian(page, signal, progress, { embedded = false } = {
         entry = link;
     }
     if (!entry || new URL(page.url()).origin !== home.origin) throw new ReportError('无法确认抖店顶部的巨量千川入口');
+    activity?.(page, '正在从抖店进入千川');
     progress('正在从抖店进入千川');
     await inspect(page);
     signal.throwIfAborted();
@@ -104,6 +109,7 @@ async function enterFromDoudian(page, signal, progress, { embedded = false } = {
             page.waitForEvent('popup', { timeout: 15000 }),
             entry.click({ timeout: 8000 })
         ]);
+        activity?.(popup, '正在打开巨量千川');
         // 授权页可能先停在抖店或抖音域名。普通跳转保持后台，需人工操作时展示实际弹窗。
         let prompted = false, timer;
         if (embedded) {
