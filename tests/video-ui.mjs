@@ -115,11 +115,13 @@ export async function mockDesktopVideo(runtime,stores) {
   }
   await runtime.evaluate(({session},responses)=>{
     if (process.env.PUSHCENTER_TEST_OFFLINE!=='1') throw new Error('需要隔离环境')
+    globalThis.videoAccountVisits=[]
     for (const {dir,routes} of responses) {
       const protocol=session.fromPath(dir).protocol
       protocol.unhandle('https')
       protocol.handle('https',async request=>{
         const url=new URL(request.url)
+        if (url.pathname==='/home') globalThis.videoAccountVisits.push(url.searchParams.get('aavid'))
         const goal=url.pathname.endsWith('statQuery')?
           (await request.json()).Filters.Conditions.find(c=>c.Field==='marketing_goal').Values[0]:''
         const key=url.pathname+url.searchParams.get('aavid')+goal

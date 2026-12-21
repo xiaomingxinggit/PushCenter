@@ -1,4 +1,4 @@
-import { BaseWindow, session, WebContentsView, type BrowserWindow, type BrowserWindowConstructorOptions, type Session } from 'electron'
+import { app, BaseWindow, session, WebContentsView, type BrowserWindow, type BrowserWindowConstructorOptions, type Session } from 'electron'
 import { join } from 'node:path'
 import { once } from 'node:events'
 import { chromium, type Browser, type Page } from 'playwright-core'
@@ -8,7 +8,7 @@ import type { Profile } from '../profile.ts'
 import { PageTransport } from './transport.ts'
 import { allowRequest, displayUrl, isLocalBridge, publicUrl } from './navigation.ts'
 import { readSnapshot } from './mcp.ts'
-import { watchNoticeOverlays } from '../../collector/notice-overlays.cjs'
+import { OverlayMonitor } from './overlays.ts'
 import trade from '../../collector/trade-schema.json' with { type:'json' }
 
 const entries = {
@@ -16,10 +16,9 @@ const entries = {
   compass:'https://compass.jinritemai.com'+trade.page,
 }
 const background = {x:0,y:0,width:1360,height:900}
-const noticeScript='('+watchNoticeOverlays.toString()+')()'
 type Group = {shop:string; source:TaskSource|'manual'; site?:ShopSite; general?:boolean; transport?:PageTransport
   current?:number; activity?:TaskActivity; step?:number; ending?:boolean}
-type Tab = {view:WebContentsView; group:Group; waiting:boolean; error:string; revision:number}
+type Tab = {view:WebContentsView; group:Group; readonly waiting:boolean; captcha:boolean; reported:boolean; blocked:boolean; error:string; revision:number}
 
 async function closeTab({view}:Tab) {
   if (view.webContents.isDestroyed()) return
@@ -44,6 +43,7 @@ function protect(store:Session) {
 }
 
 export class ShopBrowser {
+  readonly overlays:OverlayMonitor
   private directory:string
   private shops:Profile['shops']
   private notify:(reveal:boolean)=>void
@@ -60,7 +60,8 @@ export class ShopBrowser {
   private closed=false
   private reading?:AbortController
 
-  constructor(directory:string,shops:Profile['shops'],notify:(reveal:boolean)=>void) {
+  constructor(directory:string,shops:Profile['shops'],notify:(reveal:boolean)=>void,root=process.cwd()) {
+    this.overlays=new OverlayMonitor(app.getPath('userData'),root)
     this.directory=directory
     this.shops=shops
     this.notify=notify
@@ -96,6 +97,7 @@ export class ShopBrowser {
     const webPreferences = {
       session:group.general ? this.browsingSession() : this.session(group.shop),
       sandbox:true, contextIsolation:true, nodeIntegration:false,
+      preload:this.overlays.preload,
       webSecurity:true, webviewTag:false, backgroundThrottling:false, devTools:false,
     }
     const view=new WebContentsView({...options,webPreferences:{...options?.webPreferences,...webPreferences}})
@@ -103,9 +105,14 @@ export class ShopBrowser {
     this.backstage ??= new BaseWindow({show:false,...background})
     this.backstage.contentView.addChildView(view)
     view.setBounds(background)
-    const tab:Tab={view,group,waiting:false,error:'',revision:0}
+    const tab:Tab={view,group,captcha:false,reported:false,blocked:false,error:'',revision:0,
+      get waiting(){return this.captcha || this.reported}}
     const wc=view.webContents
     const id=wc.id
+    this.overlays.bind(wc,()=>tab.group.source,visible=>this.verification(tab,'captcha',visible),visible=>{
+      tab.blocked=visible
+      if (visible && this.active===id) this.reading?.abort()
+    })
     this.tabs.set(id,tab)
     const changed=()=>this.notify(false)
     wc.setWindowOpenHandler(({url})=>{
@@ -132,12 +139,6 @@ export class ShopBrowser {
     wc.on('page-title-updated',changed)
     wc.on('did-start-loading',()=>{tab.error='';changed()})
     wc.on('did-stop-loading',changed)
-    if (!group.general) wc.on('dom-ready',()=>{
-      // 手动查看店铺和新开的千川窗口也需清理遮罩。与任务注入共用同一个幂等监听器。
-      if (!wc.isDestroyed() && /^https:\/\/(?:fxg|qianchuan|compass)\.jinritemai\.com\//.test(wc.getURL())) {
-        void wc.mainFrame.executeJavaScript(noticeScript).catch(()=>{})
-      }
-    })
     wc.on('did-navigate',changed)
     wc.on('did-navigate-in-page',changed)
     wc.on('did-fail-load',(_event,code,_description,_url,main)=>{
@@ -187,6 +188,29 @@ export class ShopBrowser {
   }
 
   get hasWaiting() { return [...this.tabs.values()].some(tab=>tab.waiting) }
+
+  // 页面检查和采集器可能同时发现验证码。第一次出现时提醒，两边都解除后再恢复跟随。
+  private verification(tab:Tab,origin:'captcha'|'reported',visible:boolean) {
+    if (this.closed || tab[origin]===visible) return
+    const pendingTask=(t:Tab)=>t.waiting && t.group.source!=='manual' && !t.group.ending
+    const waiting=[...this.tabs.values()].some(pendingTask)
+    const previous=tab.waiting
+    tab[origin]=visible
+    if (tab.waiting===previous) return
+    const active=this.active===undefined?undefined:this.tabs.get(this.active)
+    if (tab.waiting && tab===active) this.reading?.abort()
+    if (tab.group.source==='manual' || tab.group.ending) return this.notify(false)
+    if (tab.waiting) {
+      if (!waiting && (this.following || this.revealVerification)) {
+        this.following=true
+        this.select(tab,true)
+      } else this.notify(false)
+    } else {
+      const next=[...this.tabs.values()].find(pendingTask)
+      if (next && active?.group===tab.group) this.select(next)
+      else this.followTask()
+    }
+  }
 
   startAutomation(follow:boolean) {
     this.revealVerification=follow
@@ -257,11 +281,29 @@ export class ShopBrowser {
     this.notify(reveal)
   }
 
+  shopNames() {return this.shops.map(s=>s.name)}
+
+  assertAvailable(id?:number) {
+    const tab=id===undefined?undefined:this.tabs.get(id)
+    if (tab?.waiting) throw new Error('请先手动完成登录或验证。')
+    if (tab?.blocked) throw new Error('页面有弹窗或遮罩，请等待自动处理或手动核对。')
+  }
+
+  assistantPage(id:number,revision:number) {
+    const tab=this.tabs.get(id)
+    this.assertAvailable(id)
+    if (!tab || this.closed || this.active!==id || tab.revision!==revision || tab.group.source!=='manual' ||
+      tab.error || tab.view.webContents.isDestroyed() || tab.view.webContents.isLoadingMainFrame())
+      throw new Error('当前手动页面已变化或正在加载，请重新读取。')
+    return tab.view.webContents
+  }
+
   async snapshot(id:number,revision?:number,signal?:AbortSignal):Promise<PageSnapshot> {
     const tab=this.tabs.get(id)
     const changed='当前页面已变化，请重新确认后读取。'
     if (this.closed || !tab || this.active!==id || (revision!==undefined && revision!==tab.revision)) throw new Error(changed)
     if (tab.group.source!=='manual') throw new Error('只能读取手动打开的页面，采集页面不支持读取。')
+    this.assertAvailable(id)
     const wc=tab.view.webContents
     if (tab.error || wc.isLoadingMainFrame()) throw new Error('请在网页正常加载后重试。')
     if (this.reading) throw new Error('正在读取网页，请稍后重试。')
@@ -274,7 +316,10 @@ export class ShopBrowser {
       const {title,url}=this.state().tabs.find(item=>item.id===id)!
       return {id,revision:tab.revision,title,url,text}
     } catch (error) {
-      if (current.signal.aborted) throw new Error(changed)
+      if (current.signal.aborted) {
+        this.assertAvailable(id)
+        throw new Error(changed)
+      }
       if (signal?.aborted) throw new Error('读取已取消。')
       if (timeout.aborted) throw new Error('读取网页超时，请稍后重试。')
       if (error instanceof Error && /^(登录、授权|此页暂时)/.test(error.message)) throw error
@@ -335,7 +380,7 @@ export class ShopBrowser {
       const wc=tab.view.webContents
       if (request.type==='select') {
         // 显式选中的页面保持不动，重新进入浏览器或点「查看采集」再跟随。
-        this.following=tab.waiting
+        this.following=tab.waiting && tab.group.source!=='manual'
         this.select(tab)
       }
       else if (request.type==='focus' && this.visible===tab.view) wc.focus()
@@ -381,6 +426,7 @@ export class ShopBrowser {
     this.followTask()
     let browser:Browser|undefined
     let closing:Promise<void>|undefined
+    let restoringAccount=false
     const close=()=>closing ??= (async()=>{
       group.ending=true
       signal.removeEventListener('abort',close)
@@ -390,13 +436,13 @@ export class ShopBrowser {
         group.transport?.close()
         // 只交还用户正在查看的千川计划页。后台、停止和退出仍释放整组临时页。
         const current=this.active===undefined ? undefined : this.tabs.get(this.active)
-        if (source==='live' && !this.closed && !signal.aborted && current?.group===group &&
+        if (source==='live' && !restoringAccount && !this.closed && !signal.aborted && current?.group===group &&
             this.visible===current.view && !current.view.webContents.isDestroyed()) {
           const url=URL.parse(current.view.webContents.getURL())
           if (url?.origin==='https://qianchuan.jinritemai.com' &&
               /^\/(?:overall-prom(?:\/detail)?|uni-prom\/(?:overall|detail))\/?$/.test(url.pathname)) {
             current.group={source:'manual',shop}
-            current.waiting=false
+            current.reported=false
             this.followTask()
           }
         }
@@ -427,25 +473,20 @@ export class ShopBrowser {
         this.followTask()
       }
       const show=(current?:Page)=>{
-        const tab=locate(current)
-        if (!tab || tab.waiting) return
-        const waiting=[...this.tabs.values()].some(t=>t.waiting)
-        tab.waiting=true
-        if (!waiting && (this.following || this.revealVerification)) {
-          this.following=true
-          this.select(tab,true)
-        }
-        else this.notify(false)
+        const tab=this.groupTabs(group).find(t=>t.captcha)??locate(current)
+        if (tab) this.verification(tab,'reported',true)
       }
       const resume=()=>{
-        const pending=this.groupTabs(group).filter(tab=>tab.waiting)
-        if (!pending.length) return
-        for (const tab of pending) tab.waiting=false
-        const next=[...this.tabs.values()].find(t=>t.waiting)
-        if (next && this.active && this.tabs.get(this.active)?.group===group) this.select(next)
-        else this.followTask()
+        for (const tab of this.groupTabs(group)) this.verification(tab,'reported',false)
       }
-      return {page,show,resume,close,activity}
+      // 切换账户后需要借本任务页面切回。采集端在 finally 还原并关闭，不能提前销毁或交还旧账户详情页。
+      const holdForRestore=()=>{
+        signal.throwIfAborted()
+        restoringAccount=true
+        signal.removeEventListener('abort',close)
+      }
+      const isVerifying=()=>this.groupTabs(group).some(t=>t.captcha)
+      return {page,show,resume,close,activity,holdForRestore,isVerifying}
     } catch (error) {
       await close()
       signal.throwIfAborted()
@@ -458,6 +499,7 @@ export class ShopBrowser {
     this.reading?.abort()
     for (const {group} of this.tabs.values()) group.transport?.close()
     await Promise.all([...this.tabs.values()].map(closeTab))
+    this.overlays.close()
     this.backstage?.destroy()
     for (const store of this.sessions.values()) {
       store.flushStorageData()

@@ -203,6 +203,10 @@ async function connect({ profile, token }, signal, chromium = require('playwrigh
         return {
             get page() { return page; },
             close,
+            holdForRestore() {
+                signal?.throwIfAborted();
+                signal?.removeEventListener('abort', close);
+            },
             async enter(progress) {
                 doudian = page;
                 page = await enterFromDoudian(doudian, signal, progress);

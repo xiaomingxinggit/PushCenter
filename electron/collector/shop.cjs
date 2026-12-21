@@ -1,5 +1,6 @@
 const { setTimeout: delay } = require('node:timers/promises');
 const { origin, ReportError } = require('./network.cjs');
+const { challengeSelector } = require('./verification.cjs');
 
 const aliases = new Map();
 const shops = [];
@@ -21,7 +22,7 @@ function shopOrder(name, type) {
 
 function loginChoice(names, type, expected) {
     const candidates = expected ? [expected] : shops;
-    const name = candidates.flatMap(shop => type === 'video' ? [shop, aliases.get(shop)] : [shopName(shop, type)])
+    const name = candidates.flatMap(shop => [shop, aliases.get(shop)])
         .find(target => target && names.includes(target));
     if (name && names.filter(value => value === name).length === 1) return name;
 }
@@ -36,9 +37,9 @@ async function readIdentity(page, requireVisibleId = false, onVerification, allo
     if (url.origin !== origin) return null;
     const ids = url.searchParams.getAll('aavid');
     if (ids.length > 1) return null;
-    const info = await page.evaluate(compact => {
+    const info = await page.evaluate(({ compact, challenge }) => {
         const visible = node => node.getClientRects().length && node.checkVisibility({ checkOpacity: true, checkVisibilityCSS: true });
-        if ([...document.querySelectorAll('#captcha_container, iframe[src*="captcha"]')].some(visible)) return { verification: true };
+        if ([...document.querySelectorAll(challenge)].some(visible)) return { verification: true };
         const names = [...document.querySelectorAll('.qc-navigator-account .shop-name:not(.gray)')].filter(visible);
         // 窄窗口下千川把名称和编号折叠在可见的头像内。视频组还会核对地址和账户接口。
         if (!names.length && compact) {
@@ -56,7 +57,7 @@ async function readIdentity(page, requireVisibleId = false, onVerification, allo
         const label = [...header.querySelectorAll('.shop-name.gray')].find(visible);
         const account = (label?.title || label?.textContent || '').trim().replace(/^ID\s*[：:]\s*/i, '');
         return { name: title.textContent.trim(), account };
-    }, allowCompact && ids.length === 1).catch(() => null);
+    }, { compact: allowCompact && ids.length === 1, challenge: challengeSelector }).catch(() => null);
     if (info?.verification) return onVerification ? onVerification() : null;
     if (!info?.name || (requireVisibleId && !info.account) || (ids.length && info.account && ids[0] !== info.account) || page.url() !== url.href) return null;
     const account = info.account || ids[0];
@@ -78,25 +79,12 @@ async function waitForAccount(page, checks, name, previousId, manual = false) {
             prompted = false;
         });
         const login = isLogin(page.url());
+        if (checks.entryAccount && (login || (info && info.account !== checks.entryAccount)))
+            throw new ReportError('千川入口账户编号已变化，请检查手动页面后重试。');
         if (!login && info && (!name || name === info.name) && info.account !== previousId) {
-            if (expected && info.name !== shopName(expected, type) &&
-                !(type === 'video' && info.name === aliases.get(expected))) {
-                // 抖店入口可能先打开本店基础账户。仅首次进入本店时允许切到配置的直播账户。
-                if (type !== 'performance' || name || info.name !== expected) {
-                    throw new ReportError('千川账号与目标店铺不符，请在内置浏览器核对登录。');
-                }
-                name = shopName(expected, type);
-                previousId = info.account;
-                progress('正在切换至 ' + name);
-                try {
-                    return await switchShop(page, name, checks, previousId);
-                } catch (error) {
-                    if (!(error instanceof MenuUnavailable)) throw error;
-                    progress('请在当前千川页面切换至 ' + name, true, page);
-                    prompted = true;
-                    start = Date.now();
-                    continue;
-                }
+            // 先记录实际入口的名称和编号。切换直播账户留给 select，以便中断时也能切回。
+            if (expected && info.name !== expected && info.name !== aliases.get(expected)) {
+                throw new ReportError('千川账号与目标店铺不符，请在内置浏览器核对登录。');
             }
             if (prompted) progress('已核对千川账号', false);
             return info;
@@ -110,6 +98,7 @@ async function waitForAccount(page, checks, name, previousId, manual = false) {
                 await inspect(page);
                 signal.throwIfAborted();
                 if (!isLogin(page.url())) continue;
+                checks.entering?.(target);
                 await label.click({ timeout: 8000 });
                 name = target;
                 start = Date.now();
@@ -136,13 +125,14 @@ async function waitForAccount(page, checks, name, previousId, manual = false) {
 
 class MenuUnavailable extends ReportError {}
 
-async function switchShop(page, name, checks, previousId) {
+async function switchShop(page, name, checks, previous) {
     checks.signal.throwIfAborted();
     let step = '账户菜单';
     async function checkBeforeClick() {
         checks.signal.throwIfAborted();
         const current = await checks.inspect(page);
-        if (current?.account !== previousId) throw new ReportError('切换过程中千川账户已变化，请核对后继续。');
+        if (current?.account !== previous.account || current.name !== previous.name)
+            throw new ReportError('切换过程中千川账户已变化，请核对后继续。');
         checks.signal.throwIfAborted();
     }
     try {
@@ -161,6 +151,7 @@ async function switchShop(page, name, checks, previousId) {
         step = '店铺列表中的 ' + name;
         await target.waitFor({ state: 'visible', timeout: 6000 });
         await checkBeforeClick();
+        checks.switching?.(name);
         await target.click({ timeout: 4000 });
     } catch (error) {
         checks.signal.throwIfAborted();
@@ -169,7 +160,7 @@ async function switchShop(page, name, checks, previousId) {
         if (duplicate) throw new ReportError('找到多个' + step + '，请检查当前千川页面。');
         throw new MenuUnavailable('无法操作' + step + '，请检查当前千川页面。');
     }
-    return waitForAccount(page, checks, name, previousId);
+    return waitForAccount(page, checks, name, previous.account);
 }
 
 function createVerificationCheck(signal, progress, read, source = '千川') {
@@ -211,11 +202,42 @@ function createVerificationCheck(signal, progress, read, source = '千川') {
     };
 }
 
-async function openShops(page, type, signal, progress, expected) {
-    const inspect = createVerificationCheck(signal, progress, target => readIdentity(target, type === 'performance' || type === 'video', () => true, type === 'video'));
-    const checks = { signal, type, progress, inspect, expected };
-    const initial = await waitForAccount(page, checks);
-    let active = initial;
+async function openShops(page, type, signal, progress, expected, { session, entryAccount } = {}) {
+    // 沙盒能识别纯文字、拼图等选择器之外的验证。使用原人工接管、暂停计时及身份复核流程。
+    const inspect = createVerificationCheck(signal, progress, target => session?.isVerifying?.(target) ||
+        readIdentity(target, type === 'performance' || type === 'video', () => true, type === 'video'));
+    let initial, original, active, switching, manual, foreign = false, held = false, forceClose;
+    const close = () => { void Promise.resolve(session?.close?.()).catch(() => {}); };
+    const cancel = () => { forceClose = setTimeout(close, 15000); };
+    function hold() {
+        if (held || !session?.holdForRestore) return;
+        session.holdForRestore();
+        held = true;
+        // 给取消后的收尾留出时间。若采集被卡在页面调用中，仍能释放任务页。
+        signal.addEventListener('abort', cancel, { once: true });
+    }
+    const baseFor = name => shops.find(shop => shop !== name && aliases.get(shop) === name);
+    const checks = { signal, type, progress, inspect, expected, switching(name) { hold(); switching = name; } };
+    try {
+        initial = await waitForAccount(page, { ...checks, entryAccount, entering(name) {
+            const base = baseFor(name);
+            if (!base) return;
+            original = { name: base };
+            checks.switching(name);
+        } });
+    } catch (error) {
+        if (switching) await restore();
+        throw error;
+    }
+    // 视频组只在首次进入时限定抖店，随后在同一页按目标账户逐个核对。
+    if (type === 'video') checks.expected = undefined;
+    // 从抖店进入时，上次残留的直播账户也要还原为本店基础账户。
+    // 复用手动千川页面登录态的视频任务则保留原账户，不改动用户的页面。
+    const base = baseFor(initial.name);
+    original = !entryAccount && base ? { name: base } : initial;
+    active = initial;
+    switching = undefined;
+    if (original !== initial) hold();
     async function home() {
         await verify();
         await page.goto(origin + '/home?aavid=' + active.account, { waitUntil: 'commit', timeout: 30000 });
@@ -226,8 +248,17 @@ async function openShops(page, type, signal, progress, expected) {
         if (/^\/(?:overall-prom|uni-prom)\/detail\/?$/.test(new URL(page.url()).pathname)) await home();
         for (let retry = 0; ; retry++) {
             try {
-                return await switchShop(page, name, checks, active.account);
+                return await switchShop(page, name, checks, active);
             } catch (error) {
+                if (switching) throw error;
+                if (error instanceof MenuUnavailable && expected && type === 'performance' && active.name === expected) {
+                    hold();
+                    manual = name;
+                    progress('请在当前千川页面切换至 ' + name, true, page);
+                    const info = await waitForAccount(page, checks, name, active.account, true);
+                    progress('已核对千川账号', false);
+                    return info;
+                }
                 if (!(error instanceof MenuUnavailable) || retry >= 2 || page.isClosed()) throw error;
                 progress('正在重新核对切店菜单');
                 await home();
@@ -247,10 +278,67 @@ async function openShops(page, type, signal, progress, expected) {
             info = await inspect(target);
         }
         if (info?.name !== active.name || info.account !== active.account) {
+            if (info) foreign = true;
             throw new ReportError('千川账户已切换或无法确认，请核对后继续');
         }
     }
+    async function restore() {
+        signal.removeEventListener('abort', cancel);
+        clearTimeout(forceClose);
+        if (!switching && !manual && active.name === original.name && (!original.account || active.account === original.account)) return;
+        // 取消只中止统计，收尾使用独立时限。禁止在意外切换、重新登录或验证码页面继续操作。
+        const cleanup = AbortSignal.timeout(12000);
+        const read = async target => {
+            cleanup.throwIfAborted();
+            if (session?.isVerifying?.(target)) throw new ReportError('千川需要验证。');
+            if (target.isClosed() || (!switching && isLogin(target.url()))) throw new ReportError('千川页面已关闭或需要登录。');
+            return readIdentity(target, true, () => { throw new ReportError('千川需要验证。'); }, type === 'video');
+        };
+        const same = (item, other) => item && other && item.name === other.name && (!other.account || item.account === other.account);
+        cleanup.addEventListener('abort', close, { once: true });
+        try {
+            if (foreign) throw new ReportError('千川账户已被切换。');
+            progress('正在切回千川入口账户 ' + original.name, false);
+            const back = { signal: cleanup, inspect: read, progress, type };
+            // 点击后页头可能还停留在旧账户，等在途切换完成，不能把旧页头当成还原成功。
+            let current = switching ? await waitForAccount(page, back, switching, active?.account) : await read(page);
+            for (let i = 0; i < 15 && !current; i++) {
+                await delay(100, null, { signal: cleanup });
+                current = await read(page);
+            }
+            if (!current || !(same(current, active) || (current.name === (switching || manual) && current.account !== active?.account)))
+                throw new ReportError('当前账户已变化。');
+            switching = manual = undefined;
+            if (!same(current, original)) {
+                if (current.name === original.name) throw new ReportError('原账户编号已变化。');
+                if (/^\/(?:overall-prom|uni-prom)\/detail\/?$/.test(new URL(page.url()).pathname)) {
+                    await page.goto(origin + '/home?aavid=' + current.account, { waitUntil: 'domcontentloaded', timeout: 6000 });
+                    const home = await waitForAccount(page, back, current.name);
+                    if (!same(home, current)) throw new ReportError('千川首页已切换账户。');
+                }
+                let clicked = false;
+                back.switching = () => { clicked = true; };
+                try {
+                    current = await switchShop(page, original.name, back, current);
+                } catch (error) {
+                    // 悬停菜单消失只允许在未点选账户时重新打开。switchShop 会再次验证当前身份。
+                    if (!(error instanceof MenuUnavailable) || clicked) throw error;
+                    current = await switchShop(page, original.name, back, current);
+                }
+            }
+            if (!same(current, original) || !same(await read(page), current)) throw new ReportError('原账户编号不符。');
+            active = current;
+            progress('已切回并核对千川入口账户', false);
+        } catch {
+            const error = new ReportError('未能确认千川已切回 ' + original.name + '，请在对应店铺检查账户。');
+            error.code = 'QIANCHUAN_RESTORE_FAILED';
+            throw error;
+        } finally {
+            cleanup.removeEventListener('abort', close);
+        }
+    }
     return {
+        restore,
         async reattach(replacement) {
             await waitForAccount(replacement, checks, active.name);
             await verify(replacement);
@@ -262,7 +350,12 @@ async function openShops(page, type, signal, progress, expected) {
         async select(shop) {
             const name = shopName(shop, type);
             await verify();
-            if (active.name !== name) active = await change(name);
+            if (active.name !== name) {
+                progress('正在切换至 ' + name);
+                active = await change(name);
+                switching = manual = undefined;
+                if (!original.account && active.name === original.name) original = active;
+            }
             await verify();
             return { account: active.account, verify };
         }

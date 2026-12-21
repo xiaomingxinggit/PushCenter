@@ -1,0 +1,33 @@
+.overlay-samples {
+  color:var(--ink); background:var(--panel); padding:20px 24px; border:1px solid var(--line);
+  border-radius:16px; box-shadow:0 16px 72px #07195229; width:min(640px,calc(100vw - 32px));
+  max-height:calc(100dvh - 36px); font-size:13px;
+}
+.overlay-samples[open] { display:flex; flex-direction:column; }
+.overlay-samples::backdrop { background:#07163355; }
+.overlay-samples header,.overlay-samples footer { display:flex; gap:8px; align-items:center; flex-wrap:wrap; }
+.overlay-samples header h2,.overlay-samples footer span { flex:1; margin:0; }
+.overlay-samples header h2 { font-size:18px; }
+.overlay-samples footer span { min-width:112px; }
+@media(max-width:490px) {
+  .overlay-samples { padding:16px; }
+  .overlay-samples footer span { flex-basis:100%; margin:0; }
+  .overlay-samples footer button { padding:5px 7px; }
+}
+.overlay-samples p,.overlay-samples footer span { line-height:1.6; color:var(--sub); margin:8px 0; }
+.overlay-samples section { min-height:0; overflow:auto; border-block:1px solid var(--line); margin:6px 0 14px; }
+.overlay-samples section > p { margin:32px 0; text-align:center; }
+.overlay-samples section [role=alert] { color:var(--amber); }
+.overlay-samples details + details { border-top:1px solid var(--line); }
+.overlay-samples summary { cursor:pointer; display:flex; align-items:center; gap:8px; padding:13px 4px; }
+.overlay-samples summary:focus-visible { outline-offset:-2px; }
+.overlay-samples summary::before { content:'›'; color:var(--sub); font-size:17px; }
+.overlay-samples details[open] summary::before { transform:rotate(90deg); }
+.overlay-samples .overlay-summary { flex:1; min-width:0; display:grid; gap:4px; }
+.overlay-samples .overlay-summary > * { overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+.overlay-samples .overlay-summary small { font-size:12px; color:var(--sub); }
+.overlay-samples [data-outcome=closed],.overlay-samples [data-outcome=removed] { color:var(--accent); }
+.overlay-samples [data-outcome=failed],.overlay-samples [data-outcome=blocked] { color:var(--amber); }
+.overlay-samples details div { color:var(--sub); padding:10px 14px; border-radius:10px; background:var(--raised); margin-bottom:12px; overflow-wrap:anywhere; }
+.overlay-samples details p { margin:4px 0; }
+.overlay-samples details p:first-of-type { color:var(--ink); }

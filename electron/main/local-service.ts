@@ -4,11 +4,13 @@ import { calendarDays, periodRange, validDay, type Period, type Range } from '..
 import type { Picture } from '../../src/center/attachments.ts'
 import type { AutomationKind } from '../../src/center/preferences.ts'
 import { LocalStore } from './local-store.ts'
-import { parseStudioGroup, prepareAttachment, reportGroupKey, sendPictures, sendStudioGroup, studioGroupKey } from './delivery.ts'
-import type { StudioGroup } from '../../src/runtime.ts'
+import { DeliveryBlocked, parseStudioGroup, prepareAttachment, reportGroupKey, sendPictures, sendStudioGroup, studioGroupKey } from './delivery.ts'
+import type { BatchResult, Contact, StudioGroup } from '../../src/runtime.ts'
 import { inProgress } from '../../src/modules/operations/runtime.ts'
 import type { OperationJobs } from './operations-jobs.ts'
-import { locateContact, recognizeScreenshot, reportGroup, studioGroup, StudioGroupBlocked, type downloadRoster } from './dingtalk.ts'
+import { DeliveryUncertain, locateContact, recognizeScreenshot, reportGroup, studioGroup, StudioGroupBlocked, type downloadRoster } from './dingtalk.ts'
+import { openDingTalkBatch } from './dingtalk-batch.ts'
+import { DingTalkRun } from './dingtalk-run.ts'
 import { registerHostPerformance, type Collector } from './host-performance.ts'
 import { registerOperations } from './operations.ts'
 import { VideoJobs, type VideoDriver } from './video-jobs.ts'
@@ -124,11 +126,14 @@ export async function createLocalService(config: LocalConfig) {
     })
     const root = join(config.temp, 'PushCenter', 'reports')
     const locate = config.adapters?.contact ?? locateContact
+    let latest:DingTalkRun|undefined
+    center('dingtalk-status',async()=>latest?.view()??null)
+    center('stop-dingtalk',async id=>latest?.stop(id)??false)
     let dispatch: Promise<unknown> | undefined
     function withDingTalk<T>(run: (start:()=>void) => Promise<T>) {
       if (activity.locating || activity.sync) throw new Error('钉钉正在处理其他任务，请稍后重试。')
       activity.locating = true
-      // 同一批次可能调用多次原生助手。在首次真正调用前通知，跳过无效输入和重复提交。
+      // 首次实际调用前才通知，跳过无效输入和重复提交。
       let started=false
       const task = run(()=>{
         if (started) return
@@ -152,31 +157,67 @@ export async function createLocalService(config: LocalConfig) {
       await deliverGroup(config.native,group)
       return db.saveGroup(group)
     }))
-    async function submitGroup(key:string,group:StudioGroup,file:{id:string;filename:string},start:()=>void,deliver=deliverGroup) {
+    async function submitGroup(key:string,deliver:()=>Promise<void>) {
       if (activity.closing) throw new Error('本机服务正在退出，未发送报告。')
-      if (db.dispatchStarted(key)!==null) throw new Error('该周期的群推送已发起，已拦截重复提交。请先在钉钉核对结果。')
+      if (db.dispatchStarted(key)!==null) throw new DeliveryBlocked('该周期的群推送已发起，已拦截重复提交。请先在钉钉核对结果。')
       const started=db.beginDispatch(key)
-      start()
-      try { await deliver(config.native,group,file) }
+      try { await deliver() }
       catch (error) {
         if (error instanceof StudioGroupBlocked) db.cancelGroupCheck(key,started)
         throw error
       }
     }
     const send = (request:unknown, capture:LocalConfig['capture'], progress?:(count:number)=>void, beforeSubmit?:()=>void) =>
-      withDingTalk(async start => sendPictures(root, request, {
-        contacts:db.contacts(), groups:db.groups(), begin: id => db.beginDispatch(id), capture, progress, videoOriginal,
-        submitGroup: async (id,filename,group,date,kind,period)=>{
-          beforeSubmit?.()
-          await submitGroup(reportGroupKey(date,group,kind,period),group,{id,filename},start)
-        },
-        submit: async (id, name, person) => {
+      withDingTalk(async start => {
+        let batch:ReturnType<typeof openDingTalkBatch>|undefined
+        let run:DingTalkRun|undefined
+        let result:BatchResult|undefined
+        const guard=()=>{
+          run!.check()
           if (activity.closing) throw new Error('服务退出，剩余图片未发送。')
           beforeSubmit?.()
+        }
+        async function deliver(id:string,filename:string,target:Contact|StudioGroup) {
           start()
-          await locate(config.native, id, name, person, 'send-picture')
-        },
-      }))
+          try {
+            if ('nickname' in target) {
+              if (config.adapters?.contact) return await locate(config.native,id,filename,target,'send-picture')
+            } else if (config.adapters?.group) return await deliverGroup(config.native,target,{id,filename})
+            batch??=openDingTalkBatch(config.native,id,filename,stage=>run!.stage(stage),guard)
+            await batch.send(target)
+          } catch(error) {
+            if (error instanceof DeliveryUncertain) run!.uncertain=true
+            throw error
+          }
+        }
+        try {
+          result=await sendPictures(root,request,{
+            contacts:db.contacts(),groups:db.groups(),capture,videoOriginal,
+            begin:(id,total)=>{
+              db.beginDispatch(id)
+              latest=run=new DingTalkRun(id,total,beforeSubmit?'scheduled':'manual')
+            },
+            progress:count=>{run!.progress(count);progress?.(count)},
+            submitGroup:async(id,filename,group,date,kind,period)=>{
+              guard()
+              run!.next()
+              await submitGroup(reportGroupKey(date,group,kind,period),()=>deliver(id,filename,group))
+            },
+            submit:async(id,filename,person)=>{
+              guard()
+              run!.next()
+              await deliver(id,filename,person)
+            },
+          })
+          return result
+        } finally {
+          if (batch) {
+            run!.stage('restore')
+            await batch.close()
+          }
+          run?.finish(result)
+        }
+      })
     center('send-dingtalk', async request => send(request,config.capture))
     center('studio-group',async()=>db.studioGroup())
     center('studio-group-status',async date=>{
@@ -191,7 +232,10 @@ export async function createLocalService(config: LocalConfig) {
       return db.saveStudioGroup(target)
     }))
     center('send-studio-group',async request=>withDingTalk(start=>sendStudioGroup(root,request,db.studioGroup(),config.capture,
-      (key,group,file)=>submitGroup(key,group,file,start,deliverStudio))))
+      (key,group,file)=>submitGroup(key,()=>{
+        start()
+        return deliverStudio(config.native,group,file)
+      }))))
 
     // Web 和桌面共用同一份计时和防重记录。只有接入后台渲染的服务才能启动计划。
     let daily:DailyTask | undefined

@@ -4,8 +4,8 @@ import { exportProfile, importProfile } from '../profile.ts'
 import { handlersFor } from '../ipc.ts'
 import type { ShopBrowser } from './shops.ts'
 import type { BrowserCommand, ViewBounds } from '../../../src/center/browser.ts'
-import type { AssistantRequest } from '../../../src/center/assistant.ts'
-import { BrowserAssistant } from './assistant.ts'
+import type { AssistantControl, AssistantRequest } from '../../../src/center/assistant.ts'
+import type { BrowserAssistant } from './assistant.ts'
 
 export const backgroundFlag='--pushcenter-background'
 
@@ -15,16 +15,26 @@ function loginItem() {
   return {path:process.env.PORTABLE_EXECUTABLE_FILE || process.execPath,args:[backgroundFlag]}
 }
 
-export function registerBrowser(windows:Set<BrowserWindow>,browser:ShopBrowser,directory:string) {
-  const assistant=new BrowserAssistant(browser,app.getPath('userData'))
+export function registerBrowser(windows:Set<BrowserWindow>,browser:ShopBrowser,directory:string,assistant:BrowserAssistant) {
   const help=handlersFor(windows,'assistant')
   help('status',()=>assistant.status())
   help('set-key',(_window,key)=>assistant.setKey(key as string))
   help('clear-key',()=>assistant.clearKey())
   help('snapshot',(_window,id)=>assistant.snapshot(id as number))
   help('ask',(_window,input)=>assistant.ask(input as AssistantRequest))
+  help('task',(_window,id)=>assistant.task(id as string))
+  help('control',(_window,command)=>assistant.control(command as AssistantControl))
+  help('samples',(_window,before)=>assistant.samples(before as number|undefined))
+  help('export-samples',async window=>{
+    const result=await dialog.showSaveDialog(window,{title:'导出本机遮罩样本',
+      defaultPath:join(app.getPath('downloads'),'PushCenter-Overlays-'+Date.now()+'.jsonl'),
+      filters:[{name:'JSON Lines',extensions:['jsonl']}]})
+    if (result.canceled || !result.filePath) return null
+    if (!/\.jsonl$/i.test(result.filePath)) throw new Error('请使用 .jsonl 文件名。')
+    return browser.overlays.exportSamples(result.filePath)
+  })
   help('cancel',()=>assistant.cancel())
-  app.once('before-quit',()=>{void assistant.cancel()})
+  app.once('before-quit',()=>assistant.shutdown())
   const handle=handlersFor(windows,'browser')
   handle('state',async ()=>browser.state())
   handle('command',async (_window,request)=>browser.command(request as BrowserCommand))

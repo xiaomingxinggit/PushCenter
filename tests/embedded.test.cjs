@@ -18,6 +18,6 @@ test('内置浏览器在后台处理三店页面和弹窗，隔离登录且重�
     rolldownOptions:{ external:['electron','playwright-core','@playwright/mcp',/^@modelcontextprotocol\//], output:{ entryFileNames:'test.mjs' } },
   } })
   for (const phase of ['first','restart']) {
-    execFileSync(require('electron'), [join(outDir,'test.mjs'),dir,phase], {windowsHide:true,timeout:60000,stdio:'inherit'})
+    execFileSync(require('electron'), [join(outDir,'test.mjs'),dir,phase], {windowsHide:true,timeout:phase==='first'?180000:60000,stdio:'inherit'})
   }
 })

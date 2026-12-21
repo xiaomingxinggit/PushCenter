@@ -4,6 +4,7 @@ import { clean, intervalLabel, periodRange, periods, titles, todayShanghai } fro
 import { reportTitles } from './attachments.ts'
 import { beijingClock, dailySlot, earliestTime, validTime, type DailySettings, type DailyStatus } from './schedule.ts'
 import { Icon } from './Icon.tsx'
+import { DingTalkProgress } from './DingTalkProgress.tsx'
 import './schedule.css'
 
 const explain = (e:unknown) => e instanceof Error ? clean(e.message) : '无法读取定时任务，请检查本机服务。'
@@ -45,7 +46,7 @@ type Dialog = {action:'delete'|'edit';task:DailySettings}
 const listNames=(t:DailySettings)=>[...t.contacts,...t.groups].map(targetName).join('、')
 const phases = {
   waiting:'等待采集',preparing:'正在采集',ready:'等待发送',sending:'正在发送',submitted:'已提交',
-  failed:'执行失败',uncertain:'待核实',missed:'错过发送',cancelled:'已取消',
+  failed:'执行失败',uncertain:'待核实',missed:'错过发送',cancelled:'已取消',stopped:'已停止',
 }
 
 function TaskDialog({model,busy,error,close,save,remove}:{
@@ -225,6 +226,7 @@ export function DailySchedule() {
       <button type="button" className="primary" disabled={busy||!items} ref={create}
         onClick={()=>open({action:'edit',task:blank})}><Icon name="plus"/>新建任务</button>
     </header>
+    <DingTalkProgress/>
     {(warning || (!modal && error)) && <p role="alert">{warning||error}
       {warning && <button className="plain" onClick={()=>setVersion(v=>v+1)}>重新加载</button>}</p>}
     {!items && !warning && <p role="status">正在读取定时任务…</p>}

@@ -1,6 +1,6 @@
 {
   "name": "push-center",
-  "version": "0.2.3",
+  "version": "0.2.4",
   "private": true,
   "description": "PushCenter 推送中心，支持三店采集、排班业绩核算与钉钉日报推送",
   "type": "module",

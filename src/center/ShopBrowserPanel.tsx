@@ -1,5 +1,6 @@
 import { useEffect, useLayoutEffect, useRef, useState, type CSSProperties, type FormEvent } from 'react'
 import type { BrowserCommand, BrowserState, ShopBrowserRuntime, ShopTab } from './browser.ts'
+import type { AssistantTask } from './assistant.ts'
 import { useHostData } from '../modules/host-performance/session.tsx'
 import { useOperations } from '../modules/operations/session.tsx'
 import { useVideo } from '../modules/video/session.tsx'
@@ -12,7 +13,7 @@ import './browser.css'
 type Command=(request:BrowserCommand)=>void
 const describe=(reason:unknown)=>reason instanceof Error ? clean(reason.message) : '内置浏览器操作未完成，请重试。'
 function tabName(tab:ShopTab) {
-  if (tab.general) return clean(tab.title||tab.host||'新网页')
+  if (tab.general) return (tab.waiting?'待验证 ':'')+clean(tab.title||tab.host||'新网页')
   const site=tab.host.startsWith('compass.')?'罗盘':tab.host.startsWith('qianchuan.')?'千川':'抖店'
   return clean(shortStore(tab.shop))+' '+site+(tab.waiting?' 待验证':tab.source==='manual'?'':' 采集中')
 }
@@ -83,7 +84,7 @@ function StoreList({api,state,command}:{
       <ul className="store-list" aria-label="店铺登录">
         {shopLabels().map(({name,label})=>{
           const pages=state.tabs.filter(t=>t.shop===name)
-          const waiting=pages.find(t=>t.waiting)
+          const waiting=pages.find(t=>t.waiting&&t.source!=='manual')??pages.find(t=>t.waiting)
           const task=pages.find(t=>t.activity)??pages.find(t=>t.source!=='manual')
           const current=waiting??task??pages.at(-1)
           return <li key={name}>
@@ -188,11 +189,15 @@ function PageTabs({state,command,show,create}:{state?:BrowserState;command:Comma
   </div>
 }
 
-export function ShopBrowserPanel({api,docked}:{api:ShopBrowserRuntime;docked:boolean}) {
+export function ShopBrowserPanel({api,docked,active,onAssistantActive}:{
+  api:ShopBrowserRuntime;docked:boolean;active:boolean;onAssistantActive:(active:boolean)=>void
+}) {
   const host=useHostData()
   const [state,setState]=useState<BrowserState>()
   const [error,setError]=useState('')
   const [ai,setAi]=useState(false)
+  const [task,setTask]=useState<AssistantTask['state']>()
+  const assisting=useRef(false)
   const [desktop,setDesktop]=useState(()=>window.innerWidth>760)
   const wide=desktop && !docked
   const [collapsed,setCollapsed]=useState(false)
@@ -208,29 +213,33 @@ export function ShopBrowserPanel({api,docked}:{api:ShopBrowserRuntime;docked:boo
   const syncMessage=clean(host.busy||host.state?.message||'正在读取钉钉排班表')
   const syncError=!syncing && host.failedSources.roster && host.error
   const showRail=wide?!collapsed:mobileRail
-  useLayoutEffect(()=>{if(docked)setMobileRail(false)},[docked])
+  useLayoutEffect(()=>{if(docked&&!assisting.current)setMobileRail(false)},[docked])
   useEffect(()=>{
+    if (!active) return
     const resize=()=>setDesktop(window.innerWidth>760)
+    resize()
     window.addEventListener('resize',resize)
     const refresh=(reveal=false)=>{
-      if(reveal) {setMobileRail(false);setAi(false)}
+      if(reveal&&!assisting.current) {setMobileRail(false);setAi(false)}
       const key=++sequence.current
       void api.state().then(value=>{if(key===sequence.current)setState(value)},
         reason=>{if(key===sequence.current)setError(describe(reason))})
     }
     const off=api.onChange(refresh)
     const follow=window.desktopRuntime?.preferences?.onAutomation(()=>{
-      setAi(false)
-      setCollapsed(false)
-      setMobileRail(false)
+      if(!assisting.current) {
+        setAi(false)
+        setCollapsed(false)
+        setMobileRail(false)
+      }
       void command({type:'follow'})
     })
     void command({type:'follow'})
     return ()=>{sequence.current++;off();follow?.();window.removeEventListener('resize',resize)}
-  },[api,docked])
+  },[api,docked,active])
   useLayoutEffect(()=>{
     setAddress(tab?.url??'')
-    if(tab) setMobileRail(false)
+    if(tab&&!assisting.current) setMobileRail(false)
   },[tab?.id,tab?.url])
 
   async function command(request:BrowserCommand) {
@@ -252,8 +261,9 @@ export function ShopBrowserPanel({api,docked}:{api:ShopBrowserRuntime;docked:boo
     setMobileRail(false)
     requestAnimationFrame(()=>{location.current?.focus();location.current?.select()})
   }
-  useEffect(()=>api.onAddressFocus(focusAddress),[api])
+  useEffect(()=>active?api.onAddressFocus(focusAddress):undefined,[api,active])
   useEffect(()=>{
+    if (!active) return
     function handle(event:KeyboardEvent) {
       if (document.querySelector('dialog[open]')) return
       if(event.key==='F6' && tab && (wide||!mobileRail)) {
@@ -264,7 +274,7 @@ export function ShopBrowserPanel({api,docked}:{api:ShopBrowserRuntime;docked:boo
     }
     window.addEventListener('keydown',handle)
     return ()=>window.removeEventListener('keydown',handle)
-  },[api,tab,wide,mobileRail])
+  },[api,tab,wide,mobileRail,active])
 
   function navigate(e:FormEvent<HTMLFormElement>) {
     e.preventDefault()
@@ -276,9 +286,15 @@ export function ShopBrowserPanel({api,docked}:{api:ShopBrowserRuntime;docked:boo
     setMobileRail(true)
     setAi(true)
   }
+  function taskChanged(state?:AssistantTask['state']) {
+    if (assisting.current!==!!state) onAssistantActive(!!state)
+    assisting.current=!!state
+    setTask(state)
+  }
   const toggleRail=()=>wide?setCollapsed(v=>!v):setMobileRail(v=>!v)
   const resizeRail=(x:number)=>setRail(Math.max(294,Math.min(Math.floor(window.innerWidth*.5),560,x)))
-  return <main role={docked?'region':undefined} aria-label={docked?'分屏浏览器':undefined} className={'store-page'+(showRail?' has-rail':'')} style={{'--rail':rail+'px'} as CSSProperties}>
+  return <main role={docked?'region':undefined} aria-label={docked?'分屏浏览器':undefined} className={'store-page'+(showRail?' has-rail':'')}
+    inert={!active} hidden={!active} style={{'--rail':rail+'px',display:active?undefined:'none'} as CSSProperties}>
     <aside className="browser-rail" aria-label="浏览器侧栏">
       <header>
         <h1>内置浏览器</h1>
@@ -291,7 +307,8 @@ export function ShopBrowserPanel({api,docked}:{api:ShopBrowserRuntime;docked:boo
         {assistant && <button aria-pressed={ai} onClick={openAssistant}><Icon name="sparkle"/>AI 助手</button>}
       </div>
       <div hidden={ai} className="browser-stores"><StoreList {...{api,state,command}}/></div>
-      {assistant && <AssistantPanel api={assistant} tab={tab} openPage={url=>void command({type:'navigate',url})} visible={ai && showRail}/>}
+      {assistant && <AssistantPanel api={assistant} tab={tab} openPage={url=>void command({type:'navigate',url})}
+        visible={active && ai && showRail} suspend={!active && task==='running'} onTask={taskChanged}/>}
     </aside>
     {wide && showRail && <div className="rail-size" role="separator" aria-label="侧栏宽度" aria-orientation="vertical"
       aria-valuemin={294} aria-valuemax={Math.min(560,Math.floor(window.innerWidth*.5))} aria-valuenow={rail} tabIndex={0}
@@ -302,6 +319,9 @@ export function ShopBrowserPanel({api,docked}:{api:ShopBrowserRuntime;docked:boo
     <section className="browser-window" aria-label="浏览网页">
       <PageTabs state={state} command={command} show={toggleRail}
         create={()=>{void command({type:'overview'});setAddress('');focusAddress()}}/>
+      {task && (!ai||!showRail) && <button className="plain ai-return" onClick={openAssistant}>
+        <Icon name="sparkle"/>返回助手{task==='confirming'?' 待确认':task==='paused'?' 已暂停':''}<Icon name="right"/>
+      </button>}
       <form className="store-toolbar" onSubmit={navigate}>
         <button type="button" className="square plain" aria-label="后退" disabled={!manual||!tab.back} onClick={()=>action('back')}><Icon name="left"/></button>
         <button type="button" className="square plain" aria-label="前进" disabled={!manual||!tab.forward} onClick={()=>action('forward')}><Icon name="right"/></button>
@@ -328,7 +348,7 @@ export function ShopBrowserPanel({api,docked}:{api:ShopBrowserRuntime;docked:boo
         <div><strong>钉钉排班</strong><span role="status" title={syncMessage}>{syncMessage}</span></div>
         <progress aria-label="正在同步排班"/>
       </section>}
-      {tab ? (wide||!mobileRail) && <PageView api={api} tab={tab}/> :
+      {tab ? active && (wide||!mobileRail) && <PageView api={api} tab={tab}/> :
         <div className="browser-home">
           {syncing ? <div className="empty">
             <Icon name="file"/>

@@ -13,11 +13,12 @@ function watchNoticeOverlays() {
         '[contenteditable="true"], [role="slider"], [role="combobox"], [role="alertdialog"], [aria-busy="true"], ' +
         '.account-list-item, .qc-ui-navigator-account-item, .qc-navigator-account, .aurora-qc-picker-dropdown, .ovui-range-picker__popper--show, ' +
         '[role="menu"], [role="listbox"], [role="grid"], [role="tree"], [role="tablist"], ' +
-        '[id*="captcha" i], [class*="captcha" i], [class*="verify" i], [class*="qrcode" i]';
+        '[id*="captcha" i], [class*="captcha" i], [class*="verify" i], [class*="qrcode" i], ' +
+        '[id*="verify" i], [class*="geetest" i], [class*="puzzle" i], [aria-label*="滑块"], [title*="滑块"], [alt*="滑块"]';
     const roots = 'html, body, main, #root, #app, [role="main"]';
     const actions = 'button, [role="button"], a';
     const qianchuan = location.origin === 'https://qianchuan.jinritemai.com';
-    const required = /验证|滑块|登录|登陆|授权|扫码|二维码|密码|安全|风险|风控|权限|实名|认证|确认|确定|是否|同意|协议|选择(?:店铺|账号|账户)|切换(?:店铺|账号|账户)|加载中|captcha|sign in|login|verify|consent/i;
+    const required = /验证|滑块|拼图|登录|登陆|授权|扫码|二维码|密码|安全|风险|风控|权限|实名|认证|确认|确定|是否|同意|协议|选择(?:店铺|账号|账户)|切换(?:店铺|账号|账户)|加载中|captcha|sign in|login|verify|slider|puzzle|consent/i;
 
     function isNotice(dialog) {
         if (!dialog.checkVisibility() || dialog.matches(roots) || dialog.closest(protectedContent) ||

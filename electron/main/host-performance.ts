@@ -69,7 +69,8 @@ export async function registerHostPerformance(handle: RegisterAction, config: Co
     activity.requireShops()
     if (videos.busy) throw new Error('视频组正在采集千川素材，请稍后重试。')
     if (activity.sync) throw new Error('排班同步中，请稍后重试。')
-    const state=collection.start(arg as Range)
+    const boundary=(arg as {boundary?:string})?.boundary==='calendar'?'calendar':'shift'
+    const state=collection.start(arg as Range,boundary,false)
     config.onAutomation?.('live')
     return state
   })

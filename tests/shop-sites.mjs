@@ -6,11 +6,18 @@ const html = body=>new Response('<!DOCTYPE html><meta charset="utf-8">'+body,{
 
 export function mockSite(shop,index,options) {
   const account=String(701+index)
+  const baseId=String(901+index)
+  const separate=shop.liveName!==shop.name
   const plan=String(801+index)
   const detail='/overall-prom/detail?aavid='+account+'&adId='+plan
   const query='/ad/api/data/v1/common/statQuery?reqFrom=compareTrend&aavid='+account+'&adId='+plan
-  const identity=()=>'<header class="qc-navigator-account"><span class="shop-name">'+
-    (options.wrong===shop.name?'未授权店':shop.liveName)+'</span><span class="shop-name gray">ID: '+account+'</span></header>'
+  const identity=(id=account)=>{
+    const base=id===baseId
+    return '<header class="qc-navigator-account"><button data-auto-id="popover-hover-slot"><span class="shop-name">'+
+      (options.wrong===shop.name?'未授权店':base?shop.name:shop.liveName)+'</span><span class="shop-name gray">ID: '+id+
+      '</span></button></header>'+(separate?'<button class="checkout-account">切换</button><div class="qc-ui-navigator-account-item">'+
+      '<a class="account-name" href="/home?aavid='+(base?account:baseId)+'">'+(base?shop.liveName:shop.name)+'</a></div>':'')
+  }
   return async request=>{
     const url=new URL(request.url)
     if (url.host==='sso.douyin.com' && url.pathname==='/authorize') {
@@ -20,7 +27,8 @@ export function mockSite(shop,index,options) {
       if (options.video) options.video.entries?.push(shop.name)
       if (options.login===shop.name) return html('<div id="captcha_container">需要人工验证</div>')
       if (options.authorize===shop.name) return html('<button onclick="window.open(\'https://sso.douyin.com/authorize\')">巨量千川</button>')
-      return html('<button onclick="window.open(\'https://qianchuan.jinritemai.com/home?aavid='+account+'\')">巨量千川</button>')
+      const entry=separate && !options.video ? baseId : account
+      return html('<button onclick="window.open(\'https://qianchuan.jinritemai.com/home?aavid='+entry+'\')">巨量千川</button>')
     }
     if (url.host==='compass.jinritemai.com') {
       if (options.signedOut===shop.name) {
@@ -63,7 +71,10 @@ export function mockSite(shop,index,options) {
           '<span class="shop-name gray">ID：'+id+'</span></span></span></button></header>'+
           '<button class="checkout-account">切换</button><div class="qc-ui-navigator-account-item">'+
           accounts.filter(a=>a.id!==id).map(a=>'<a class="account-name" href="/home?aavid='+a.id+'">'+a.name+'</a>').join('')+'</div>'
-        if (url.pathname==='/home') return html(header)
+        if (url.pathname==='/home') {
+          options.video.visits?.push(id)
+          return html(header)
+        }
         if (url.pathname==='/dataV3/roi2-material-analysis') {
           const productFirst=id==='902'||id==='702'
           const query={DataSetKey:'roi2_video_material_analysis',StartTime:'2026-01-01 00:00:00',EndTime:'2026-01-01 23:59:59',
@@ -98,7 +109,11 @@ export function mockSite(shop,index,options) {
         }
         return new Response('',{status:404})
       }
-      if (url.pathname==='/home') return html(identity())
+      if (url.pathname==='/home') {
+        const id=url.searchParams.get('aavid')
+        if (separate) options.visits?.push(id)
+        return html(identity(id))
+      }
       if (url.pathname==='/overall-prom') return html(identity()+
         '<div role="tablist"><span role="tab" aria-selected="true" aria-controls="live">直播</span><span role="tab">商品</span></div>'+
         '<div id="live" role="tabpanel"><table><thead><tr><th>抖音号</th></tr></thead><tbody><tr><td>'+

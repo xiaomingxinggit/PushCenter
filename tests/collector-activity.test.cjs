@@ -121,6 +121,15 @@ function liveFixture({invalid=false, notify}={}) {
     return Object.assign(page,{
       url:()=>url,isClosed:()=>false,mainFrame:()=>page,addInitScript:noop,
       goto:async next=>{url=next},waitForURL:noop,bringToFront:noop,
+      getByText:name=>name,
+      locator:()=>({
+        and(name){this.target=name;return this},filter(){return this},
+        hover:noop,waitFor:noop,click(){
+          if (!this.target) return
+          assert.equal(this.target,shop)
+          url=origin+'/home?aavid=12344'
+        },
+      }),
       async evaluate(fn,arg) {
         if (arg?.action==='list') return 'ready'
         if (arg?.action==='open') {
@@ -141,7 +150,7 @@ function liveFixture({invalid=false, notify}={}) {
           if (retry) {retry=false;return {status:503}}
           return {status:200,response:response(invalid?'2026-01-01':day)}
         }
-        return {name:shop+'-6',account:'12345'}
+        return url.endsWith('aavid=12344')?{name:shop,account:'12344'}:{name:shop+'-6',account:'12345'}
       },
     })
   }
@@ -159,6 +168,7 @@ function liveFixture({invalid=false, notify}={}) {
 test('内置采集跟随抖店、千川和计划弹窗，重试不增加已核验天数',async()=>{
   const {run,events,home,list,detail}=liveFixture()
   await run()
+  assert.equal(new URL(list.url()).searchParams.get('aavid'),'12344')
   const steps=events.filter(e=>e.info)
   assert.equal(steps[0]?.page,home)
   assert.ok(steps.some(e=>e.page===list && /核对/.test(e.info.message)))
@@ -177,8 +187,9 @@ test('内置采集跟随抖店、千川和计划弹窗，重试不增加已核�
 })
 
 test('千川返回错误日期时不计完成',async()=>{
-  const {run,events}=liveFixture({invalid:true})
+  const {run,events,list}=liveFixture({invalid:true})
   await assert.rejects(run(),/有效的直播小时明细/)
+  assert.equal(new URL(list.url()).searchParams.get('aavid'),'12344')
   const steps=events.filter(e=>e.info?.total)
   assert.ok(steps.length>0)
   assert.ok(steps.every(e=>e.info.completed===0))

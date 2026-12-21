@@ -6,6 +6,8 @@ import { tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
 import trade from './trade-fixture.cjs'
 import { mockDesktopVideo } from './video-ui.mjs'
+import { checkAssistantCollection, checkAssistantDefault, checkAssistantTasks, mockAssistant } from './assistant-ui.mjs'
+import { checkOverlaySamples } from './overlay-ui.mjs'
 
 const home=await mkdtemp(join(tmpdir(),'pc-desktop-'))
 const root=join(home,'PushCenter')
@@ -23,6 +25,13 @@ const inspectDir=process.env.PUSHCENTER_TEST_SCREENSHOTS
 async function checkBrowser({runtime,page}) {
   const link=name=>page.getByRole('navigation',{name:'主导航'}).getByRole('link',{name,exact:true})
   const button=name=>page.getByRole('button',{name,exact:true})
+  const setVerification=async(id,waiting)=>{
+    await runtime.evaluate(({webContents},{id,waiting})=>webContents.fromId(id).executeJavaScript(waiting
+      ? 'document.body.insertAdjacentHTML("beforeend",\'<div id="captcha-test">拖动滑块</div>\')'
+      : 'document.getElementById("captcha-test").hidden=true'),{id,waiting})
+    await page.waitForFunction(async({id,waiting})=>
+      (await window.desktopRuntime.browser.state()).tabs.find(t=>t.id===id)?.waiting===waiting,{id,waiting})
+  }
   const shot=async name=>{
     if(inspectDir) await page.screenshot({path:join(inspectDir,name+'.png')})
   }
@@ -236,6 +245,9 @@ async function checkBrowser({runtime,page}) {
   await page.waitForFunction(()=>document.querySelector('.store-location')?.innerText.includes('独立浏览'))
   assert.equal(await address.inputValue(),'https://example.org/report')
   await button('AI 助手').click()
+  await checkOverlaySamples(page,runtime)
+  await runtime.evaluate(mockAssistant)
+  await checkAssistantDefault(page)
   await page.waitForFunction(()=>document.querySelector('[aria-label="选择 DeepSeek 模型"]')?.value==='deepseek-v4-pro')
   await page.getByLabel('选择 DeepSeek 模型').selectOption('deepseek-flash')
   await button('读取本页').click()
@@ -250,6 +262,7 @@ async function checkBrowser({runtime,page}) {
 
   assert.ok(await page.getByLabel('向助手提问').isDisabled())
   await button('设置密钥').click()
+  assert.match(await page.locator('.ai-settings').innerText(),/先在本机归档.*脱敏摘要.*DeepSeek/)
   assert.equal(await page.getByLabel('DeepSeek API 密钥').getAttribute('type'),'password')
   await page.getByLabel('DeepSeek API 密钥').fill('test-only-local-demo-secret')
   await button('保存密钥').click()
@@ -258,15 +271,6 @@ async function checkBrowser({runtime,page}) {
   await page.getByLabel('仅本次分享当前网页').check()
   await button('刷新页面').click()
   await page.waitForFunction(()=>document.querySelector('.ai-compose input:enabled:not(:checked)'))
-  // 后端的实际请求格式和取消在 embedded-assistant 测试中独立验证。本轮只给界面返回本地模拟结果。
-  await runtime.evaluate(({ipcMain})=>{
-    ipcMain.removeHandler('assistant:ask')
-    globalThis.testQuestions=[]
-    ipcMain.handle('assistant:ask',(_event,request)=>{
-      globalThis.testQuestions.push(request)
-      return {data:{text:'已整理示例页面。',url:'https://example.org/summary'}}
-    })
-  })
   const question=page.getByLabel('向助手提问')
   await page.getByLabel('仅本次分享当前网页').check()
   await question.fill('总结网页')
@@ -291,6 +295,18 @@ async function checkBrowser({runtime,page}) {
   assert.equal(unshared.model,'deepseek-v4-pro')
   assert.equal('pageId' in unshared,false)
   assert.deepEqual(unshared.history,[])
+  await checkAssistantTasks(page,runtime,()=>runtime.evaluate(({BrowserWindow})=>{
+    const renderer=BrowserWindow.getAllWindows()[0].webContents
+    renderer.send('browser:change',true,false)
+    renderer.send('preferences:automation','live')
+  }))
+  const general=await page.evaluate(async()=>(await window.desktopRuntime.browser.state()).active)
+  await setVerification(general,true)
+  await page.locator('.browser-tab.current button').first().filter({hasText:/^待验证 /}).waitFor()
+  await setVerification(general,false)
+  await checkAssistantCollection(page,runtime)
+  await runtime.evaluate(({BrowserWindow})=>BrowserWindow.getAllWindows()[0].unmaximize())
+  await resize(1150,760)
   await button('清空对话').click()
   assert.equal(await page.getByText('已整理示例页面。',{exact:true}).count(),0)
   await button('密钥设置').click()
@@ -422,6 +438,12 @@ async function checkBrowser({runtime,page}) {
   await shot('follow-verification')
   await button('继续验证').nth(2).waitFor()
   assert.equal(await button('继续验证').count(),3)
+  const waitingManual=await page.evaluate(async()=>(await window.desktopRuntime.browser.state()).tabs.find(t=>t.source==='manual'))
+  await setVerification(waitingManual.id,true)
+  await button('继续验证').first().click()
+  const choice=await page.evaluate(()=>window.desktopRuntime.browser.state())
+  assert.equal(choice.tabs.find(t=>t.id===choice.active)?.source,'compass','同店手动页与采集页同时待验证时优先采集页')
+  await setVerification(waitingManual.id,false)
   await button('继续验证').nth(2).click()
   await page.locator('.browser-tab.current').getByText(/女鞋店/).waitFor()
   await page.getByRole('link',{name:'查看采集进度'}).click()
@@ -561,9 +583,13 @@ async function checkBrowser({runtime,page}) {
   await page.getByRole('heading',{name:'内置浏览器'}).waitFor()
   await page.locator('.browser-jobs a[href="#/modules/video"]').waitFor()
   await page.locator('.store-location a[href="#/modules/video"]').click()
-  await page.locator('.video-summary,.video-workspace .ops-notice.is-error').first().waitFor({timeout:24000})
+  // 同页三份双榜完成后还要切回入口账户。页面置于后台时，浏览器可能降低菜单刷新频率。
+  await page.locator('.video-summary,.video-workspace .ops-notice.is-error').first().waitFor({timeout:45000})
   const videoJob=await page.evaluate(()=>window.desktopRuntime.modules.video.status())
   assert.equal(videoJob.state,'done',videoJob.message)
+  const visits=await runtime.evaluate(()=>globalThis.videoAccountVisits)
+  assert.deepEqual([...new Set(visits)].sort(),['701','702','703'])
+  assert.equal(visits.at(-1),visits[0],'视频组应在回到入口账户后才显示完成')
   assert.equal(await page.locator('.video-summary [data-material]').count(),30)
   assert.equal(videoJob.completed,3)
   await shot('video-workspace')
@@ -641,6 +667,8 @@ try {
   assert.deepEqual(await page.evaluate(()=>[typeof window.desktopRuntime.dailyTasks,typeof window.desktopRuntime.browser?.state]),
     ['function','function'])
   assert.deepEqual(await page.evaluate(()=>window.desktopRuntime.dailyTasks()),[])
+  assert.equal(await page.evaluate(()=>window.desktopRuntime.dingTalkStatus()),null)
+  assert.equal(await page.evaluate(()=>window.desktopRuntime.stopDingTalk('inactive')),false)
   const saved=await page.evaluate(()=>window.desktopRuntime.contacts())
   assert.deepEqual(saved,data.contacts)
   const updated=await page.evaluate(contacts=>window.desktopRuntime.saveDailyTask({

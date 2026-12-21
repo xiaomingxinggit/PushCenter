@@ -47,7 +47,9 @@ test('桌面采集只连接指定店铺的内置页面，禁用旧扩展接口�
     await assert.rejects(service.actions.get('roi:collect')!(null),/采集/)
     await assert.rejects(service.actions.get('operations:collect')!(null),/日期/)
     assert.deepEqual(startedSources,[])
-    const host=await service.actions.get('roi:collect')!(range) as Collection
+    const host=await service.actions.get('roi:collect')!({...range,boundary:'calendar'}) as Collection
+    assert.equal(host.start,range.start)
+    assert.equal(host.end,range.end,'助手确认的自然日范围不包含次日')
     assert.deepEqual(startedSources,['live'])
     const shop=await service.actions.get('operations:collect')!(operations) as Job
     await started
@@ -340,6 +342,8 @@ test('单模板定时采集和渲染走真实日报，混合目标逐一提交�
   await service.daily!.tick()
   const [status]=await call('daily-tasks') as DailyStatus[]
   assert.equal(status.last?.phase,'submitted',status.last?.message)
+  const dispatch=await call('dingtalk-status') as import('../src/center/dingtalk-status.ts').DingTalkStatus
+  assert.deepEqual([dispatch.source,dispatch.state,dispatch.submitted,dispatch.total],['scheduled','completed',2,2])
   assert.deepEqual(calls,['compass','抖店','dingtalk'])
   assert.deepEqual(files,['小林抖店-日报.png','测试群抖店-日报.png'])
   now+=10*60_000

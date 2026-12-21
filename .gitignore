@@ -8,6 +8,7 @@ release/
 !.env.example
 *.local.json
 *.private.json
+PushCenter-Overlays-*.jsonl
 *.dpapi
 *.pem
 *.key

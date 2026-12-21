@@ -3,6 +3,7 @@ const { setTimeout: delay } = require('node:timers/promises');
 const { BrowserSettings, connect } = require('./connection.cjs');
 const { activityFor } = require('./activity.cjs');
 const { enterFromDoudian, prepareReportPage } = require('./entry.cjs');
+const { visibleChallenge } = require('./verification.cjs');
 const { createCollectionStatus } = require('./collection-status.cjs');
 const { observe, origin, ReportError } = require('./network.cjs');
 const { openShops } = require('./shop.cjs');
@@ -77,7 +78,7 @@ async function queryIdentity({ account, path, report, site, href }) {
     } };
 }
 
-async function collectAccount(page, target, identity, range, signal, progress, activity) {
+async function collectAccount(page, target, identity, range, signal, progress, activity, isVerifying) {
     const { account } = identity;
     const report = origin + schema.page + '?aavid=' + account;
     const observer = observe(page, account, signal);
@@ -105,8 +106,20 @@ async function collectAccount(page, target, identity, range, signal, progress, a
     try {
         activity?.(page, '正在打开千川视频素材');
         await page.goto(report, { waitUntil: 'domcontentloaded', timeout: 30000 });
-        const header = page.locator('.qc-navigator-account .shop-name:not(.gray):visible, .qc-navigator-account .account-info-container:visible, #captcha_container:visible, iframe[src*="captcha"]:visible');
-        await header.first().waitFor({ state: 'visible', timeout: 15000 });
+        const header = page.locator('.qc-navigator-account .shop-name:not(.gray):visible, .qc-navigator-account .account-info-container:visible, ' + visibleChallenge).first();
+        const deadline = Date.now() + 15000;
+        // 页面可能只显示滑块，账户栏尚未出现。交由下方 verify 等待人工接管，不能让加载超时关闭验证页。
+        while (!isVerifying?.(page)) {
+            signal.throwIfAborted();
+            const timeout = deadline - Date.now();
+            try {
+                await header.waitFor({ state: 'visible', timeout: Math.max(1, Math.min(isVerifying ? 750 : 15000, timeout)) });
+                break;
+            } catch (error) {
+                if (isVerifying?.(page)) break;
+                if (!isVerifying || page.isClosed() || timeout <= 750 || error.name !== 'TimeoutError') throw error;
+            }
+        }
         const [product, live] = await materialLists(page, observer.records, verify, signal);
         // 素材列表与账户接口独立加载，慢网下列表可能先返回。
         for (let attempt = 0; !href && attempt < 100; attempt++) {
@@ -138,7 +151,7 @@ async function collectAccount(page, target, identity, range, signal, progress, a
 }
 
 // 千川的切换菜单涵盖多个店铺。在同一页采集全部已配置账户，再按配置顺序输出。
-async function collectVideoPage(page, targets, range, signal, update, session, overlay) {
+async function collectVideoPage(page, targets, range, signal, update, session, overlay, entryAccount, entryShop) {
     const saved = new Map();
     const activity = activityFor(session, signal);
     let current = '';
@@ -149,24 +162,30 @@ async function collectVideoPage(page, targets, range, signal, update, session, o
         overlay?.update({ title: current || '视频组', message, state: waiting ? 'waiting' : 'running' });
         update((current ? current + ' ' : '') + message, saved.size);
     }
-    const switcher = await openShops(page, 'video', signal, progress);
+    const switcher = await openShops(page, 'video', signal, progress, entryAccount ? undefined : entryShop, { session, entryAccount });
     const first = switcher.current;
     const order = targets.toSorted((a, b) => Number(b.name === first) - Number(a.name === first));
-    for (const target of order) {
-        current = target.name;
-        progress('正在核对千川账户');
-        try {
-            const identity = await switcher.select(target.name);
-            const result = await collectAccount(page, target, identity, range, signal, progress, activity);
-            signal.throwIfAborted();
-            saved.set(target.name, result);
-            progress('已完成素材消耗排名', false);
-        } catch (error) {
-            signal.throwIfAborted();
-            if (error instanceof ReportError) throw new ReportError(current + ' ' + error.message);
-            throw error;
+    try {
+        for (const target of order) {
+            current = target.name;
+            progress('正在核对千川账户');
+            try {
+                const identity = await switcher.select(target.name);
+                const result = await collectAccount(page, target, identity, range, signal, progress, activity, session?.isVerifying);
+                signal.throwIfAborted();
+                saved.set(target.name, result);
+                progress('已完成素材消耗排名', false);
+            } catch (error) {
+                signal.throwIfAborted();
+                if (error instanceof ReportError) throw new ReportError(current + ' ' + error.message);
+                throw error;
+            }
         }
+    } finally {
+        current = '';
+        await switcher.restore();
     }
+    signal.throwIfAborted();
     return { source: schema.source, ...range, collectedAt: new Date().toISOString(),
         accounts: targets.map(({ name }) => saved.get(name)) };
 }
@@ -174,7 +193,7 @@ async function collectVideoPage(page, targets, range, signal, update, session, o
 function createVideoCollector(directory, browser, targets) {
     const settings = new BrowserSettings(join(directory, 'settings'));
     return async function collect(range, signal, update) {
-        let session, page;
+        let session, page, entry, entryShop;
         const overlay = browser ? undefined : createCollectionStatus();
         function progress(message, waiting, target) {
             if (signal.aborted) return;
@@ -187,17 +206,18 @@ function createVideoCollector(directory, browser, targets) {
             signal.throwIfAborted();
             progress(browser ? '正在打开千川' : '正在连接 Chrome');
             if (browser) {
-                const entry = browser.videoEntry?.();
-                session = await browser.open(entry?.shop ?? targets[0].shop, 'video', signal);
+                entry = browser.videoEntry?.();
+                entryShop = entry?.shop ?? targets[0].shop;
+                session = await browser.open(entryShop, 'video', signal);
                 const activity = activityFor(session, signal);
                 if (entry?.account) {
                     page = session.page;
                     activity?.(page, '正在复用已登录的千川会话');
-                    await prepareReportPage(page);
+                    await prepareReportPage(page, undefined, true);
                     await page.goto(origin + '/home?aavid=' + entry.account, { waitUntil: 'commit', timeout: 30000 });
                 } else {
-                    page = await enterFromDoudian(session.page, signal, progress, { embedded: true, activity });
-                    await prepareReportPage(page);
+                    page = await enterFromDoudian(session.page, signal, progress, { embedded: true, activity, isVerifying: session.isVerifying });
+                    await prepareReportPage(page, undefined, true);
                 }
             } else {
                 session = await connect(await settings.read(signal), signal);
@@ -205,8 +225,9 @@ function createVideoCollector(directory, browser, targets) {
                 page = session.page;
                 overlay.attach(page);
             }
-            return await collectVideoPage(page, targets, range, signal, update, session, overlay);
+            return await collectVideoPage(page, targets, range, signal, update, session, overlay, entry?.account, entryShop);
         } catch (error) {
+            if (error?.code === 'QIANCHUAN_RESTORE_FAILED') throw error;
             signal.throwIfAborted();
             if (error instanceof ReportError) throw error;
             throw new ReportError('千川视频素材采集未完成，请检查登录和页面状态。');

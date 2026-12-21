@@ -1,6 +1,7 @@
 const { origin, ReportError } = require('./network.cjs');
 const { createVerificationCheck } = require('./shop.cjs');
 const { watchNoticeOverlays } = require('./notice-overlays.cjs');
+const { visibleChallenge } = require('./verification.cjs');
 
 const home = new URL('https://fxg.jinritemai.com/ffa/mshop/homepage/index');
 
@@ -32,27 +33,28 @@ function guardDispatch(marker) {
     Object.defineProperty(proto, installed, { value: true });
 }
 
-async function registerReportScripts(page, marker) {
+async function registerReportScripts(page, marker, embedded = false) {
     await page.addInitScript(guardDispatch, marker);
-    await page.addInitScript(watchNoticeOverlays);
+    // 内置浏览器由隔离 preload 先归档再分析，旧版监听仅用于外部浏览器。
+    if (!embedded) await page.addInitScript(watchNoticeOverlays);
 }
 
-async function prepareReportPage(page, marker) {
-    await registerReportScripts(page, marker);
+async function prepareReportPage(page, marker, embedded = false) {
+    await registerReportScripts(page, marker, embedded);
     // The popup's initial document can have committed before Playwright delivers the event.
     try {
         await page.evaluate(guardDispatch, marker);
-        await page.evaluate(watchNoticeOverlays);
+        if (!embedded) await page.evaluate(watchNoticeOverlays);
     } catch (error) {
         if (!error.message.includes('Execution context was destroyed')) throw error;
     }
 }
 
-async function enterFromDoudian(page, signal, progress, { embedded = false, activity } = {}) {
+async function enterFromDoudian(page, signal, progress, { embedded = false, activity, isVerifying } = {}) {
     signal.throwIfAborted();
     activity?.(page, '正在打开抖店');
     progress('正在打开抖店');
-    await page.addInitScript(watchNoticeOverlays);
+    if (!embedded) await page.addInitScript(watchNoticeOverlays);
     // 抖店有不影响入口的慢资源，页面提交后只等待确切入口或验证码。
     try { await page.goto(home.href, { waitUntil: 'commit', timeout: 30000 }); }
     catch {
@@ -63,8 +65,8 @@ async function enterFromDoudian(page, signal, progress, { embedded = false, acti
     // 窄屏顶部仅保留图标。容器内已有可见文字时，仍沿用文字入口，避免重复计算。
     const icons = page.locator('[aria-label="巨量千川"], [title="巨量千川"]').filter({ visible: true, hasNot: text });
     const links = text.or(icons);
-    const captcha = page.locator('#captcha_container:visible, iframe[src*="captcha"]:visible').first();
-    const inspect = createVerificationCheck(signal, progress, () => captcha.isVisible(), '抖店');
+    const captcha = page.locator(visibleChallenge).first();
+    const inspect = createVerificationCheck(signal, progress, () => isVerifying?.(page) || captcha.isVisible(), '抖店');
     let prompted = false;
     const checkLogin = () => {
         const url = new URL(page.url());
@@ -75,6 +77,7 @@ async function enterFromDoudian(page, signal, progress, { embedded = false, acti
     };
     let deadline = Date.now() + 90000;
     do {
+        if (isVerifying?.(page)) await inspect(page, paused => { deadline += paused; });
         checkLogin();
         const timeout = deadline - Date.now();
         if (timeout <= 0) throw new ReportError('未找到巨量千川入口，请确认抖店登录状态和店铺权限');

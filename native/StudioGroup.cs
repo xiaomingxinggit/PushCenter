@@ -1,18 +1,13 @@
 using System;
+using System.Drawing;
 using System.Linq;
-using System.Text;
 using System.Text.RegularExpressions;
 using System.Threading;
-using System.Windows.Automation;
-using Windows.Globalization;
 using Windows.Media.Ocr;
 
 static partial class ReadRoster {
     // 人数只在搜索卡片上有可读文本。打开之后仅核对会话标题栏，不截取群消息。
-    static void LocateGroup(string name, int members, Func<bool> matches) {
-        engine = OcrEngine.TryCreateFromLanguage(new Language("zh-CN"));
-        if (engine == null) throw new Exception("请先安装 Windows 简体中文 OCR 语言包。");
-        IntPtr panel = SearchPanel(name);
+    static Point OcrGroupCard(IntPtr panel, string name, int members) {
         double dpi = GetDpiForWindow(panel) / 96.0;
         Label pending = null;
         int threshold = 0;
@@ -30,14 +25,7 @@ static partial class ReadRoster {
                 throw new Exception("检测到多个同名群聊，已停止。");
             var current = cards.SingleOrDefault(l => ContactMatch.GroupCandidate(l.Text, name, members));
             if (current != null && pending != null && Math.Abs(current.Top - pending.Top) <= 3 &&
-                Math.Abs(current.Center.X - pending.Center.X) <= 5) {
-                Click(panel, current.Center);
-                for (int j = 0; j < 12; j++) {
-                    Thread.Sleep(300);
-                    if (GetForegroundWindow() == main && StableChat(matches)) return;
-                }
-                throw new Exception("群名、所属企业、内部群或保密标记与目标不符，已停止。");
-            }
+                Math.Abs(current.Center.X - pending.Center.X) <= 5) return current.Center;
             pending = current;
             Thread.Sleep(300);
         }
@@ -45,7 +33,6 @@ static partial class ReadRoster {
     }
 
     static int GroupDelivery(string file, bool studioOnly) {
-        Console.InputEncoding = new UTF8Encoding(false);
         var name = studioOnly ? ContactValue() : (Console.ReadLine() ?? "");
         if (!studioOnly && !ContactMatch.ReportGroupName(name)) throw new Exception("请核对钉钉群名。");
         var organization = Console.ReadLine() ?? "";
@@ -56,27 +43,21 @@ static partial class ReadRoster {
         // 旧入口不可通过额外输入改为普通群。新入口必须明确传入一种内部群标识。
         var tag = studioOnly ? "confidential" : Console.ReadLine();
         if (tag != "confidential" && tag != "internal") throw new Exception("请核对群标识。");
-        Func<bool> matches = () => {
-            Check(main);
-            try {
-                var header = ChatControl("qt_chat_navigable_content_widget.convHead");
-                return ContactMatch.GroupHeader(ChatLabel(header, "title_label"), ChatLabel(header, "subtitle_label"),
-                    ChatLabel(header, "group_tags_container"), name, organization, tag == "confidential");
-            } catch (ElementNotAvailableException) { return false; }
-        };
+        var chat = new ChatControls(true, (title, subtitle, tags) =>
+            ContactMatch.GroupHeader(title, subtitle, tags, name, organization, tag == "confidential"));
         try {
             Launch();
-            LocateGroup(name, members, matches);
-            AutomationElement button;
-            if (!ComposerReady(false, out button)) throw new Exception("群聊输入框有草稿或状态异常，已保留原内容。");
-            RequireChat(matches);
+            SearchChat(chat, name, "", "", organization, members, tag == "confidential",
+                panel => OcrGroupCard(panel, name, members));
+            if (!chat.ComposerReady(false)) throw new Exception("群聊输入框有草稿或状态异常，已保留原内容。");
+            chat.Require();
         } catch {
-            // 只有在开始准备图片之前的明确失败，才能撤销本次防重占位。
-            Console.WriteLine("STUDIO_GROUP_BLOCKED");
+            // 只有开始准备图片前的明确失败才能撤销占位。助手超时保留防重记录。
+            if (!timedOut) Console.WriteLine("STUDIO_GROUP_BLOCKED");
             throw;
         }
         Console.WriteLine("STUDIO_GROUP_VERIFIED");
         if (file == null) return 0;
-        return PrepareFile(file, true, matches);
+        return PrepareFile(file, true, chat);
     }
 }

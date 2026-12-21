@@ -12,6 +12,7 @@ import { shopLabels } from '../../src/center/shops.ts'
 import { runtimePaths } from './profile.ts'
 import { renderDaily } from '../../src/modules/daily-preview.ts'
 import { ShopBrowser } from './browser/shops.ts'
+import { BrowserAssistant } from './browser/assistant.ts'
 import { backgroundFlag, registerBrowser } from './browser/controls.ts'
 import { UpdateManager } from './updates.ts'
 import { detectInstallation, launchUpdate } from './update-install.ts'
@@ -167,17 +168,22 @@ async function registerHandlers() {
   const native = app.isPackaged
     ? join(process.resourcesPath, 'native', 'ReadRoster.exe')
     : join(app.getAppPath(), 'dist', 'native', 'ReadRoster.exe')
+  let assistant!:BrowserAssistant
   service = await createLocalService({
     appDir: app.getAppPath(), appData: paths.appData, local:paths.local, temp: app.getPath('temp'),
     native, scheduleDir:paths.scheduleDir,
     legacyScheduleDir:paths.legacyScheduleDir && join(app.getPath('desktop'),'pushcenter'),
     capture: renderPicture, renderDaily, onAutomation:automationStarted,
-    createBrowser:shops=>browser=new ShopBrowser(join(paths.local,'PushCenter','shop-sessions'),shops,browserChanged),
+    createBrowser:shops=>{
+      browser=new ShopBrowser(join(paths.local,'PushCenter','shop-sessions'),shops,browserChanged,app.getAppPath())
+      assistant=new BrowserAssistant(browser,userData,fetch,{model:()=>preferences.value.assistantModel,actions:()=>service?.actions})
+      return browser
+    },
     openFolder: async dir => {
       if (await shell.openPath(dir)) throw new Error('无法打开排班文件夹。')
     },
   })
-  registerBrowser(windows,browser,join(paths.appData,'PushCenter'))
+  registerBrowser(windows,browser,join(paths.appData,'PushCenter'),assistant)
   registerUpdates(service)
   for (const [key, action] of service.actions) {
     const [scope, method] = key.split(':')

@@ -11,6 +11,9 @@ type Selection = { date: string; period: Period; kind: Scope }
 type Locate = (id: string, name: string, contact: Contact) => Promise<void>
 type Capture = (html: string) => Promise<Buffer>
 
+export class DeliveryBlocked extends Error {}
+export class DeliveryStopped extends Error {}
+
 const policy = '<meta http-equiv="Content-Security-Policy" content="default-src \'none\'; img-src data:; style-src \'unsafe-inline\'; base-uri \'none\'; form-action \'none\'"/>'
 
 export type VideoOriginal=(range:Range,period:Period)=>string|undefined
@@ -233,7 +236,7 @@ export function registeredContacts(contacts: unknown, saved: Contact[]) {
 type BatchHandlers = {
   videoOriginal?:VideoOriginal
   contacts: Contact[]
-  begin: (batchId:string) => void
+  begin: (batchId:string,total:number) => void
   capture: Capture
   submit: Locate
   groups?: StudioGroup[]
@@ -260,7 +263,7 @@ export async function sendPictures(root: string, raw: unknown, handlers: BatchHa
   if (!Array.isArray(formats) || formats.length !== 1 || formats[0] !== report.kind) {
     throw new Error('请选择当前预览的图片。')
   }
-  handlers.begin(batchId)
+  handlers.begin(batchId,people.length+chats.length)
   const id = randomUUID().replaceAll('-', '')
   const directory = join(root, id)
   await mkdir(root, { recursive:true })
@@ -278,7 +281,8 @@ export async function sendPictures(root: string, raw: unknown, handlers: BatchHa
       } catch (e) {
         const message = e instanceof Error ? clean(e.message) : ''
         const safe = /^[\u4e00-\u9fff]/.test(message) && !/https?:|[\\/]/i.test(message)
-        return { submitted, error: safe ? message : '未确认提交，请在钉钉核对。' }
+        return { submitted, error: safe ? message : '未确认提交，请在钉钉核对。',
+          ...(e instanceof DeliveryStopped ? {stopped:true} : e instanceof DeliveryBlocked ? {blocked:true} : {}) }
       }
     }
     return { submitted }

@@ -3,6 +3,9 @@ import { addDays, clean, stores, todayShanghai, validDay, type Range, type Snaps
 import type { Archive } from './archive.ts'
 
 const shutdown = Symbol('service shutdown')
+export function isAccountRestoreFailure(error:unknown):error is Error & {code:'QIANCHUAN_RESTORE_FAILED'} {
+  return error instanceof Error && 'code' in error && error.code==='QIANCHUAN_RESTORE_FAILED'
+}
 type RecordStore = Pick<Archive, 'save' | 'checkpoint' | 'pending'>
 
 export function collectionRange(range: Range, today = todayShanghai()) {
@@ -30,6 +33,7 @@ export class PerformanceCollection {
   private waiting = false
   private shop = ''
   private controller?: AbortController
+  accountRestoreError?:Error
   finished = Promise.resolve()
 
   constructor(archive: RecordStore, driver: Driver) {
@@ -68,12 +72,12 @@ export class PerformanceCollection {
     }
   }
 
-  start(range: Range, boundary: 'shift' | 'calendar' = 'shift') {
+  start(range: Range, boundary: 'shift' | 'calendar' = 'shift', scheduled=boundary==='calendar') {
     if (['running', 'stopping', 'paused'].includes(this.state)) throw new Error('已有采集任务，请先继续或停止。')
     const job = collectionRange(range)
     // 日报按自然日截断跨夜班，采集也限定到当日 24 点。
     if (boundary === 'calendar' && range.end < job.endDate) job.endDate = range.end
-    this.task = { id: randomUUID(), job, pending: [...stores], ...(boundary==='calendar' ? {scheduled:true} : {}) }
+    this.task = { id: randomUUID(), job, pending: [...stores], ...(scheduled ? {scheduled:true} : {}) }
     return this.run(this.task)
   }
 
@@ -109,6 +113,7 @@ export class PerformanceCollection {
 
   private run(task: Checkpoint) {
     this.state = 'running'
+    this.accountRestoreError=undefined
     this.warning = ''
     this.waiting = false
     this.shop = ''
@@ -142,6 +147,10 @@ export class PerformanceCollection {
       if (task.pending.length) throw new Error('部分店铺未完成，请继续采集。')
       await this.clear('completed')
     } catch (error) {
+      if (isAccountRestoreFailure(error)) {
+        this.accountRestoreError=error
+        if (signal.aborted) this.warning=clean(error.message)
+      }
       if (signal.reason === shutdown) {
         this.state = 'paused'
         this.waiting = false

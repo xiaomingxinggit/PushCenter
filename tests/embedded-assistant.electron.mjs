@@ -5,6 +5,7 @@ import { readFile, readdir } from 'node:fs/promises'
 import { app, session, webContents } from 'electron'
 import { ShopBrowser } from '../electron/main/browser/shops.ts'
 import { BrowserAssistant } from '../electron/main/browser/assistant.ts'
+import {checkIntegration} from './assistant-integration.mjs'
 
 const dir=process.argv.at(-1)
 app.setPath('userData',dir)
@@ -86,6 +87,7 @@ async function run() {
   browsing.resolveHost=async host=>({endpoints:[{address:host==='lan.example.org'?'10.0.0.1':'8.8.8.8',family:'ipv4'}]})
   browsing.protocol.handle('https',request=>syntheticSite(
     '<title>独立\u00b7测试</title><h1>'+(new URL(request.url).pathname==='/details'?'details':'目录')+'</h1><p>页面正文</p>'+
+    '<div class="puzzle-card">儿童拼图 100 片</div>'+
     '<input value="私有输入值"><textarea>私有备注</textarea><div contenteditable>私有草稿</div>'+
     '<a href="https://example.org/?code=私有标识">帮助</a><p hidden>私有隐藏</p>'+
     '<p>api_key=页面凭证</p><p>https://example.org/?token=私有参数</p>'+
@@ -123,11 +125,15 @@ async function run() {
   assert.equal(read.revision,view().revision)
   assert.equal(read.url,'https://fxg.jinritemai.com/catalog')
   assert.match(read.text,/页面正文/)
+  assert.match(read.text,/儿童拼图 100 片/)
   assert.match(read.text,/帮助/)
   assert.doesNotMatch(JSON.stringify(read),/店铺专用|secret|hidden|\u00b7|私有|页面凭证/)
   assert.equal(general.debugger.isAttached(),false)
   assert.equal(webContents.getAllWebContents().length,count)
   await assistant(hub,view())
+  // 上一页专测含 token 的地址脱敏。普通营销通知在不含认证参数的页面测试。
+  await open({type:'navigate',id:general.id,url:'https://example.org/catalog?view=private'})
+  await checkIntegration(hub,general,dir)
   for (let i=0;i<2;i++) {
     await general.executeJavaScript('document.querySelector("p").textContent="更新'+i+'"')
     assert.match((await hub.snapshot(general.id)).text,new RegExp('更新'+i))

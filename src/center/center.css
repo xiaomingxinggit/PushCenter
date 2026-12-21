@@ -149,7 +149,26 @@
 .dispatch-review { list-style:none; padding:0; margin:12px 0; max-height:45dvh; overflow:auto; }
 .dispatch-review li { padding:12px; background:var(--tint); border-radius:9px; margin-bottom:8px; }
 .dispatch-review li > div { display:flex; justify-content:space-between; font-size:13px; margin-top:7px; }
-.dispatch-review strong { color:var(--accent); }
+.dispatch-outcomes { list-style:none; padding:0; margin:12px 0; display:flex; flex-wrap:wrap; gap:6px 16px; font-size:13px; }
+.dispatch-progress {
+  flex:1 0 100%; grid-column:1 / -1; min-width:0; padding:12px; background:var(--raised);
+  border-radius:var(--round); font-size:13px; line-height:1.6; overflow-wrap:anywhere;
+}
+.dispatch-progress-top, .dispatch-count, .dispatch-progress dl > div {
+  display:flex; align-items:center; justify-content:space-between; gap:4px 12px;
+}
+.dispatch-progress-top strong { font-size:14px; }
+.dispatch-progress-top > button { flex:none; padding-inline:10px; min-height:36px; }
+.dispatch-progress progress { display:block; width:100%; height:8px; margin:8px 0; accent-color:var(--accent); }
+.dispatch-count { justify-content:flex-start; flex-wrap:wrap; color:var(--sub); }
+.dispatch-progress p { margin:6px 0 0; }
+.dispatch-progress p[role=alert] { background:var(--peach); color:var(--amber); padding:8px; border-radius:6px; }
+.dispatch-progress summary { color:var(--accent); width:fit-content; min-height:26px; line-height:2; margin-top:4px; }
+.dispatch-progress summary:hover { text-decoration:underline; }
+.dispatch-progress dl { display:grid; grid-template-columns:repeat(auto-fit,minmax(min(100%,190px),1fr)); gap:2px 24px; margin:6px 0 0; }
+.dispatch-progress dd { margin:0; }
+.dispatch-modal .dispatch-progress { margin-top:12px; }
+.schedule-page .dispatch-progress { background:var(--panel); border:1px solid var(--line); margin-bottom:16px; padding:16px; }
 .dispatch-modal .dispatch-actions { display:flex; gap:8px; flex-wrap:wrap; margin-top:18px; }
 .dispatch-modal .dispatch-actions button { flex:1 0 auto; font-size:14px; padding-inline:10px; }
 .dispatch-modal .dispatch-actions button.primary { flex-grow:2; }

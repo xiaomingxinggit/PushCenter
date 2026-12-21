@@ -2,54 +2,22 @@
 // 单聊和主播日报群聊共用空草稿、图片、剪贴板和发送按钮核验。
 using System;
 using System.Runtime.InteropServices;
+using System.Drawing;
 using System.IO;
 using System.Linq;
-using System.Text;
 using System.Text.RegularExpressions;
 using System.Threading;
-using System.Windows.Automation;
 using System.Collections.Specialized;
-using Windows.Globalization;
 using Windows.Media.Ocr;
 
 static partial class ReadRoster {
-    [DllImport("user32.dll")] static extern uint GetClipboardSequenceNumber();
-    [DllImport("user32.dll")] static extern uint GetDpiForWindow(IntPtr window);
-    static string department;
-
     static string ContactValue() {
         string value = Console.ReadLine() ?? "";
         if (!Regex.IsMatch(value, @"^[\p{L}\p{N}]{2,24}$")) throw new Exception("联系人信息无效。");
         return value;
     }
 
-    static string ChatLabel(AutomationElement root, string id) {
-        var items = root.FindAll(TreeScope.Descendants, new PropertyCondition(AutomationElement.AutomationIdProperty, id));
-        var visible = items.Cast<AutomationElement>().Where(x => !x.Current.IsOffscreen).ToArray();
-        return visible.Length == 1 ? visible[0].Current.Name : "";
-    }
-
-    static bool ChatMatches(string nickname, string realName, string role) {
-        Check(main);
-        try {
-            var root = AutomationElement.FromHandle(main);
-            string title = ChatLabel(root, "title_label");
-            return ContactMatch.Conversation(title, ChatLabel(root, "subtitle_label"), nickname, realName, role, department);
-        } catch (ElementNotAvailableException) { return false; }
-    }
-
-    static bool StableChat(Func<bool> matches) {
-        if (!matches()) return false;
-        Thread.Sleep(280);
-        return matches();
-    }
-
-    static void LocateContact(string nickname, string realName, string role) {
-        Func<bool> verified = () => ChatMatches(nickname, realName, role);
-        if (StableChat(verified)) return;
-        engine = OcrEngine.TryCreateFromLanguage(new Language("zh-CN"));
-        if (engine == null) throw new Exception("请先安装 Windows 简体中文 OCR 语言包。");
-        IntPtr panel = SearchPanel(realName);
+    static Point OcrContactCard(IntPtr panel, string nickname, string realName, string role, string department) {
         double dpi = GetDpiForWindow(panel) / 96.0;
         int skip = nickname == realName ? (int)(55 * dpi) : 0;
         Label pending = null;
@@ -68,14 +36,7 @@ static partial class ReadRoster {
             }).ToArray();
             if (matches.Length > 1) throw new Exception("匹配到多位联系人，未复制附件，请手动核对。");
             if (matches.Length == 1 && pending != null && Math.Abs(matches[0].Top - pending.Top) <= 3 &&
-                Math.Abs(matches[0].Center.X - pending.Center.X) <= 5) {
-                Click(panel, matches[0].Center);
-                for (int j = 0; j < 12; j++) {
-                    Thread.Sleep(320);
-                    if (GetForegroundWindow() == main && StableChat(verified)) return;
-                }
-                throw new Exception("未能核对单聊昵称、姓名、职务和部门，未复制附件。");
-            }
+                Math.Abs(matches[0].Center.X - pending.Center.X) <= 5) return matches[0].Center;
             pending = matches.SingleOrDefault();
             Thread.Sleep(350);
         }
@@ -104,47 +65,62 @@ static partial class ReadRoster {
     static int PrepareContact(string id, string filename, bool submit) {
         var file = ReportFile(id, filename);
         if (submit && !filename.EndsWith(".png", StringComparison.Ordinal)) throw new Exception("仅支持直接发送图片。");
-        Console.InputEncoding = new UTF8Encoding(false);
         var nickname = ContactValue();
         var realName = ContactValue();
         var role = ContactValue();
-        department = Console.ReadLine() ?? "";
+        var department = Console.ReadLine() ?? "";
         if (department.Length > 140 || (department.Length > 0 && !Regex.IsMatch(department, @"^[\p{L}\p{N}（）()]+(-[\p{L}\p{N}（）()]+)*$")))
             throw new Exception("部门信息无效。");
         if (submit && department.Length == 0) throw new Exception("直接发送图片前请补充完整部门。");
         Launch();
-        LocateContact(nickname, realName, role);
-        return PrepareFile(file, submit, () => ChatMatches(nickname, realName, role));
+        var chat = new ChatControls(false, (title, subtitle, tags) =>
+            ContactMatch.Conversation(title, subtitle, nickname, realName, role, department), submit);
+        Stage("verify");
+        if (!chat.Matches() || !chat.Stable(1200))
+            SearchChat(chat, realName, nickname, role, department, 0, false,
+                panel => OcrContactCard(panel, nickname, realName, role, department));
+        return PrepareFile(file, submit, chat);
     }
 
-    static int PrepareFile(string file, bool submit, Func<bool> matches) {
-        Check(main);
-        if (submit) FocusEmptyEditor(matches);
+    static int PrepareFile(string file, bool submit, ChatControls chat) {
+        BatchGate("prepare");
+        chat.Invalidate();
+        uint clipboard;
+        using (var image = file.EndsWith(".png", StringComparison.Ordinal) ? Image.FromFile(file) : null)
+        using (var copy = image == null ? null : new Bitmap(image)) {
+            if (image != null && image.Width != 1320) throw new Exception("报告图片尺寸无效。");
+            if (submit) FocusEmptyEditor(chat);
+            else chat.Require();
+            clipboard = CopyReport(file, copy, submit);
+        }
+        if (submit) SubmitPicture(chat, clipboard);
+        else Console.WriteLine("ATTACHMENT_READY");
+        return 0;
+    }
+
+    // 不将 UIA 引用或身份回调传给剪贴板的 STA 线程。
+    static uint CopyReport(string file, Bitmap copy, bool submit) {
         bool copied = false;
         uint clipboard = 0;
         var worker = new Thread(() => {
             try {
-                if (file.EndsWith(".png", StringComparison.Ordinal)) {
-                    using (var image = System.Drawing.Image.FromFile(file))
-                    using (var copy = new System.Drawing.Bitmap(image)) {
-                        if (image.Width != 1320 || !matches()) return;
-                        System.Windows.Forms.Clipboard.SetImage(copy);
-                        if (submit) {
-                            clipboard = GetClipboardSequenceNumber();
-                            using (var pasted = System.Windows.Forms.Clipboard.GetImage()) {
-                                if (pasted == null || pasted.Size != copy.Size) return;
-                                using (var bitmap = new System.Drawing.Bitmap(pasted)) {
-                                    var expected = PicturePixels(copy);
-                                    var actual = PicturePixels(bitmap);
-                                    if (!ContactMatch.ClipboardMatches(clipboard, GetClipboardSequenceNumber(), expected, actual)) return;
-                                }
+                Check(main);
+                if (copy != null) {
+                    System.Windows.Forms.Clipboard.SetImage(copy);
+                    if (submit) {
+                        clipboard = GetClipboardSequenceNumber();
+                        using (var pasted = System.Windows.Forms.Clipboard.GetImage()) {
+                            if (pasted == null || pasted.Size != copy.Size) return;
+                            using (var bitmap = new Bitmap(pasted)) {
+                                var expected = PicturePixels(copy);
+                                var actual = PicturePixels(bitmap);
+                                if (!ContactMatch.ClipboardMatches(clipboard, GetClipboardSequenceNumber(), expected, actual)) return;
                             }
                         }
                     }
                 } else {
                     var files = new StringCollection();
                     files.Add(file);
-                    if (!matches()) return;
                     System.Windows.Forms.Clipboard.SetFileDropList(files);
                 }
                 copied = true;
@@ -154,8 +130,6 @@ static partial class ReadRoster {
         worker.Start();
         worker.Join();
         if (!copied) throw new Exception("附件未复制，请检查前台窗口和剪贴板。");
-        if (submit) SubmitPicture(matches, clipboard);
-        else Console.WriteLine("ATTACHMENT_READY");
-        return 0;
+        return clipboard;
     }
 }

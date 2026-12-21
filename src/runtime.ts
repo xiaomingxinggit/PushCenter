@@ -3,6 +3,7 @@ import type { PreferencesRuntime } from './center/preferences.ts'
 import type { DailySettings, DailyStatus } from './center/schedule.ts'
 import type { ShopBrowserRuntime } from './center/browser.ts'
 import type { UpdateRuntime } from './center/updates.ts'
+import type { DingTalkStatus } from './center/dingtalk-status.ts'
 import type { Format, Picture, PictureSource } from './center/attachments.ts'
 import type { OperationsRuntime } from './modules/operations/runtime.ts'
 import type { VideoRuntime } from './modules/video/runtime.ts'
@@ -14,7 +15,7 @@ export type Preview = { name: string; bytes: Uint8Array; images: PictureSource[]
 export type Delivery = Preview & { contact: Contact; format: Format }
 
 export type PictureBatch = Preview & { batchId: string; contacts: Contact[]; groups?:StudioGroup[]; formats: Picture[] }
-export type BatchResult = { submitted: number; error?: string }
+export type BatchResult = { submitted: number; error?: string; stopped?:boolean; blocked?:boolean }
 
 export interface DesktopRuntime {
   readonly preferences?: PreferencesRuntime
@@ -37,6 +38,8 @@ export interface DesktopRuntime {
   saveContact?(contact: Contact): Promise<Contact[]>
   savePictures?(preview: Preview): Promise<string[]>
   sendDingTalk?(request: PictureBatch): Promise<BatchResult>
+  dingTalkStatus?(): Promise<DingTalkStatus|null>
+  stopDingTalk?(id:string): Promise<boolean>
   prepareDingTalk?(request: Delivery): Promise<void>
   saveExport(name: string, bytes: Uint8Array): Promise<boolean>
 }

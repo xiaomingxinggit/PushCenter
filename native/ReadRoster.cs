@@ -1,4 +1,4 @@
-// Windows 的钉钉全局搜索是独立浮层。使用本机中文 OCR 验证标题和文件名，
+// Windows 的钉钉全局搜索是独立浮层。收件人优先用 MSAA，排班文件名由本机中文 OCR 验证，
 // 输入前校验前台归属。排班同步、复制附件和已确认的图片推送使用独立命令。
 using System;
 using System.Linq;
@@ -50,8 +50,11 @@ static partial class ReadRoster {
     [DllImport("user32.dll")] static extern bool ShowWindow(IntPtr w, int cmd);
     [DllImport("user32.dll")] static extern bool SetForegroundWindow(IntPtr w);
     [DllImport("user32.dll")] static extern bool SetProcessDpiAwarenessContext(IntPtr context);
+    [DllImport("user32.dll")] static extern uint GetClipboardSequenceNumber();
+    [DllImport("user32.dll")] static extern uint GetDpiForWindow(IntPtr window);
     [DllImport("user32.dll")] static extern uint SendInput(uint count, Input[] data, int size);
     [DllImport("user32.dll")] static extern bool SetCursorPos(int x, int y);
+    [DllImport("user32.dll")] static extern bool GetCursorPos(out Point cursor);
     [DllImport("user32.dll")] static extern void mouse_event(int flags, int x, int y, int data, UIntPtr extra);
     [DllImport("user32.dll")] static extern IntPtr WindowFromPoint(Point p);
     [DllImport("user32.dll")] static extern short GetAsyncKeyState(int key);
@@ -99,6 +102,15 @@ static partial class ReadRoster {
         return window;
     }
     static void Launch() {
+        // 已激活的批次不再抢焦点。中途用户切换窗口或钉钉重启时中止。
+        if (mainLayout != null) {
+            Check(main);
+            if (mainLayout.Handle != main || Pid(main) != mainPid || Caption(main) != "钉钉" ||
+                IsIconic(main) || !IsWindowVisible(main) || !IsWindowEnabled(main))
+                throw new Exception("钉钉主窗口已切换，已停止。");
+            return;
+        }
+        Stage("launch");
         main = MainWindow();
         if (main == IntPtr.Zero || !Activate(main)) {
             string command = Registry.GetValue(@"HKEY_CLASSES_ROOT\dingtalk\shell\open\command", "", "") as string;
@@ -120,6 +132,7 @@ static partial class ReadRoster {
         Check(main);
         mainLayout.Center(GetDpiForWindow(main));
         Check(main);
+        signals = new WindowSignals(mainPid);
     }
     static void Check(IntPtr w) {
         if (timedOut) throw new Exception("钉钉操作超时，已停止。");
@@ -146,11 +159,18 @@ static partial class ReadRoster {
         }
         Send(w, keys);
     }
-    static void Click(IntPtr w, Point p) {
+    static void Click(IntPtr w, Point p, Action beforeClick = null) {
         Check(w);
         if (Pid(WindowFromPoint(p)) != Pid(w)) throw new Exception("搜索结果被其他窗口遮挡，请重新同步。");
-        SetCursorPos(p.X, p.Y);
+        if (!SetCursorPos(p.X, p.Y)) throw new Exception("无法定位钉钉控件，已停止。");
         Check(w);
+        if (beforeClick != null) {
+            beforeClick();
+            Check(w);
+        }
+        Point cursor;
+        if (!GetCursorPos(out cursor) || cursor != p || Pid(WindowFromPoint(cursor)) != Pid(w))
+            throw new Exception("鼠标位置或钉钉控件已变化，已停止。");
         mouse_event(2, 0, 0, 0, UIntPtr.Zero);
         mouse_event(4, 0, 0, 0, UIntPtr.Zero);
     }
@@ -211,22 +231,34 @@ static partial class ReadRoster {
         }
     }
 
-    static IntPtr SearchPanel(string term) {
+    static IntPtr OpenSearchPanel() {
         Key(main, 0x11, 0x10, 0x46); // Ctrl+Shift+F
-        Thread.Sleep(650);
+        if (!WaitForState(() => GetForegroundWindow() != main && GetForegroundWindow() != IntPtr.Zero, 2000, 75))
+            throw new Exception("未出现钉钉搜索浮层，已停止。");
         IntPtr panel = GetForegroundWindow();
         if (panel == main || Pid(panel) != mainPid) throw new Exception("未识别到钉钉搜索浮层，已停止。");
-        var labels = Labels(panel, 220);
-        if (!labels.Any(l => l.Text.Contains("聊天记录")) || !labels.Any(l => l.Text.Contains("文档")))
-            throw new Exception("未识别到钉钉全局搜索，请确认已登录且搜索面板没有被遮挡。");
-        Key(panel, 0x11, 0x41);
-        Type(panel, term);
-        Thread.Sleep(950);
+        Check(panel);
         return panel;
     }
 
+    static void OcrSearch(IntPtr panel, string term) {
+        if (engine == null) engine = OcrEngine.TryCreateFromLanguage(new Language("zh-CN"));
+        if (engine == null) throw new Exception("请先安装 Windows 简体中文 OCR 语言包。");
+        scale = 2;
+        if (!WaitForState(() => {
+            var labels = Labels(panel, 220);
+            return labels.Any(l => l.Text.Contains("聊天记录")) && labels.Any(l => l.Text.Contains("文档"));
+        }, 2400, 150))
+            throw new Exception("未识别到钉钉全局搜索，请确认已登录且搜索面板没有被遮挡。");
+        Key(panel, 0x11, 0x41);
+        Type(panel, term);
+        // OCR 无法确认异步查询值，给旧结果留出消失时间，再由调用方识别卡片。
+        Thread.Sleep(950);
+    }
+
     static HashSet<IntPtr> Search() {
-        var panel = SearchPanel("全新");
+        var panel = OpenSearchPanel();
+        OcrSearch(panel,"全新");
         for (int i = 0; i < 8; i++) {
             scale = 4 - i % 3;
             var labels = Labels(panel, 410);
@@ -439,6 +471,7 @@ static partial class ReadRoster {
         try {
             if (args.Length == 1 && args[0] == "ocr-screenshot") return RecognizeScreenshot();
             SetProcessDpiAwarenessContext(new IntPtr(-4));
+            Console.InputEncoding = new UTF8Encoding(false);
             // UI 自动化若阻塞，宿主强制结束进程不会执行 finally，提前给窗口归还留出时间。
             int timeout;
             if (Int32.TryParse(Environment.GetEnvironmentVariable("PUSHCENTER_DINGTALK_TIMEOUT_MS"), out timeout)
@@ -448,6 +481,8 @@ static partial class ReadRoster {
                     if (mainLayout != null) mainLayout.Dispose();
                 }, null, timeout - 2000, Timeout.Infinite);
             }
+            if (args.Length == 3 && args[0] == "send-batch")
+                return DeliveryBatch(args[1], args[2], deadline, timeout);
             if (args.Length == 3 && (args[0] == "contact" || args[0] == "send-picture"))
                 return PrepareContact(args[1], args[2], args[0] == "send-picture");
             if (args.Length == 1 && args[0] == "check-studio-group") return GroupDelivery(null, true);
@@ -491,11 +526,13 @@ static partial class ReadRoster {
             }
             throw new Exception("未出现钉钉另存为对话框，请检查下载设置。");
         } catch (Exception e) {
-            Console.WriteLine("ERROR " + e.Message.Replace('\n', ' '));
+            if (timedOut) Console.WriteLine("TIMEOUT");
+            Console.WriteLine("ERROR " + e.Message.Replace('\n', ' ').Replace('\r',' '));
             return 1;
         } finally {
             if (deadline != null) deadline.Dispose();
             if (mainLayout != null) mainLayout.Dispose();
+            if (signals != null) signals.Dispose();
         }
     }
 }

@@ -4,6 +4,7 @@ import { chromium } from 'playwright-core'
 import { preview } from 'vite'
 import ExcelJS from 'exceljs'
 import { checkLocalWeb } from './web-flow.mjs'
+import { checkDingTalkProgress } from './dingtalk-progress.mjs'
 import { checkVideoReports } from './video-ui.mjs'
 import trade from './trade-fixture.cjs'
 import { rangeFor } from '../src/center/common.ts'
@@ -452,6 +453,7 @@ try {
   const contrast = await page.locator('.host-workspace .segmented button[aria-pressed=false]').first().evaluate(textContrast)
   assert.ok(contrast >= 4.5, String(contrast))
   assert.deepEqual(errors, [])
+  await checkDingTalkProgress(browser,server.resolvedUrls.local[0])
   console.log('Web UI smoke passed')
   await checkLocalWeb(browser, book, daily)
 } finally {

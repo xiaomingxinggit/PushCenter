@@ -7,6 +7,7 @@ import { ShopBrowser } from '../electron/main/browser/shops.ts'
 import { createLocalService } from '../electron/main/local-service.ts'
 import { renderPicture } from '../electron/main/picture.ts'
 import { renderDaily } from '../src/modules/daily-preview.ts'
+import { stores } from '../src/center/shops.ts'
 import { mockSite } from './shop-sites.mjs'
 
 const [dir,phase] = process.argv.slice(-2)
@@ -23,7 +24,7 @@ async function collectors(hub,reveal,shell) {
   shops[1].liveName+='-6'
   compass.configureShops(shops)
   require('./electron/collector/shop.cjs').configureShops(shops)
-  const options={}
+  const options={visits:[]}
   for (const [index,shop] of shops.entries()) {
     const protocol=hub.session(shop.name).protocol
     protocol.unhandle('https')
@@ -37,7 +38,7 @@ async function collectors(hub,reveal,shell) {
   const names=shops.map(s=>s.name)
   const saved=[]
   const progress=[]
-  const update=s=>{progress.push(s);if(process.env.PC_TRACE) console.error(s)}
+  const update=s=>{progress.push(s);if(process.env.PC_TRACE) console.error(Math.round(performance.now()),s)}
   // 只记录这轮模拟站点采集在主进程公开的活动，不保存请求、网址参数或页面内容。
   const steps=[]
   const observed={async open(shop,source,signal) {
@@ -67,6 +68,7 @@ async function collectors(hub,reveal,shell) {
       [200,300,400,500].map(v=>(v+i)/100))
   }
   assert.deepEqual(saved.map(item=>item.shop),names)
+  assert.deepEqual(options.visits,['902','702','902'],'抖店基础账户进入直播账户后原路切回')
   assert.deepEqual(saved.map(item=>item.data.rows[0].gmv),[80,81,82])
   assert.ok(saved.every(item=>item.data.rows[0].date===range.start))
   assert.ok(!progress.some(s=>s.includes('Chrome')))
@@ -105,9 +107,10 @@ async function collectors(hub,reveal,shell) {
   const {createVideoCollector}=require('./electron/collector/video.cjs')
   const targets=shops.flatMap(({name:shop,compassId:shopId,liveName})=>
     [...new Set([shop,liveName])].map(name=>({shop,shopId,name})))
-  options.video={queries:[],entries:[],stores:shops,compact:true,slowLive:'703'}
+  options.video={queries:[],entries:[],stores:shops,compact:true,slowLive:'703',visits:[]}
   const videos=createVideoCollector(dir,observed,targets)
-  const product=await videos(range,AbortSignal.timeout(32000),update)
+  // 四份双榜外，还要等同一任务页切回入口并核对编号。
+  const product=await videos(range,AbortSignal.timeout(55000),update)
   assert.deepEqual(product.accounts.map(a=>[a.name,a.accountId,a.materials.length,a.materials[0].spendFen]),
     [['甲店','701',5,70100],['乙店','902',5,90200],['乙店-6','702',5,70200],['丙店','703',5,70300]])
   assert.deepEqual(product.accounts.map(a=>a.liveMaterials?.map(m=>m.materialId)),
@@ -120,6 +123,7 @@ async function collectors(hub,reveal,shell) {
     assert.deepEqual(replayed.filter(q=>q.id===id).map(q=>q.body.Filters.Conditions[1].Values[0]).sort(),['1','2'])
   }
   assert.deepEqual(options.video.entries,[shops[0].name],'视频组应只通过一家店进入千川')
+  assert.equal(options.video.visits.at(-1),'701','完成视频素材统计后恢复入口账户')
   assert.ok(replayed.every(q=>q.session===shops[0].name),'所有账户应在同一个千川会话完成')
   assert.ok(replayed.every(({body})=>body.StartTime===range.start+' 00:00:00' &&
     body.EndTime===range.end+' 23:59:59' && body.OrderBy[0].Field==='stat_cost_for_roi2'))
@@ -142,8 +146,10 @@ async function collectors(hub,reveal,shell) {
   assert.equal(manual.getURL(),manualUrl)
   assert.equal(manual.debugger.isAttached(),false)
   delete options.video.wrong
-  options.video.liveFailure='702'
-  await assert.rejects(fromExisting(range,AbortSignal.timeout(12000),update),/推直播间/)
+  options.video.visits.length=0
+  options.video.liveFailure='701'
+  await assert.rejects(fromExisting(range,AbortSignal.timeout(30000),update),/推直播间/)
+  assert.deepEqual(options.video.visits,['702','701','702'],'视频采集中途失败仍应回到复用的入口账号')
   assert.deepEqual(hub.state().tabs.map(t=>t.id),[manualId])
   assert.equal(manual.getURL(),manualUrl)
   const closed=new Promise(resolve=>manual.once('destroyed',resolve))
@@ -153,7 +159,8 @@ async function collectors(hub,reveal,shell) {
   delete options.video
   options.authorize=names[1]
   let authorized
-  await driver.collect(job,[names[1]],AbortSignal.timeout(8000),(_text,waiting)=>{
+  await driver.collect(job,[names[1]],AbortSignal.timeout(20000),(text,waiting)=>{
+    update(text)
     if (!waiting) return
     const state=hub.state()
     const target=state.tabs.find(t=>t.id===state.active)
@@ -161,8 +168,16 @@ async function collectors(hub,reveal,shell) {
     void webContents.fromId(target.id).executeJavaScript('document.querySelector("button").click()')
   },async record=>{authorized=record.shop})
   assert.equal(authorized,names[1])
-  assert.deepEqual(hub.state().tabs,[])
+  assert.deepEqual(options.visits.slice(-2),['702','902'],'授权后直接进入直播账户也切回本店基础账户')
   delete options.authorize
+  options.visits.length=0
+  const stopLive=new AbortController()
+  await assert.rejects(driver.collect(job,[names[1]],stopLive.signal,message=>{
+    update(message)
+    if (message==='正在采集直播业绩') stopLive.abort()
+  },async()=>assert.fail('已取消不能保存')),/abort/i)
+  assert.deepEqual(options.visits,['902','702','902'],'取消时须先切回本店，再关闭任务页面')
+  assert.deepEqual(hub.state().tabs,[])
   options.wrong=names[1]
   const mismatchSignal=AbortSignal.timeout(10000)
   await assert.rejects(driver.collect(job,[names[1]],mismatchSignal,update,async()=>assert.fail('错店不能保存')),/店铺|账号/)
@@ -248,7 +263,8 @@ async function schedule(hub,options) {
     reportDate='2026-02-04'
     now=Date.parse('2026-02-05T11:04:56+08:00')
     options.challenge=shops[1].name
-    options.login=shops[0].name
+    // 在直播采集的第一家店就触发验证，以免先执行整轮账户切换，错过四秒测试窗口。
+    options.login=stores[0]
     const pending=reopened.daily.tick()
     for (let i=0;i<60 && hub.state().tabs.filter(t=>t.waiting).length<2;i++) {
       await new Promise(resolve=>setTimeout(resolve,50))
@@ -270,7 +286,7 @@ async function schedule(hub,options) {
   } finally {await reopened.close()}
 }
 
-async function checkOverlays(page) {
+async function checkOverlays(page,hub,reveal) {
   const require=createRequire(join(process.cwd(),'package.json'))
   await page.evaluate(require('./electron/collector/notice-overlays.cjs').watchNoticeOverlays)
   await page.evaluate(()=>{
@@ -366,9 +382,15 @@ async function checkOverlays(page) {
       </div>
     `
   })
-  await page.waitForTimeout(180)
+  for(let i=0; i<40 && !hub.hasWaiting; i++) await page.waitForTimeout(50)
+  assert.equal(hub.hasWaiting,true,'页面检测到验证码要主动提醒人工验证')
+  assert.equal(hub.state().tabs.find(t=>t.waiting)?.id,hub.state().active)
+  assert.deepEqual(reveal.splice(0),[true],'验证码只触发一次接管提醒')
   assert.equal(await page.locator('#protected .overlay').count(),2)
   await page.locator('#protected').evaluate(node=>node.remove())
+  for(let i=0; i<40 && hub.hasWaiting; i++) await page.waitForTimeout(50)
+  assert.equal(hub.hasWaiting,false,'人工处理结束后解除页面验证提示')
+  await page.locator('.overlay').first().waitFor({state:'detached',timeout:3000})
   // 后台 WebContents 没有稳定的动画帧，直接从按钮中心发出真实鼠标事件并验证命中。
   const box=await page.getByRole('button',{name:'巨量千川'}).boundingBox()
   await page.mouse.click(box.x+box.width/2,box.y+box.height/2)
@@ -423,7 +445,14 @@ async function run() {
     await store.executeJavaScript(`document.body.insertAdjacentHTML('beforeend',
       '<div id="promo" role="dialog" aria-modal="true">营销活动<button>查看活动</button></div>' +
       '<div id="auth" role="dialog" aria-modal="true">扫码登录</div>')`)
-    await new Promise(resolve=>setTimeout(resolve,150))
+    // 等本机归档和隔离页面的回执，避免高负载下固定延时早于跨进程处理。
+    for(let i=0; i<80; i++) {
+      const {samples}=hub.overlays.list()
+      if (samples.length===2 && samples.every(s=>s.outcome!=='pending')) break
+      await new Promise(resolve=>setTimeout(resolve,50))
+    }
+    assert.deepEqual(hub.overlays.list().samples.map(s=>[s.guard,s.outcome]).sort(),
+      [['auth','kept'],['none','removed']])
     assert.equal(await store.executeJavaScript('!!document.getElementById("promo")'),false,'手动店铺页也应收起营销弹窗')
     assert.equal(await store.executeJavaScript('!!document.getElementById("auth")'),true)
   }
@@ -483,7 +512,7 @@ async function run() {
       assert.equal(hub.command({type:'follow'}).active,current.id)
     }
     if (index===0 && phase==='first') await checkTaskPointer(popup)
-    if (index===0 && phase==='first') await checkOverlays(popup)
+    if (index===0 && phase==='first') await checkOverlays(popup,hub,reveal)
     await popup.close()
     assert.equal(popup.isClosed(),true)
   }

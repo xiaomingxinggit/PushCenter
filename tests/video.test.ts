@@ -113,6 +113,10 @@ test('视频采集与主播的千川页面互斥，失败、取消或退出均�
         progress('正在按账户采集',1)
         if(++calls===1) return data
         if(calls===2) return {...data,accounts:data.accounts.slice(1)}
+        if(calls===4) {
+          await wait(signal).catch(()=>{})
+          throw Object.assign(new Error('未能确认千川已切回入口账户。'),{code:'QIANCHUAN_RESTORE_FAILED'})
+        }
         await wait(signal)
       }}}
   const service=await createLocalService(config)
@@ -143,6 +147,8 @@ test('视频采集与主播的千川页面互斥，失败、取消或退出均�
   await assert.rejects(call('stop','wrong'),/变化/)
   await call('stop',busy.id)
   assert.equal((await finished()).state,'stopped')
+  await call('stop',(await start()).id)
+  assert.match((await finished()).message,/切回/)
   assert.deepEqual(await call('list'),{batches:[data],unreadable:[]})
   await service.actions.get('roi:collect')!(range)
   await assert.rejects(start(),/主播|千川/)

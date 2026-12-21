@@ -2,7 +2,7 @@ import { spawn } from 'node:child_process'
 import { basename } from 'node:path'
 import type { Contact, StudioGroup } from '../../src/runtime.ts'
 import { clean } from '../../src/center/common.ts'
-import { parseStudioGroup } from './delivery.ts'
+import { DeliveryBlocked, parseStudioGroup } from './delivery.ts'
 import { syncSchedule } from './fresh.ts'
 
 const phases: Record<string, string> = {
@@ -98,15 +98,20 @@ function runGroup(executable:string, mode:'studio-group'|'report-group', group:S
     file ? 'PICTURE_SUBMITTED' : 'STUDIO_GROUP_VERIFIED')
 }
 
-export class StudioGroupBlocked extends Error {}
+export class StudioGroupBlocked extends DeliveryBlocked {}
+export class DeliveryUncertain extends Error {
+  constructor() { super('已请求发送，结果待核实。请先查看钉钉会话，避免重复发送。') }
+}
 
 export function deliveryError(mode:string,code:number|null,lines:string[]) {
   if (lines.includes('SUBMITTING') || lines.includes('PICTURE_SUBMITTED')) {
-    return new Error('已请求发送，结果待核实。请先查看钉钉会话，避免重复发送。')
+    return new DeliveryUncertain()
   }
   const message=lines.find(line=>line.startsWith('ERROR '))?.slice(6)
+  if (lines.includes('TIMEOUT')) return new Error('钉钉操作超时，请核对窗口和当前批次。')
   if ((mode==='send-studio-group' || mode==='send-report-group') && code===1 && message && lines.includes('STUDIO_GROUP_BLOCKED') &&
     !lines.includes('STUDIO_GROUP_VERIFIED')) return new StudioGroupBlocked(message)
+  if (code===1 && message) return new DeliveryBlocked(message)
   return new Error(message || '未完成钉钉会话核对，请检查登录与窗口。')
 }
 

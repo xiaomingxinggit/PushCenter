@@ -244,6 +244,22 @@ test('三店分步归档，失败后重启只补剩余店铺，不调用总控',
   assert.deepEqual(requested, [stores[0], stores[1], stores[1], stores[2]])
 })
 
+test('取消时如果切回千川失败，保留账号核对提示',async t=>{
+  const dir=await mkdtemp(join(tmpdir(),'pc-cancel-restore-'))
+  t.after(()=>rm(dir,{recursive:true,force:true}))
+  const service=new PerformanceCollection(new Archive(dir),{async collect(_job,_shops,signal,progress) {
+    progress('正在统计',true)
+    await new Promise<void>(resolve=>signal.addEventListener('abort',()=>resolve(),{once:true}))
+    throw Object.assign(new Error('未能确认千川已切回原账户。'),{code:'QIANCHUAN_RESTORE_FAILED'})
+  }})
+  const {id}=service.start({start:'2026-12-16',end:'2026-12-16'})
+  for(let i=0;i<80&&!service.view().waiting;i++) await new Promise(resolve=>setTimeout(resolve,5))
+  service.stop(id)
+  await service.finished
+  assert.equal(service.view().state,'stopped')
+  assert.match(service.view().warning,/切回/)
+})
+
 test('停止采集会取消等待，清理检查点，既有归档保留并拒绝过时覆盖', async t => {
   const dir = await mkdtemp(join(tmpdir(), 'pc-cancel-'))
   t.after(() => rm(dir, { recursive: true, force: true }))

@@ -269,7 +269,7 @@ async function openPlan({ page, account, verify, signal, activity }, names, befo
     throw new ReportError('未确认乘方列表中的直播计划');
 }
 
-async function waitDetail({ account, signal, verify, page: mainPage, attachPage, activity }, getPage, names, target) {
+async function waitDetail({ account, signal, verify, page: mainPage, attachPage, activity, embedded }, getPage, names, target) {
     const deadline = Date.now() + 12000;
     let attached;
     while (Date.now() < deadline) {
@@ -285,7 +285,7 @@ async function waitDetail({ account, signal, verify, page: mainPage, attachPage,
                 activity?.(page, '正在核对直播计划详情');
                 if (page !== mainPage) {
                     attachPage?.(page);
-                    await prepareReportPage(page);
+                    await prepareReportPage(page, undefined, embedded);
                 }
                 attached = page;
             }

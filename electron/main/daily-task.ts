@@ -5,6 +5,7 @@ import { reportTitles } from '../../src/center/attachments.ts'
 import { dailySlot, earliestTime, validTime, windowMs, type DailySettings, type DailyRun, type DailySlot, type DailyStatus } from '../../src/center/schedule.ts'
 import type { BatchResult } from '../../src/runtime.ts'
 import { registeredContacts, registeredGroups } from './delivery.ts'
+import { isAccountRestoreFailure } from './collection.ts'
 import type { LocalStore, SavedTask } from './local-store.ts'
 
 type Kind = DailySettings['kind']
@@ -277,7 +278,10 @@ export class DailyTask {
     } catch (e) {
       for (const task of tasks) {
         if (!this.current(task)) continue
-        if (controller.signal.aborted || this.expired(slot)) this.record(task,slot,'missed','采集超时，未发送过时报告。')
+        if (controller.signal.aborted || this.expired(slot)) {
+          const warning=isAccountRestoreFailure(e)?failure(e):''
+          this.record(task,slot,'missed','采集超时，未发送过时报告。'+warning)
+        }
         else this.record(task,slot,'failed',failure(e))
       }
     } finally {
@@ -314,7 +318,11 @@ export class DailyTask {
         }
       })
       submitted=result.submitted
-      if (result.error || submitted!==total) {
+      if (result.stopped) {
+        this.record(task,slot,'stopped','已停止本批次。已提交 '+submitted+' / '+total+' 张图片，剩余图片不会自动重发。',submitted)
+      } else if (result.blocked) {
+        this.record(task,slot,'failed',failure(new Error(result.error))+' 剩余图片未提交，不会自动重发。',submitted)
+      } else if (result.error || submitted!==total) {
         this.record(task,slot,'uncertain',(result.error ? failure(new Error(result.error)) : '提交未完成。')+' 请核对钉钉，不会自动重发。',submitted)
       } else this.record(task,slot,'submitted','已提交 '+submitted+' 张图片，送达状态请在钉钉查看。',submitted)
     } catch (e) {

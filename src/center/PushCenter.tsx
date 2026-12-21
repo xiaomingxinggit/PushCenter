@@ -8,6 +8,7 @@ import { SoftwareUpdate } from './SoftwareUpdate.tsx'
 import { Settings } from './Settings.tsx'
 import { ShopBrowserPanel } from './ShopBrowserPanel.tsx'
 import { DingTalk } from './DingTalk.tsx'
+import { DingTalkProgress } from './DingTalkProgress.tsx'
 import { saveFile } from './save.ts'
 
 type NavItem = { href: string; name: string }
@@ -134,7 +135,7 @@ function ComposerOptions({ catalog, item, select, date, setDate, draft }: Compos
         {pictures && <button disabled={!ready || saving} onClick={() => output('images')}>
           <Icon name="download" />导出图片</button>}
         <button disabled={!ready || saving} onClick={() => output('text')}><Icon name="copy" />复制文本</button>
-        {template.scope && ready && <DingTalk draft={draft} onResult={text => setNotice({ date, text })} />}
+        {template.scope && ready ? <DingTalk draft={draft} onResult={text => setNotice({ date, text })} /> : <DingTalkProgress/>}
       </div>
       <small role="status">{notice?.date === date ? <>{notice.text}
         {notice.folder && <button className="plain show-folder" onClick={() => {
@@ -182,6 +183,7 @@ export function PushCenter({ catalog }: { catalog: Catalog }) {
   const browser = api?.browser
   const [sideBySide,setSideBySide]=useState(false)
   const [waiting,setWaiting]=useState(false)
+  const [assistantActive,setAssistantActive]=useState(false)
   const [width,setWidth]=useState(window.innerWidth)
   const [split,setSplit]=useState(.5)
   const business=useRef<HTMLDivElement>(null)
@@ -226,6 +228,7 @@ export function PushCenter({ catalog }: { catalog: Catalog }) {
         return
       }
       setSideBySide(false)
+      setHash('#/browser')
       window.location.hash='#/browser'
     }
     let received=false
@@ -290,7 +293,8 @@ export function PushCenter({ catalog }: { catalog: Catalog }) {
             setSplit((leftWidth+(e.key==='ArrowRight'?16:-16))/width)
           }
         }}/>}
-      {browser && (fullBrowser||docked) && <ShopBrowserPanel api={browser} docked={docked}/>}
+      {browser && (fullBrowser||docked||assistantActive) && <ShopBrowserPanel api={browser} docked={docked}
+        active={fullBrowser||docked} onAssistantActive={setAssistantActive}/>}
     </div>
   </>
   return catalog.modules.reduceRight<ReactNode>((children, { Provider, id }) =>

@@ -37,6 +37,7 @@ async function collectStudio({collection:host,syncDaily}:Host,date:string,signal
   signal.addEventListener('abort',cancel,{once:true})
   try {
     await host.finished
+    if (host.view().id===id && host.accountRestoreError) throw host.accountRestoreError
     signal.throwIfAborted()
     const current=host.view()
     if (current.id!==id) throw new Error('采集任务已更换，取消本轮定时发送。')
@@ -106,6 +107,7 @@ async function videoData(videos:VideoJobs,range:Range,period:Period,signal:Abort
   signal.addEventListener('abort',cancel,{once:true})
   try {
     await videos.finished
+    if (videos.view().id===id && videos.accountRestoreError) throw videos.accountRestoreError
     signal.throwIfAborted()
     const job=videos.view()
     if (job.id!==id || job.state!=='done') throw new Error('千川视频素材采集未完成。'+job.message)

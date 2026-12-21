@@ -8,7 +8,7 @@ export type DailySettings = {
 }
 export type DailySlot = { day:string; reportDate:string; prepareAt:number; sendAt:number }
 export type DailyRun = {
-  day:string; reportDate:string; phase:'waiting'|'preparing'|'ready'|'sending'|'submitted'|'failed'|'uncertain'|'missed'|'cancelled'
+  day:string; reportDate:string; phase:'waiting'|'preparing'|'ready'|'sending'|'submitted'|'failed'|'uncertain'|'missed'|'cancelled'|'stopped'
   submitted:number; total:number; message:string; updatedAt:number; period?:Period
 }
 export type DailyStatus = { settings:DailySettings; next:DailySlot|null; last:DailyRun|null }

@@ -10,6 +10,7 @@ import { setTimeout as delay } from 'node:timers/promises'
 import { fileURLToPath } from 'node:url'
 import assert from 'node:assert/strict'
 import pkg from '../package.json' with {type:'json'}
+import { checkAssistantDefault } from './assistant-ui.mjs'
 
 const home=await mkdtemp(join(tmpdir(),'pc-portable-'))
 const exe=join(home,'便携版 测试.exe')
@@ -56,6 +57,7 @@ try {
   assert.deepEqual(await page.evaluate(()=>window.desktopRuntime.dailyTasks()),[])
   await page.getByRole('link',{name:'内置浏览器',exact:true}).click()
   await page.getByRole('button',{name:'AI 助手',exact:true}).click()
+  await checkAssistantDefault(page)
   await page.getByRole('button',{name:'读取本页'}).waitFor()
   assert.equal((await page.evaluate(()=>window.desktopRuntime.assistant.status())).configured,false)
   console.log('免安装版重复启动后，原窗口、原生助手和定时服务正常')

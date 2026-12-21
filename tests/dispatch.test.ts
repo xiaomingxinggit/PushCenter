@@ -3,6 +3,8 @@ import { test } from 'node:test'
 import { mkdtemp, readFile, readdir, rm } from 'node:fs/promises'
 import { join } from 'node:path'
 import { tmpdir } from 'node:os'
+import { randomUUID } from 'node:crypto'
+import type { DingTalkStatus } from '../src/center/dingtalk-status.ts'
 import { shopNames } from '../src/modules/operations/model.ts'
 import { prepareAttachment, parseDelivery, savePictures, sendPictures, sendStudioGroup, studioGroupKey, registeredGroups, reportGroupKey } from '../electron/main/delivery.ts'
 import { LocalStore } from '../electron/main/local-store.ts'
@@ -24,6 +26,59 @@ const groupRequest=(html=groupHtml)=>({kind:'studio',period:'day',date:'2026-06-
   bytes:Buffer.from(html),images:[{kind:'studio',html}],group:groupTarget})
 const bytes = new TextEncoder().encode(shop)
 const input = { kind:'shop' as const, images:[images[1]], format:'html' as const, date:'2026-06-16', period:'day' as const, name: '抖店运营日报_2026-06-16.html', bytes, contact: { nickname: '小李', realName: '李测试', role: '运营主管' } }
+
+test('停止仅作用于当前批次，完成正在确认的一项后不再启动下一项，保留防重和匿名计时',async t=>{
+  const dir=await mkdtemp(join(tmpdir(),'pc-dispatch-stop-'))
+  const invalid=async()=>{throw new Error('不应调用其他任务')}
+  const contact={...input.contact,department:'示例公司-运营'}
+  const second={...contact,nickname:'小周',realName:'周测试'}
+  let started!:()=>void,resume!:()=>void
+  const ready=new Promise<void>(resolve=>{started=resolve})
+  const pending=new Promise<void>(resolve=>{resume=resolve})
+  let calls=0,notify=0,fail=false
+  const service=await createLocalService({appDir:process.cwd(),appData:dir,temp:dir,scheduleDir:dir,native:'',
+    capture:async()=>Buffer.from('模拟图片'),openFolder:invalid,onAutomation:()=>{notify++},
+    adapters:{download:invalid,contact:async()=>{
+      calls++
+      if (fail) throw ding.deliveryError('send-picture',1,['SUBMITTING'])
+      started()
+      await pending
+    }}})
+  t.after(async()=>{resume();await service.close();await rm(dir,{recursive:true,force:true,maxRetries:4})})
+  const call=(name:string,raw:unknown=null)=>service.actions.get('center:'+name)!(raw)
+  const status=()=>call('dingtalk-status') as Promise<DingTalkStatus>
+  for(const person of [contact,second]) await call('save-contact',person)
+  const packet={...input,contacts:[contact,second],formats:['shop'],batchId:randomUUID()}
+  assert.equal(await status(),null)
+  await assert.rejects(call('send-dingtalk',{...packet,contacts:[contact,contact]}))
+  assert.equal(await status(),null)
+  const run=call('send-dingtalk',packet)
+  await ready
+  const active=await status()
+  assert.deepEqual([active.source,active.id,active.state,active.current,active.total,active.submitted],
+    ['manual',packet.batchId,'running',1,2,0])
+  assert.doesNotMatch(JSON.stringify(active),/小李|李测试|示例公司|运营主管|日报/)
+  await assert.rejects(call('send-dingtalk',packet),/其他任务/)
+  assert.equal(await call('stop-dingtalk',randomUUID()),false)
+  assert.equal(await call('stop-dingtalk',active.id),true)
+  assert.equal((await status()).state,'stopping')
+  resume()
+  assert.deepEqual(await run,{submitted:1,error:'已停止本批次，剩余图片未发送。',stopped:true})
+  const stopped=await status()
+  assert.deepEqual([stopped.state,stopped.submitted,calls,notify],['stopped',1,1,1])
+  assert.equal(Object.values(stopped.timings).reduce((sum,n)=>sum+n,0),stopped.elapsedMs)
+  assert.deepEqual(await status(),stopped)
+  assert.equal(await call('stop-dingtalk',active.id),false)
+  await assert.rejects(call('send-dingtalk',packet),/重复/)
+  assert.deepEqual(await status(),stopped)
+  fail=true
+  await call('send-dingtalk',{...packet,batchId:randomUUID()})
+  assert.deepEqual([(await status()).state,calls],['uncertain',2])
+  fail=false
+  assert.deepEqual(await call('send-dingtalk',{...packet,batchId:randomUUID()}),{submitted:2})
+  assert.deepEqual([(await status()).state,calls,notify],['completed',4,3])
+  assert.deepEqual(await readdir(join(dir,'PushCenter','reports')),[])
+})
 
 test('附件生成并通过校验后才通知钉钉自动化，窗口通知失败不影响定位复制',async t=>{
   const dir=await mkdtemp(join(tmpdir(),'pc-locate-notify-'))

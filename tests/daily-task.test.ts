@@ -75,6 +75,56 @@ test('四类任务均从 10 点起，跨年、闰月和周一月初重合时按�
   assert.equal(dailySlot('2026-12-31','10:05','week').day,'2027-01-04')
 })
 
+test('停止批次保留已提交数量，重启不续发，当天不再触发且次日计划不受影响',async t=>{
+  let sent=0
+  const c=await setup(t,async()=>async()=>{
+    sent++
+    return {submitted:1,stopped:true,error:'已停止本批次。'}
+  })
+  c.db.saveContact(other)
+  c.task.save({...settings,contacts:[person,other]})
+  c.time('10:55')
+  await c.task.tick()
+  await c.restart()
+  await c.task.tick()
+  const last=c.task.view()[0].last!
+  assert.deepEqual([last.phase,last.submitted,last.total,sent],['stopped',1,2,1])
+  c.time('10:55','2026-12-19')
+  await c.task.tick()
+  assert.equal(sent,2)
+})
+
+test('定时采集即使已错过时段也必须保留千川切回失败提示',async t=>{
+  const c=await setup(t,async()=>{
+    c.time('11:15')
+    throw Object.assign(new Error('未能确认千川已切回原账户。'),{code:'QIANCHUAN_RESTORE_FAILED'})
+  })
+  c.task.save(settings)
+  c.time('10:55')
+  await c.task.tick()
+  const last=c.task.view()[0].last!
+  assert.equal(last.phase,'missed')
+  assert.match(last.message,/切回/)
+  assert.equal(last.submitted,0)
+})
+
+test('群身份核验明确失败，定时历史标记未提交且不自动重发',async t=>{
+  let visits=0
+  const c=await setup(t,async()=>async()=>{
+    visits++
+    return {submitted:0,blocked:true,error:'群身份不一致。'}
+  })
+  c.task.save(settings)
+  c.time('10:55')
+  await c.task.tick()
+  await c.restart()
+  await c.task.tick()
+  const last=c.task.view()[0].last!
+  assert.equal(last.phase,'failed')
+  assert.match(last.message,/未提交/)
+  assert.equal(visits,1)
+})
+
 test('旧任务保留原收件人，早于十点的时间按十点执行且不提前推送',async t=>{
   let sent=0
   const c=await setup(t,async()=>async()=>{sent++;return {submitted:1}})

@@ -5,6 +5,7 @@ const { setTimeout: delay } = require('node:timers/promises')
 const { stat } = require('node:fs/promises')
 const { ReportError } = require('./network.cjs')
 const { activityFor } = require('./activity.cjs')
+const { visibleChallenge } = require('./verification.cjs')
 
 const origin = 'https://compass.jinritemai.com'
 const { source, page:tradePage, scopes } = require('./trade-schema.json')
@@ -157,7 +158,7 @@ async function readShop(session, shop, range, signal, status, ready) {
   const activity=activityFor(session,signal)
   activity?.(page,'正在打开罗盘成交概览')
   const header = page.locator('#compass-shop-header .ecom-dropdown-trigger')
-  const verification = page.locator('#captcha_container:visible, iframe[src*="captcha"]:visible')
+  const verification = page.locator(visibleChallenge)
   const identityPath = '/ecomauth/loginv1/get_account_info'
   const isTrade = () => {
     const url = new URL(page.url())
@@ -166,7 +167,7 @@ async function readShop(session, shop, range, signal, status, ready) {
   async function guard() {
     signal.throwIfAborted()
     if (page.isClosed()) throw new ReportError('专用窗口已关闭。')
-    if (await verification.count()) {
+    if (session.isVerifying?.(page) || await verification.count()) {
       if (session.show) session.show(page)
       else session.keep=true
       status(session.show ? '请在内置浏览器中完成滑块验证' : '等待人工验证，请在 Chrome 完成滑块，窗口会保留')
@@ -174,7 +175,7 @@ async function readShop(session, shop, range, signal, status, ready) {
       while (clear<2) {
         await delay(500,null,{signal})
         if (page.isClosed()) throw new ReportError('验证窗口已手动关闭。')
-        clear=await verification.count() ? 0 : clear+1
+        clear=session.isVerifying?.(page) || await verification.count() ? 0 : clear+1
       }
       session.resume?.()
       status('已完成验证，正在核对店铺')

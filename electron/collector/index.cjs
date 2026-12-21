@@ -4,7 +4,7 @@ const path = require('node:path');
 const { constants } = require('node:fs');
 const { BrowserSettings, connect } = require('./connection.cjs');
 const { ReportError } = require('./network.cjs');
-const { openShops } = require('./shop.cjs');
+const { openShops, shopName } = require('./shop.cjs');
 const { collectPerformance } = require('./live.cjs');
 const { enterFromDoudian, prepareReportPage } = require('./entry.cjs');
 const { createCollectionStatus } = require('./collection-status.cjs');
@@ -27,7 +27,7 @@ function createDriver(directory) {
         },
 
         async collect(job, pending, signal, update, save) {
-            let session, shops, current;
+            let session, shops, current, last;
             const overlay = createCollectionStatus();
             function progress(message, waiting) {
                 if (signal.aborted) return;
@@ -52,8 +52,9 @@ function createDriver(directory) {
                 session = await connect(await settings.read(signal), signal);
                 await session.enter(progress);
                 overlay.attach(session.page);
-                shops = await openShops(session.page, 'performance', signal, progress);
-                for (const shop of shops.order.filter(name => pending.includes(name))) {
+                shops = await openShops(session.page, 'performance', signal, progress, undefined, { session });
+                const order = shops.order.filter(name => pending.includes(name));
+                for (const shop of order) {
                     current = shop;
                     progress('正在核对 ' + shop);
                     const identity = await withPage(() => shops.select(shop));
@@ -66,17 +67,24 @@ function createDriver(directory) {
                     signal.throwIfAborted();
                     await identity.verify(session.page);
                     signal.throwIfAborted();
-                    await save({ shop, collectedAt: new Date().toISOString(), data: result.performance });
+                    const snapshot = { shop, collectedAt: new Date().toISOString(), data: result.performance };
+                    if (shop === order.at(-1)) last = snapshot;
+                    else await save(snapshot);
                 }
             } catch (error) {
+                if (error?.code === 'QIANCHUAN_RESTORE_FAILED') throw error;
                 signal.throwIfAborted();
                 if (error instanceof ReportError) throw error;
                 throw new ReportError('采集暂停，请检查 Chrome 连接、登录状态和磁盘空间后继续。');
             } finally {
-                // 采完最后一家就释放任务标签页，避免为还原店铺发起额外导航。
-                overlay.dispose();
-                await session?.close().catch(() => {});
+                try { await shops?.restore(); }
+                finally {
+                    overlay.dispose();
+                    await session?.close().catch(() => {});
+                }
             }
+            signal.throwIfAborted();
+            if (last) await save(last);
         },
     };
 }
@@ -102,20 +110,29 @@ function createEmbeddedDriver(browser) {
                     progress('正在打开内置浏览器 ' + shop);
                     tab = await browser.open(shop, 'live', signal);
                     activity = activityFor(tab, signal);
-                    page = await enterFromDoudian(tab.page, signal, progress, { embedded: true, activity });
+                    page = await enterFromDoudian(tab.page, signal, progress, { embedded: true, activity, isVerifying: tab.isVerifying });
                     activity?.(page, '正在核对千川直播账户');
-                    await prepareReportPage(page);
-                    const shops = await openShops(page, 'performance', signal, progress, shop);
-                    const identity = await shops.select(shop);
-                    activity?.(page, '已核对千川直播账户');
-                    progress('正在采集直播业绩', false);
-                    const result = await collectPerformance({ page, shop, job, signal, progress, activity, embedded: true, ...identity });
-                    signal.throwIfAborted();
-                    activity?.(page, '正在复核千川直播账户');
-                    await identity.verify(page);
+                    await prepareReportPage(page, undefined, true);
+                    const shops = await openShops(page, 'performance', signal, progress, shop, { session: tab });
+                    const alternate = shopName(shop, 'performance') !== shop;
+                    let result;
+                    try {
+                        const identity = await shops.select(shop);
+                        activity?.(page, '已核对千川直播账户');
+                        progress('正在采集直播业绩', false);
+                        signal.throwIfAborted();
+                        result = await collectPerformance({ page, shop, job, signal, progress, activity, embedded: true, ...identity });
+                        signal.throwIfAborted();
+                        activity?.(page, '正在复核千川直播账户');
+                        await identity.verify(page);
+                    } finally {
+                        if (alternate) activity?.(page, '正在切回本店千川账户');
+                        await shops.restore();
+                    }
                     signal.throwIfAborted();
                     await save({ shop, collectedAt: new Date().toISOString(), data: result.performance });
                 } catch (error) {
+                    if (error?.code === 'QIANCHUAN_RESTORE_FAILED') throw error;
                     signal.throwIfAborted();
                     const reason = error instanceof ReportError ? error.message : '千川读取中断，请检查内置浏览器、登录和本机存储。';
                     throw new ReportError(shop + ' ' + reason);

@@ -5,6 +5,7 @@ import { clean, rangeFor, type Range } from '../../src/center/common.ts'
 import { sameVideo, type VideoJob, type VideoRequest } from '../../src/modules/video/runtime.ts'
 import type { VideoArchive } from './video-archive.ts'
 import type { CollectorConfig } from './local-service.ts'
+import { isAccountRestoreFailure } from './collection.ts'
 
 export type VideoDriver=(range:Range, signal:AbortSignal, progress:(text:string,completed:number)=>void)=>Promise<unknown>
 
@@ -13,6 +14,7 @@ export class VideoJobs {
   private collect:VideoDriver
   private job:VideoJob
   private controller?:AbortController
+  accountRestoreError?:Error
   finished=Promise.resolve()
 
   constructor(archive:VideoArchive,config:CollectorConfig) {
@@ -35,6 +37,7 @@ export class VideoJobs {
     const range=typeof date==='string' && rangeFor(date,period)
     if (!range) throw new Error('请选择已结束的报告日期和周期。')
     this.controller=new AbortController()
+    this.accountRestoreError=undefined
     this.job={id:randomUUID(),range,state:'running',message:'正在核对千川账户',completed:0,total:this.archive.targets.length}
     this.finished=this.run(range,this.controller.signal)
     return this.view()
@@ -65,7 +68,8 @@ export class VideoJobs {
     } catch (e) {
       const message=e instanceof Error ? clean(e.message) : ''
       job.state=signal.aborted?'stopped':'failed'
-      job.message=signal.aborted?'视频素材采集已停止，保留上次归档。':
+      if (isAccountRestoreFailure(e)) this.accountRestoreError=e
+      job.message=signal.aborted&&!this.accountRestoreError?'视频素材采集已停止，保留上次归档。':
         /^[\u4e00-\u9fff]/.test(message) && !/https?:|[\\/]/i.test(message) ? message : '视频素材采集失败，请检查登录及账户权限。'
     } finally {this.controller=undefined}
   }
