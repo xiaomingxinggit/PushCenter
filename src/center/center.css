@@ -52,7 +52,9 @@
 .center-actions { display: flex; flex-wrap: wrap; gap: 9px; margin: 24px 0 12px; }
 .center-actions button { flex: 1; min-height: 42px; }
 .center-options small { min-height: 20px; overflow-wrap: anywhere; }
-.center-preview { min-width: 0; overflow: hidden; }
+/* 保留 iframe 的视口和绘制层。折叠会丢失滚动位置，visibility:hidden 在切回时会闪空一帧。 */
+.center-home[inert] { position: absolute; inset: 0 0 auto; max-height: 100%; overflow: clip; opacity: 0; }
+.center-preview { grid-column: -2 / -1; min-width: 0; overflow: hidden; }
 .center-tools { padding: 13px 22px; min-height: 62px; border-bottom: 1px solid var(--line); }
 .center-tools h2 { font-size: 16px; }
 .center-canvas {

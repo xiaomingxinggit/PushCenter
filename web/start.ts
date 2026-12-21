@@ -14,7 +14,7 @@ const flag = process.argv.indexOf('--port')
 const port = flag < 0 ? dev ? 5173 : 4173 : Number(process.argv[flag + 1])
 if (!Number.isInteger(port) || port < 1024 || port > 65535) throw new Error('端口无效。')
 const appDir = resolve(import.meta.dirname, '..')
-const { appData, local, scheduleDir, downloads } = runtimePaths()
+const { appData, local, scheduleDir, legacyScheduleDir, downloads } = runtimePaths()
 const native = join(appDir, 'dist', 'native', 'ReadRoster.exe')
 
 async function openFolder(path: string) {
@@ -30,7 +30,7 @@ const {renderDaily} = await import(new URL('../dist/report/daily-preview.js',imp
 if (typeof renderDaily !== 'function') throw new Error('定时日报渲染组件加载失败，请重新构建 Web 服务。')
 const service = await createLocalService({
   renderDaily,
-  appDir, appData, local, scheduleDir, native, temp: tmpdir(), openFolder, capture: renderWebPicture,
+  appDir, appData, local, scheduleDir, legacyScheduleDir, native, temp: tmpdir(), openFolder, capture: renderWebPicture,
 })
 const exportsByFolder = new Map<string, string>()
 let exporting = false
@@ -42,7 +42,7 @@ service.actions.set('center:save-pictures', async input => {
     const stamp = new Date(Date.now() + 8 * 3600000).toISOString().slice(0,19).replace(/[T:]/g,'-')
     const dir = await mkdtemp(join(downloads, stamp + '-'))
     try {
-      const files = await savePictures(dir, scheduleDir, input, renderWebPicture,service.videoOriginal)
+      const files = await savePictures(dir, service.scheduleLocation.directory, input, renderWebPicture,service.videoOriginal)
       const folder = dir.slice(downloads.length + 1)
       exportsByFolder.set(folder, dir)
       return files.map(file => folder + '/' + file)

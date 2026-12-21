@@ -8,7 +8,7 @@ import { createServer } from 'vite'
 import { createLocalService, type LocalConfig } from '../electron/main/local-service.ts'
 import { parsePreview } from '../electron/main/delivery.ts'
 import { periodRange, periods, titles } from '../src/center/common.ts'
-import { videoBatch } from './video-fixture.ts'
+import { legacyVideoBatch, videoBatch } from './video-fixture.ts'
 
 const invalid=async()=>{throw new Error('不应调用其他数据源或真实联系人')}
 const group={name:'视频测试群',organization:'示例企业',members:23,confidential:false}
@@ -32,6 +32,7 @@ test('视频组日周月报渲染与手动预览一致，账户各自排名且�
     const range=periodRange(date,period)
     const batch=videoBatch(range)
     batch.accounts[2].materials=[]
+    batch.accounts[1].liveMaterials=[]
     batch.accounts[0].materials[0].title='测试\u00b7视频 <新品> & 鞋'
     const report=renderDaily({kind:'video',date,period,batch})
     const preview=videoDocument(batch,period)
@@ -40,22 +41,34 @@ test('视频组日周月报渲染与手动预览一致，账户各自排名且�
     assert.equal(report.name,'视频组'+titles[period]+'_'+range.start+'.html')
     assert.equal(preview.html,html)
     assert.match(html,/推商品卡/)
+    assert.match(html,/推直播间/)
     assert.match(html,/TOP\s?5/)
     assert.match(html,/测试 视频 &lt;新品&gt; &amp; 鞋/)
     assert.equal(html.match(/class="video-account"/g)?.length,4)
-    assert.equal(html.match(/data-material="/g)?.length,15)
-    assert.match(html,/本期无消耗/)
+    assert.equal(html.match(/data-material="/g)?.length,30)
+    assert.equal(html.match(/本期无消耗/g)?.length,2)
+    assert.equal(html.match(/data-goal="product">/g)?.length,4)
+    assert.equal(html.match(/data-goal="live">/g)?.length,4)
     assert.match(html,/1,200\.34/)
-    for (const {name,materials} of batch.accounts) {
+    assert.match(html,/856\.42/)
+    for (const {name,materials,liveMaterials} of batch.accounts) {
       assert.ok(html.includes('<h2>'+name+'</h2>'))
       assert.ok(preview.text.includes(name))
-      for (const row of materials) assert.ok(preview.text.includes(row.materialId))
+      const account=preview.text.split('【'+name+'】')[1].split('【')[0]
+      const [product,live]=account.split('推直播间 TOP5')
+      assert.match(product,/推商品卡 TOP5/)
+      for (const row of materials) assert.ok(product.includes(row.materialId))
+      for (const row of liveMaterials) assert.ok(live.includes(row.materialId))
+      assert.equal(product.includes('本期无消耗'),!materials.length)
+      assert.equal(live.includes('本期无消耗'),!liveMaterials.length)
     }
     assert.ok(preview.text.includes('测试 视频 <新品> & 鞋'))
-    assert.doesNotMatch(html+preview.text,/抖店运营|罗盘|直播间|成交|主播|\u00b7|NaN|undefined/)
+    assert.doesNotMatch(html+preview.text,/抖店运营|罗盘|直播间业绩|成交|主播|\u00b7|NaN|undefined/)
     const corrupt=(value:string)=>({...report,images:[{kind:'video',html:value}],bytes:Buffer.from(value)})
     for (const bad of [
-      html.replace('qianchuan_product_video','trade_shop_trade_overview'),
+      html.replace('qianchuan_product_live_video','trade_shop_trade_overview'),
+      html.replace('856.42','8,900.34'),
+      html.replace('data-goal="live">','data-goal="product">'),
       html.replace('data-material="9876543210000000000"',''),
       html.replace('data-account="801"','data-account="800"'),
       html.replace(/<section class="video-account"[\s\S]*?<\/section>/,''),
@@ -69,7 +82,23 @@ test('视频组日周月报渲染与手动预览一致，账户各自排名且�
     assert.throws(()=>parsePreview(report,()=>undefined),/归档|报告/)
     assert.throws(()=>renderDaily({kind:'video',date,period,batch:{...batch,accounts:batch.accounts.slice(1)}}),/账户/)
     assert.throws(()=>renderDaily({kind:'video',date,period,batch:{...batch,start:'2026-04-01'}}),/日期|周期/)
+    assert.throws(()=>renderDaily({kind:'video',date,period,batch:legacyVideoBatch(range)}),/推直播间/)
+    assert.throws(()=>videoDocument(legacyVideoBatch(range),period),/推直播间/)
   }
+})
+
+test('同一视频商品卡消耗 300 元、直播间消耗 500 元，两榜均从第一名开始且不合计',async t=>{
+  const dir=await mkdtemp(join(tmpdir(),'pc-video-independent-'))
+  t.after(()=>rm(dir,{recursive:true,force:true,maxRetries:5}))
+  const {videoDocument}=await templates(dir)
+  const batch=videoBatch(periodRange(date,'day'))
+  const item={materialId:'998877',title:'同一条视频'}
+  batch.accounts[0].materials=[{...item,spendFen:30000}]
+  batch.accounts[0].liveMaterials=[{...item,spendFen:50000}]
+  const {html,text}=videoDocument(batch,'day')
+  assert.equal(html.match(/data-material="998877"/g)?.length,2)
+  assert.match(text,/推商品卡 TOP5\n1\. 同一条视频  ID 998877  消耗 300\.00 元\s+推直播间 TOP5\n1\. 同一条视频  ID 998877  消耗 500\.00 元/)
+  assert.doesNotMatch(html+text,/800\.00/)
 })
 
 test('素材标题中的网址和等号只作原文显示，仍拒绝作为链接或脚本提交',async t=>{
@@ -121,6 +150,10 @@ test('视频组定时任务查询三段完整周期，同期复用，群聊与�
   assert.equal(sent.length,0)
   for (const {last} of daily.view()) assert.equal(last?.phase,'ready',last?.message)
   assert.equal(images.length,3)
+  for (const html of images) {
+    assert.equal(html.match(/data-goal="product">/g)?.length,4)
+    assert.equal(html.match(/data-goal="live">/g)?.length,4)
+  }
   now+=5*60_000
   await daily.tick()
   assert.deepEqual(sent,['视频组-日报.png','视频组-周报.png','视频组-月报.png'])

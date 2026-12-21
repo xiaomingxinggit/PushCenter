@@ -106,7 +106,7 @@ export function Sources({ data, range, close, future }: { data: Data; range: Ran
   return <Dialog title="数据来源" close={close}>
     {data.api && <div className="source-title">
       <h3>排班原件</h3>
-      <button className="plain" disabled={!!data.busy} onClick={data.folder}><Icon name="folder" />桌面文件夹</button>
+      <button className="plain" disabled={!!data.busy} onClick={data.folder}><Icon name="folder" />打开排班文件夹</button>
     </div>}
     <FilePicker data={data} />
     {data.sheets.length > 1 && <label className="source-action">排班工作表

@@ -12,7 +12,7 @@ const hints = {
   studio: '刷新钉钉排班并采集三店千川数据',
   shop: '使用三家店各自的登录信息采集抖店数据',
   douyin: '与运营汇总共享三店自然日数据',
-  video: '按千川账户采集推商品卡视频素材消耗 TOP5',
+  video: '按千川账户分别采集推商品卡和推直播间视频素材消耗 TOP5',
 }
 
 export function CollectionActions({ scope, date, period }: CollectionProps) {

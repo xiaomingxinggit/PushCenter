@@ -15,6 +15,7 @@ import { VideoJobs, type VideoDriver } from './video-jobs.ts'
 import { DailyTask } from './daily-task.ts'
 import { prepareDaily } from './daily-prepare.ts'
 import { installProfile, loadProfile, type Profile } from './profile.ts'
+import { openScheduleLocation } from './schedule-location.ts'
 import type { ShopBrowser } from './browser/shops.ts'
 import type { renderDaily } from '../../src/modules/daily-preview.ts'
 
@@ -36,6 +37,7 @@ export type LocalConfig = {
   appData: string
   local?: string
   scheduleDir: string
+  legacyScheduleDir?: string
   native: string
   temp: string
   openFolder: (path: string) => Promise<void>
@@ -69,10 +71,14 @@ export async function createLocalService(config: LocalConfig) {
   } }
   const actions = new Map<string, Action>()
   let updating=false
+  let changingSchedule:Promise<void>|undefined
   const register = (scope: string): RegisterAction => (name, action, fallback) => {
     actions.set(scope + ':' + name, async (arg, notify) => {
       if (activity.closing) throw new Error('本机服务正在退出。')
       if (updating) throw new Error('正在准备更新，请稍后重试。')
+      if (changingSchedule && scope==='roi' && ['sync','resume','collect','folder'].includes(name)) {
+        throw new Error('正在更改排班目录，请稍后重试。')
+      }
       try { return await action(arg, notify) }
       catch (error) {
         if (fallback && !(error instanceof Error && /[\u4e00-\u9fff]/.test(error.message))) throw new Error(fallback)
@@ -87,7 +93,10 @@ export async function createLocalService(config: LocalConfig) {
     async function onAutomation(kind:AutomationKind) {
       try { await config.onAutomation?.(kind) } catch { /* 保持任务执行 */ }
     }
-    const collectors={...config,onAutomation,browser:config.createBrowser?.(profile?.shops ?? [])}
+    const schedule=await openScheduleLocation(join(config.local ?? config.appData,'PushCenter'),
+      config.scheduleDir,config.legacyScheduleDir)
+    const collectors={...config,onAutomation,browser:config.createBrowser?.(profile?.shops ?? []),
+      get scheduleDir(){return schedule.value.directory}}
     const operations = registerOperations(register('operations'), collectors, db, activity)
     const videos=new VideoJobs(db.video,collectors)
     const videoOriginal=(range:Range,period:Period)=>{
@@ -190,7 +199,7 @@ export async function createLocalService(config: LocalConfig) {
       const renderer = {capture:config.capture, renderDaily:config.renderDaily,videoOriginal}
       const prepare = prepareDaily(renderer,db,{collection:host,syncDaily},operations,videos,send)
       const busy = (kind:Picture,sending:boolean,date:string,period:Period) => {
-        if (updating) return true
+        if (updating || (changingSchedule && kind==='studio')) return true
         if (sending) return activity.locating || !!activity.sync
         if (kind==='video') return (videos.busy || usingHost()) && !videos.usable(periodRange(date,period))
         const occupied=kind==='studio' ?
@@ -216,6 +225,16 @@ export async function createLocalService(config: LocalConfig) {
       daily=task
     }
 
+    // 只有主进程可传入由系统对话框选定的目录。网页接口不能指定本机路径。
+    async function changeScheduleDir(target:string|null, confirmExisting:()=>Promise<boolean>) {
+      if (activity.closing || updating || changingSchedule || usingHost() || host.view().state==='paused' || daily?.busyForUpdate) {
+        throw new Error('请在排班同步、主播采集或定时任务结束后更改目录。')
+      }
+      changingSchedule=schedule.change(target,confirmExisting)
+      try { await changingSchedule; return schedule.value }
+      finally { changingSchedule=undefined }
+    }
+
     async function close() {
       if (activity.closing) return
       activity.closing = true
@@ -225,20 +244,20 @@ export async function createLocalService(config: LocalConfig) {
       const materials=videos.view()
       if (materials.state==='running') videos.stop(materials.id)
       host.interrupt()
-      await Promise.allSettled([activity.sync?.finished, operations.settled(), videos.finished, host.finished, dispatch, dailyFinished])
+      await Promise.allSettled([activity.sync?.finished, operations.settled(), videos.finished, host.finished, dispatch, dailyFinished, changingSchedule])
       db.close()
       unlock()
     }
     // 最后确认和助手握手之间不允许新采集或提交，失败后恢复服务。
     function reserveUpdate() {
-      if (activity.closing || updating || activity.locating || activity.sync || daily?.busyForUpdate ||
+      if (activity.closing || updating || changingSchedule || activity.locating || activity.sync || daily?.busyForUpdate ||
           inProgress(operations.view()) || videos.busy || usingHost()) {
         throw new Error('正在处理排班、采集或推送，请在任务结束后重试更新。')
       }
       updating=true
       return ()=>{updating=false}
     }
-    return { actions, close, daily, reserveUpdate, videoOriginal }
+    return { actions, close, daily, reserveUpdate, videoOriginal, changeScheduleDir, get scheduleLocation(){return schedule.value} }
   } catch (error) {
     db.close()
     unlock()

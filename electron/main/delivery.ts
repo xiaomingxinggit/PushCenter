@@ -172,7 +172,7 @@ export async function sendStudioGroup(root:string, raw:unknown, saved:StudioGrou
 }
 
 export async function savePictures(directory: string, schedule: string, raw: unknown, capture: Capture, original?:VideoOriginal) {
-  if (resolve(directory).toLowerCase() === resolve(schedule).toLowerCase()) throw new Error('桌面 pushcenter 仅存放排班表。')
+  if (resolve(directory).toLowerCase() === resolve(schedule).toLowerCase()) throw new Error('排班文件夹仅存放排班表，请选择其他图片目录。')
   const {name, images} = parsePreview(raw,original)
   const written: string[] = []
   try {

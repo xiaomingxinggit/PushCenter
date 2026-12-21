@@ -122,7 +122,9 @@ export async function checkLocalWeb(browser, book, batch) {
     await frame.locator('.pc-people').first().waitFor()
     assert.equal(await frame.locator('.op-store').count(),0)
     assert.match(await frame.locator('.pc-people').first().textContent(),/小林/)
-    assert.equal(await page.evaluate(() => document.documentElement.scrollWidth),440)
+    assert.equal(await page.evaluate(() => innerWidth),440)
+    assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= document.documentElement.clientWidth),
+      '可见滚动条不应挤出横向滚动')
     await button('钉钉推送').click()
     await button('新增联系人').click()
     const png=await page.locator('.target-drop').screenshot()
@@ -397,10 +399,12 @@ export async function checkLocalWeb(browser, book, batch) {
     const count=calls.length
     await mainNav.getByRole('link',{name:'推送中心'}).click()
     await page.getByLabel('推送模板').selectOption('video/video-day')
+    assert.match(await page.locator('#collect-info').innerText(),/按千川账户.*推商品卡.*推直播间.*TOP5/)
     await button('启动采集').click()
     const video=page.frameLocator('iframe[title="推送预览"]').locator('#video-page')
     await video.waitFor()
-    assert.equal(await video.locator('[data-material]').count(),20)
+    assert.equal(await video.locator('[data-goal="product"] [data-material]').count(),20)
+    assert.equal(await video.locator('[data-goal="live"] [data-material]').count(),20)
     assert.deepEqual(videoRequests,[{start:date,end:date}])
     for (const width of [320,390,420,441,520,601,660,740,980,1200]) {
       await page.setViewportSize({width,height:780})

@@ -1,9 +1,10 @@
 {
-  "source": "qianchuan_product_video",
+  "source": "qianchuan_product_live_video",
+  "legacySource": "qianchuan_product_video",
   "dataset": "roi2_video_material_analysis",
   "request": "roi2_material_list",
   "page": "/dataV3/roi2-material-analysis",
-  "goal": "1",
+  "goals": { "product": "1", "live": "2" },
   "type": "3",
   "metric": "stat_cost_for_roi2",
   "limit": 5

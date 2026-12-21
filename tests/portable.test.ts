@@ -96,6 +96,14 @@ test('桌面选择迁移文件时校验内容，不导入凭据、启用状态�
   assert.deepEqual(await loadProfile(target),profile)
 })
 
+test('排班默认保存在本机数据目录，独立环境不会从个人桌面导入排班',()=>{
+  const base=join(tmpdir(),'本机排班')
+  const paths=runtimePaths({LOCALAPPDATA:base})
+  assert.equal(paths.scheduleDir,join(base,'PushCenter','schedule'))
+  assert.ok(paths.legacyScheduleDir?.endsWith(join('Desktop','pushcenter')))
+  assert.equal(runtimePaths({PUSHCENTER_HOME:base}).legacyScheduleDir,undefined)
+})
+
 test('独立数据根目录支持中文、空格和跨盘符，不依赖安装位置',()=>{
   const base=join(tmpdir(),'便携测试 外置盘')
   const paths=runtimePaths({PUSHCENTER_HOME:base})

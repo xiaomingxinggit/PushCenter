@@ -61,7 +61,7 @@ export class VideoJobs {
       })
       signal.throwIfAborted()
       this.archive.save(result,range)
-      Object.assign(job,{state:'done',completed:job.total,message:'已更新各千川账户的推商品卡素材排名。'})
+      Object.assign(job,{state:'done',completed:job.total,message:'已更新各千川账户的推商品卡和推直播间素材排名。'})
     } catch (e) {
       const message=e instanceof Error ? clean(e.message) : ''
       job.state=signal.aborted?'stopped':'failed'

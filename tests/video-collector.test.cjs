@@ -1,6 +1,6 @@
 const { test } = require('node:test')
 const assert = require('node:assert/strict')
-const { isProductList, topMaterials, checkIdentity } = require('../electron/collector/video-materials.cjs')
+const { isMaterialList, topMaterials, checkIdentity } = require('../electron/collector/video-materials.cjs')
 const { loginChoice, openShops } = require('../electron/collector/shop.cjs')
 const { origin, paths } = require('../electron/collector/network.cjs')
 
@@ -25,16 +25,59 @@ const row = (id,spend,title='素材 '+id)=>({
 })
 const response = (rows,total=rows.length,more={})=>({status:200,response:{status_code:0,data:{
   StatsData:{TotalCount:String(total),Rows:rows,...more}}}})
-const run = (replay,signal=new AbortController().signal)=>topMaterials(template(replay),range,signal,async()=>{},()=>{})
+const run = (replay,signal=new AbortController().signal)=>topMaterials(template(replay),'1',range,signal,async()=>{},()=>{})
 
-test('只接受当前账户的推商品卡视频素材列表，排除直播间、汇总、混合筛选和跨账户请求',()=>{
-  assert.equal(isProductList(template()),true)
+function rank(goal,rows,meta={}) {
+  const record=template(async query=>{
+    assert.deepEqual(query.Filters.Conditions[1].Values,[goal])
+    assert.deepEqual(query.OrderBy,[{Field:metric,Type:2}])
+    return response(rows,rows.length,meta)
+  })
+  record.body.Filters.Conditions[1].Values=[goal]
+  return topMaterials(record,goal,range,new AbortController().signal,async()=>{},()=>{})
+}
+
+test('同一账户、相同素材在两个推广目标下独立排名，不累加、不互相挤占名额',async()=>{
+  const product=await rank('1',[row('21',300),row('22',400)])
+  const live=await rank('2',[row('21',500),row('22',1),row('23',0),row('24',200),
+    row('21',500),row('25',100),row('26',80),row('27',70)])
+  assert.deepEqual(product.map(m=>[m.materialId,m.spendFen]),[['22',40000],['21',30000]])
+  assert.deepEqual(live.map(m=>[m.materialId,m.spendFen]),[['21',50000],['24',20000],['25',10000],['26',8000],['27',7000]])
+  assert.deepEqual(await rank('2',[]),[])
+})
+
+test('推直播间目标须与请求、分页元数据和素材行一致，混合目标或跨榜响应不可入榜',async()=>{
+  const item=row('22',80)
+  item.Dimensions.marketing_goal={Value:2}
+  const filters=template().body.Filters
+  filters.Conditions[1].Values=['2']
+  assert.equal((await rank('2',[item],{Filters:filters}))[0].spendFen,8000)
+  await assert.rejects(rank('1',[item]),/推广类型/)
+  await assert.rejects(rank('2',[],{marketing_goal:1}),/范围/)
+  await assert.rejects(rank('2',[item],{material_type:'1'}),/范围/)
+  await assert.rejects(rank('2',[item],{Filters:template().body.Filters}),/范围/)
+  filters.Conditions[1].Values=['1','2']
+  await assert.rejects(rank('2',[item],{Filters:filters}),/范围/)
+  item.Dimensions.marketing_goal.Value=1
+  await assert.rejects(rank('2',[item]),/推广类型/)
+  await assert.rejects(rank('3',[]),/推广目标|列表/)
+})
+
+test('两榜只接受当前账户和各自目标的视频素材列表，排除汇总、混合筛选和跨账户请求',()=>{
+  assert.equal(isMaterialList(template(),'1'),true)
+  assert.equal(isMaterialList(template(),'2'),false)
+  const live=template()
+  live.body.Filters.Conditions[1].Values=['2']
+  assert.equal(isMaterialList(live,'2'),true)
+  assert.equal(isMaterialList(live,'1'),false)
   for (const change of [
     t=>{t.body.Filters.Conditions[0].Values=['1']},
     t=>{t.body.Filters.Conditions[1].Values=['2']},
     t=>{t.body.Filters.Conditions[1].Values=[1,2]},
     t=>{t.body.Filters.Conditions.push(t.body.Filters.Conditions[0])},
     t=>{t.body.Filters.Conditions[2].Values=['999']},
+    t=>{t.body.marketing_goal='2'},
+    t=>{t.body.material_type=1},
     t=>{t.body.DataSetKey='roi2_live_analysis'},
     t=>{delete t.body.StartTime},
     t=>{t.body.EndTime='2025-03-09 23:59:59'},
@@ -50,7 +93,7 @@ test('只接受当前账户的推商品卡视频素材列表，排除直播间�
   ]) {
     const record=template()
     change(record)
-    assert.equal(isProductList(record),false,String(change))
+    assert.equal(isMaterialList(record,'1'),false,String(change))
   }
 })
 
@@ -61,7 +104,7 @@ test('完整账户排名不继承页面残留的素材名、商品或消耗筛�
   let query
   const record=template(async body=>{query=body;return response([row('82',1)])})
   record.body.Filters.Conditions.push(...selected)
-  await topMaterials(record,range,new AbortController().signal,async()=>{},()=>{})
+  await topMaterials(record,'1',range,new AbortController().signal,async()=>{},()=>{})
   assert.deepEqual(query.Filters,original.body.Filters)
   assert.deepEqual(record.body.Filters.Conditions.slice(3),selected)
 })
@@ -101,7 +144,7 @@ test('动态创意素材集合计入分页但不参与单条视频排名，保�
     return response(Offset?[row('400',110)]:first,101,{Offset})
   })
   record.body.Filters.Conditions.push(mode)
-  const result=await topMaterials(record,range,new AbortController().signal,async()=>{},()=>{})
+  const result=await topMaterials(record,'1',range,new AbortController().signal,async()=>{},()=>{})
   assert.deepEqual(offsets,[0,100])
   assert.deepEqual(result.map(v=>v.materialId),['400','300','301','302','303'])
   group.Dimensions.material_name_v2.Value='测试动态创意素材集合'

@@ -105,14 +105,20 @@ async function collectors(hub,reveal,shell) {
   const {createVideoCollector}=require('./electron/collector/video.cjs')
   const targets=shops.flatMap(({name:shop,compassId:shopId,liveName})=>
     [...new Set([shop,liveName])].map(name=>({shop,shopId,name})))
-  options.video={queries:[],entries:[],stores:shops,compact:true}
+  options.video={queries:[],entries:[],stores:shops,compact:true,slowLive:'703'}
   const videos=createVideoCollector(dir,observed,targets)
   const product=await videos(range,AbortSignal.timeout(32000),update)
   assert.deepEqual(product.accounts.map(a=>[a.name,a.accountId,a.materials.length,a.materials[0].spendFen]),
     [['甲店','701',5,70100],['乙店','902',5,90200],['乙店-6','702',5,70200],['丙店','703',5,70300]])
-  assert.ok(options.video.queries.every(({body})=>body.Filters.Conditions[1].Values[0]==='1'))
+  assert.deepEqual(product.accounts.map(a=>a.liveMaterials?.map(m=>m.materialId)),
+    Array.from({length:4},()=>['206','205','204','203','202']))
+  assert.deepEqual(product.accounts.map(a=>a.liveMaterials[0].spendFen),[70700,90800,70800,70900])
   const replayed=options.video.queries.filter(({body})=>body.OrderBy)
-  assert.equal(replayed.length,4)
+  assert.equal(options.video.switchedAfterLive,true,'先等默认直播榜加载完成，再切换到商品卡')
+  assert.equal(replayed.length,8)
+  for (const id of ['701','702','703','902']) {
+    assert.deepEqual(replayed.filter(q=>q.id===id).map(q=>q.body.Filters.Conditions[1].Values[0]).sort(),['1','2'])
+  }
   assert.deepEqual(options.video.entries,[shops[0].name],'视频组应只通过一家店进入千川')
   assert.ok(replayed.every(q=>q.session===shops[0].name),'所有账户应在同一个千川会话完成')
   assert.ok(replayed.every(({body})=>body.StartTime===range.start+' 00:00:00' &&
@@ -135,6 +141,11 @@ async function collectors(hub,reveal,shell) {
   assert.deepEqual(hub.state().tabs.map(t=>t.id),[manualId])
   assert.equal(manual.getURL(),manualUrl)
   assert.equal(manual.debugger.isAttached(),false)
+  delete options.video.wrong
+  options.video.liveFailure='702'
+  await assert.rejects(fromExisting(range,AbortSignal.timeout(12000),update),/推直播间/)
+  assert.deepEqual(hub.state().tabs.map(t=>t.id),[manualId])
+  assert.equal(manual.getURL(),manualUrl)
   const closed=new Promise(resolve=>manual.once('destroyed',resolve))
   hub.command({type:'close',id:manualId})
   await closed

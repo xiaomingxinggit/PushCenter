@@ -5,7 +5,8 @@ import { clean, periodRange, periods, todayShanghai, validDay, type Range } from
 export const videoSource=schema.source
 export const videoLimit=schema.limit
 export type Material={materialId:string; title:string; spendFen:number}
-export type VideoAccount={shop:string; name:string; accountId:string; materials:Material[]}
+// 旧版归档只含商品卡。缺少直播榜与已采集但无消耗的空榜必须区分。
+export type VideoAccount={shop:string; name:string; accountId:string; materials:Material[]; liveMaterials?:Material[]}
 export type VideoBatch=Range & {source:string; collectedAt:string; accounts:VideoAccount[]}
 
 export function videoTargets(shops=example.shops) {
@@ -14,7 +15,7 @@ export function videoTargets(shops=example.shops) {
 }
 export type VideoTarget=ReturnType<typeof videoTargets>[number]
 
-function parseMaterials(rows:Material[]) {
+function parseMaterials(rows:Material[]|undefined) {
   const invalid=new Error('素材榜单缺失、重复或消耗排序不符，请重新采集。')
   if (!Array.isArray(rows) || rows.length>videoLimit) throw invalid
   const ids=new Set<string>()
@@ -32,9 +33,9 @@ function parseMaterials(rows:Material[]) {
   })
 }
 
-export function parseVideoBatch(raw:unknown,expected?:Range,targets=videoTargets()):VideoBatch {
+export function parseVideoArchive(raw:unknown,expected?:Range,targets=videoTargets()):VideoBatch {
   const {source,start,end,collectedAt,accounts}=(raw??{}) as VideoBatch
-  if (source!==videoSource) throw new Error('仅支持千川推商品卡视频素材归档。')
+  if (source!==videoSource && source!==schema.legacySource) throw new Error('仅支持千川视频素材归档。')
   if (typeof start!=='string' || typeof end!=='string' || !validDay(start) || !validDay(end) ||
       !periods.some(period=>{
         const range=periodRange(start,period)
@@ -51,6 +52,14 @@ export function parseVideoBatch(raw:unknown,expected?:Range,targets=videoTargets
     if (!account || typeof account.accountId!=='string' || !/^\d{1,32}$/.test(account.accountId) ||
         ids.has(account.accountId)) throw invalid
     ids.add(account.accountId)
-    return {shop,name,accountId:account.accountId,materials:parseMaterials(account.materials)}
+    const result:VideoAccount={shop,name,accountId:account.accountId,materials:parseMaterials(account.materials)}
+    if (source===videoSource) result.liveMaterials=parseMaterials(account.liveMaterials)
+    return result
   })}
+}
+
+export function parseVideoBatch(raw:unknown,expected?:Range,targets=videoTargets()):VideoBatch {
+  const batch=parseVideoArchive(raw,expected,targets)
+  if (batch.source!==videoSource) throw new Error('旧版归档缺少推直播间榜单，请重新采集。')
+  return batch
 }

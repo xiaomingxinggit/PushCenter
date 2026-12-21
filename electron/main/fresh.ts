@@ -55,7 +55,7 @@ export async function syncSchedule(dir: string, download: Download, polling = { 
     }
     if (!fresh) {
       if (lastError instanceof Error && !(lastError as NodeJS.ErrnoException).code) throw lastError
-      throw new Error('未取得本次下载的文件，桌面副本未更新。')
+      throw new Error('未取得本次下载的文件，本地排班表未更新。')
     }
 
     // 不扫描应用缓存。仅接受本次唯一下载路径，解析成功后再替换，打开中的旧表也不会被截断。
@@ -63,18 +63,18 @@ export async function syncSchedule(dir: string, download: Download, polling = { 
     const latestMonth = (file: Awaited<ReturnType<typeof readComplete>>) =>
       file.shifts.reduce((max, s) => s.date > max ? s.date : max, '').slice(0, 7)
     if (previous && latestMonth(fresh) < latestMonth(previous)) {
-      throw new Error('新下载的排班月份早于桌面副本，已阻止旧缓存覆盖。')
+      throw new Error('新下载的排班月份早于本地排班表，已阻止旧缓存覆盖。')
     }
     if (previous && latestMonth(previous) === latestMonth(fresh) && previous.modifiedAt !== null &&
       fresh.modifiedAt !== null && fresh.modifiedAt < previous.modifiedAt) {
-      throw new Error('排班表的工作簿修改时间早于桌面副本，已阻止旧缓存覆盖。请核对钉钉文档后重试。')
+      throw new Error('排班表的工作簿修改时间早于本地副本，已阻止旧缓存覆盖。请核对钉钉文档后重试。')
     }
     const sameContent = previous?.bytes.equals(fresh.bytes) ?? false
-    // 钉钉可能迟于超时才写入。桌面只接收通过校验的字节，即使临时目录和桌面位于不同磁盘。
+    // 钉钉可能迟于超时才写入。先在目标目录写入校验过的内容，确保跨盘同步也能原子替换。
     await writeFile(ready, fresh.bytes, { flag: 'wx', mode: 0o600 })
     const downloadedAt = (await lstat(ready)).mtime.toISOString()
     await rename(ready, destination).catch(() => {
-      throw new Error('无法更新桌面排班表，请关闭占用这份文件的 Excel 后重试。')
+      throw new Error('无法更新本地排班表，请检查目录权限并关闭占用这份文件的 Excel 后重试。')
     })
     return { shifts: fresh.shifts, ...(fresh.restDays.length ? {restDays:fresh.restDays} : {}),
       bytes: new Uint8Array(fresh.bytes), downloadedAt, sameContent }

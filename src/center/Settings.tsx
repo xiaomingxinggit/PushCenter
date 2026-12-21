@@ -7,7 +7,8 @@ import { ProfileTransfer } from './ShopBrowserPanel.tsx'
 import { SoftwareUpdate } from './SoftwareUpdate.tsx'
 import { clean } from './common.ts'
 import { shopLabels } from './shops.ts'
-import { defaultPreferences, type Preferences, type PreferencesRuntime } from './preferences.ts'
+import { defaultPreferences, type Preferences, type PreferencesRuntime, type ScheduleLocation } from './preferences.ts'
+import { useHostData } from '../modules/host-performance/session.tsx'
 import type { AssistantRuntime, AssistantStatus } from './assistant.ts'
 import './settings.css'
 
@@ -33,15 +34,42 @@ function AssistantKey({api}:{api:AssistantRuntime}) {
     </div>
 }
 
-function FolderButton() {
+function ScheduleFolder({api}:{api:PreferencesRuntime}) {
+  const data=useHostData()
+  const [location,setLocation]=useState<ScheduleLocation>()
+  const [busy,setBusy]=useState(false)
   const [error,setError]=useState('')
-  return <>
-    <button type="button" onClick={()=>{
-      setError('')
-      void window.desktopRuntime?.modules.hostPerformance.openFolder().catch(e=>setError(message(e)))
-    }}><Icon name="folder"/>打开排班文件夹</button>
-    {error && <p role="alert">{error}</p>}
-  </>
+  useEffect(()=>{
+    let active=true
+    void api.scheduleFolder().then(value=>{if(active)setLocation(value)},e=>{if(active)setError(message(e))})
+    return ()=>{active=false}
+  },[api])
+
+  async function run(action:'open'|'choose'|'reset') {
+    setBusy(true)
+    setError('')
+    try {
+      if (action==='open') return await data.api!.openFolder()
+      const next=await api.scheduleFolder(action)
+      setLocation(next)
+      if (next.directory!==location?.directory && !data.roster.manual && !await data.resetFile()) {
+        setError('目录已更改，未能刷新排班表。请检查文件后重新同步。')
+      }
+    } catch(e) {setError(message(e))}
+    finally {setBusy(false)}
+  }
+  const locked=busy || !!data.busy || data.pending
+  return <div className="pref-roster" aria-busy={busy}>
+    <output aria-label="当前排班目录">{location?clean(location.directory):'正在读取排班目录…'}</output>
+    <div>
+      <button type="button" disabled={busy} onClick={()=>void run('open')}><Icon name="folder"/>打开排班文件夹</button>
+      <button type="button" disabled={locked} onClick={()=>void run('choose')}>更改目录</button>
+      <button type="button" className="plain" disabled={locked || (location?.isDefault && !location.warning)}
+        onClick={()=>void run('reset')}>恢复默认目录</button>
+    </div>
+    {data.pending && <p>请在主播采集结束后更改目录。</p>}
+    {(error || location?.warning) && <p role="alert">{error || location?.warning}</p>}
+  </div>
 }
 
 export function Settings({api}:{api:PreferencesRuntime}) {
@@ -113,7 +141,8 @@ export function Settings({api}:{api:PreferencesRuntime}) {
         detail:'迁移店铺和收件人资料。登录状态、历史报表和密钥保留在原电脑。',
         control:shopError?<span role="alert">{shopError}</span>:configured===undefined?<small>正在读取配置…</small>:
           desktop.browser && <ProfileTransfer api={desktop.browser} configured={configured} compact/>},
-      {title:'排班文件',keywords:'桌面 数据位置 Excel 下载',detail:'查看从钉钉同步的最新排班表。',control:<FolderButton/>}
+      {title:'排班表下载目录',keywords:'桌面 文件夹 数据位置 Excel 钉钉 保存 路径',
+        detail:'手动同步和定时采集共用此目录。更改时会复制当前排班表，保留原件。',below:<ScheduleFolder api={api}/>}
     ]},
     {title:'钉钉收件人',icon:'users',rows:[
       {title:'常用联系人和群聊',keywords:'部门 企业 群资料 名单 新增 截图识别',

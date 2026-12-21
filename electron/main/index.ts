@@ -127,9 +127,29 @@ async function registerHandlers() {
     queued=undefined
     if (pending) automationStarted(pending)
   })
-  const scheduleDir = process.env.PUSHCENTER_HOME ? paths.scheduleDir : join(app.getPath('desktop'), 'pushcenter')
+  prefs('schedule-folder',async(window,action)=>{
+    if (!service) throw new Error('请等待本机服务启动。')
+    if (action===undefined) return service.scheduleLocation
+    let target:string|null=null
+    if (action==='choose') {
+      const result=await dialog.showOpenDialog(window,{
+        title:'选择排班表下载目录', defaultPath:service.scheduleLocation.directory,
+        properties:['openDirectory','createDirectory'],
+      })
+      if (result.canceled || !result.filePaths[0]) return service.scheduleLocation
+      target=result.filePaths[0]
+    } else if (action!=='reset') throw new Error('排班目录操作无效。')
+    return service.changeScheduleDir(target,async()=>{
+      const result=await dialog.showMessageBox(window,{
+        type:'question',buttons:['使用已有排班表','取消'],defaultId:1,cancelId:1,
+        message:'目标目录已存在排班表，是否使用这份文件？',
+        detail:'切换时保留两份文件。下次同步会刷新目标目录中的排班表。',
+      })
+      return result.response===0
+    })
+  },'无法更改排班目录，请检查文件、目录权限和可用空间。')
   const center = handlersFor(windows, 'center')
-  center('save-export', (window, request) => saveExport(scheduleDir, request, async (name, extension) => {
+  center('save-export', (window, request) => saveExport(service!.scheduleLocation.directory, request, async (name, extension) => {
     const label = extension === 'html' ? 'HTML 推送内容' : extension === 'xlsx' ? 'Excel 工作簿' : 'CSV 小时明细'
     const result = await dialog.showSaveDialog(window, {
       title: '保存文件', defaultPath: join(app.getPath('downloads'), name),
@@ -142,14 +162,16 @@ async function registerHandlers() {
       title: '选择图片保存目录', defaultPath: app.getPath('downloads'), properties: ['openDirectory', 'createDirectory'],
     })
     if (result.canceled || !result.filePaths[0]) return []
-    return savePictures(result.filePaths[0], scheduleDir, request, renderPicture,service?.videoOriginal)
+    return savePictures(result.filePaths[0], service!.scheduleLocation.directory, request, renderPicture,service?.videoOriginal)
   })
   const native = app.isPackaged
     ? join(process.resourcesPath, 'native', 'ReadRoster.exe')
     : join(app.getAppPath(), 'dist', 'native', 'ReadRoster.exe')
   service = await createLocalService({
     appDir: app.getAppPath(), appData: paths.appData, local:paths.local, temp: app.getPath('temp'),
-    native, scheduleDir, capture: renderPicture, renderDaily, onAutomation:automationStarted,
+    native, scheduleDir:paths.scheduleDir,
+    legacyScheduleDir:paths.legacyScheduleDir && join(app.getPath('desktop'),'pushcenter'),
+    capture: renderPicture, renderDaily, onAutomation:automationStarted,
     createBrowser:shops=>browser=new ShopBrowser(join(paths.local,'PushCenter','shop-sessions'),shops,browserChanged),
     openFolder: async dir => {
       if (await shell.openPath(dir)) throw new Error('无法打开排班文件夹。')

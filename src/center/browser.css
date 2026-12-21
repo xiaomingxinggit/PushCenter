@@ -1,7 +1,7 @@
 .center-home .shop-access { margin-top:8px; min-height:30px; font-size:13px; gap:6px; }
 .browser-dock { margin-left:auto; color:var(--accent); }
 .browser-dock[aria-pressed=true] { background:var(--tint); border-color:transparent; }
-.main-work { container-type:inline-size; min-width:0; }
+.main-work { position:relative; container-type:inline-size; min-width:0; }
 .work-layout.full-browser { display:grid; min-height:0; min-width:0; grid-template-rows:minmax(0,1fr); }
 .work-layout.docked { display:grid; min-height:0; grid-template-rows:minmax(0,1fr); }
 .work-layout.docked .main-work { overflow:auto; }

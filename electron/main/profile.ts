@@ -20,12 +20,13 @@ export function runtimePaths(env:NodeJS.ProcessEnv=process.env) {
     if (!isAbsolute(path) && path!=='..' && !path.startsWith('..'+sep)) {
       throw new Error('请将 PUSHCENTER_HOME 放在项目目录外，避免公开本机资料。')
     }
-    return {appData:root, local:root, scheduleDir:join(root,'schedule'), downloads:join(root,'exports')}
+    return {appData:root, local:root, scheduleDir:join(root,'schedule'), legacyScheduleDir:undefined, downloads:join(root,'exports')}
   }
+  const local=env.LOCALAPPDATA || join(homedir(),'AppData','Local')
   return {
     appData:env.APPDATA || join(homedir(),'AppData','Roaming'),
-    local:env.LOCALAPPDATA || join(homedir(),'AppData','Local'),
-    scheduleDir:join(homedir(),'Desktop','pushcenter'),
+    local, scheduleDir:join(local,'PushCenter','schedule'),
+    legacyScheduleDir:join(homedir(),'Desktop','pushcenter'),
     downloads:join(homedir(),'Downloads','PushCenter'),
   }
 }

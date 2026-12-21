@@ -40,7 +40,7 @@ async function checkSaleGroups(root) {
 const server = await preview({ preview: { host: '127.0.0.1', port: 0, open: false } })
 let browser
 try {
-  browser = await chromium.launch({ channel: 'chrome', headless: true })
+  browser = await chromium.launch({ channel: 'chrome', headless: true, ignoreDefaultArgs:['--hide-scrollbars'] })
   const page = await browser.newPage({ viewport: { width: 1160, height: 808 } })
   const errors = []
   page.on('pageerror', e => errors.push(e.message))
@@ -151,11 +151,28 @@ try {
   assert.equal(await page.locator('iframe').count(), 0)
   await input.fill(today)
   await preview.locator('.pc-people').waitFor()
+  // 复现从日报切到主播业绩再返回。同一份预览不能重载或丢掉阅读位置。
+  await page.setViewportSize({width:1600,height:660})
+  await click('手机')
+  const reading = await preview.locator('body').evaluate(() => {
+    window.scrollTo(0, 80)
+    return [performance.timeOrigin, window.scrollY]
+  })
+  assert.ok(reading[1] > 0)
+  const frameBox=()=>page.locator('iframe[title="推送预览"]').boundingBox()
+  const before=await frameBox()
   await link('主播业绩')
   assert.equal(await page.locator('.headline strong').innerText(), '5.00')
   assert.equal(await button('月').getAttribute('aria-pressed'), 'true')
+  assert.equal(await page.getByRole('region',{name:'推送预览'}).count(),0)
+  assert.deepEqual(await frameBox(),before,'隐藏的预览保留原视口，避免切回时重新绘制空白帧')
+  assert.equal(await page.locator('iframe[title="推送预览"]').evaluate(frame=>!!frame.closest('[inert]')),true)
   await link('推送中心')
   assert.equal(await input.inputValue(), today)
+  assert.deepEqual(await preview.locator('body').evaluate(() => [performance.timeOrigin, window.scrollY]), reading,
+    '返回推送中心后原预览应立即可读')
+  assert.equal(await button('手机').getAttribute('aria-pressed'),'true')
+  await click('电脑')
   await link('主播业绩')
   for (const [width,height] of [[1160,808],[360,440],[820,620]]) {
     await page.setViewportSize({width,height})
@@ -191,9 +208,18 @@ try {
   await importOps(batch)
   await page.locator('.ops-shop').first().waitFor()
   assert.equal(await page.locator('.ops-shop').count(),3)
+  await page.setViewportSize({width:1600,height:980})
   await page.getByText('查看成交概览全部指标',{exact:false}).click()
   assert.equal(await page.locator('.ops-overview tbody tr').count(),58)
   assert.deepEqual(await page.locator('.ops-overview tr').filter({hasText:'千次曝光用户支付金额'}).locator('td').allTextContents(),['246.90','123.45','370.35'])
+  const navPositions = () => page.locator('.brand, .topbar nav a').evaluateAll(items=>items.map(el=>el.getBoundingClientRect().x))
+  const longPositions = await navPositions()
+  assert.ok(await page.evaluate(()=>document.documentElement.scrollHeight>innerHeight))
+  await link('推送中心')
+  assert.ok(await page.evaluate(()=>document.documentElement.scrollHeight<=innerHeight))
+  assert.deepEqual(await navPositions(),longPositions,'长短页面切换时导航不应随滚动条左右闪动')
+  await link('运营汇总')
+  await page.setViewportSize({width:820,height:620})
   await page.getByText('查看成交概览全部指标',{exact:false}).click()
   await page.getByText('查看 20 项字段来源').click()
   assert.equal(await page.locator('.ops-fields li').count(),20)

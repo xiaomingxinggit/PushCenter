@@ -13,7 +13,7 @@ import type { Range } from '../../src/modules/host-performance/roi.ts'
 import { desktopSchedule } from './fresh.ts'
 import { downloadRoster } from './dingtalk.ts'
 
-const rosterError = '无法读取排班表，请检查桌面文件和权限。'
+const rosterError = '无法读取排班表，请检查排班文件夹和访问权限。'
 export type Collector = Driver & {
   settings(): Promise<Connection>
   configure(patch: ConnectionPatch): Promise<Connection>
@@ -22,7 +22,7 @@ export type Collector = Driver & {
 
 export async function registerHostPerformance(handle: RegisterAction, config: CollectorConfig, db: LocalStore,
   activity: Activity, operations: OperationJobs, videos:VideoJobs) {
-  const { scheduleDir: dir, native, appData, appDir } = config
+  const { native, appData, appDir } = config
   const storage = join(appData, 'PushCenter')
   const collector = config.adapters?.host ? undefined : createRequire(import.meta.url)(join(appDir, 'electron/collector/index.cjs'))
   const driver: Driver | Collector = config.adapters?.host ?? (config.browser
@@ -32,7 +32,7 @@ export async function registerHostPerformance(handle: RegisterAction, config: Co
   const collection = new PerformanceCollection(archive, driver)
   await collection.restore()
   const collecting = () => videos.busy || ['running', 'stopping'].includes(collection.view().state)
-  handle('saved', () => desktopSchedule(dir), rosterError)
+  handle('saved', () => desktopSchedule(config.scheduleDir), rosterError)
   handle('hours', () => archive.summary())
   handle('status', async () => {
     const task = activity.sync
@@ -61,6 +61,7 @@ export async function registerHostPerformance(handle: RegisterAction, config: Co
   })
   handle('stop', async (id) => collection.stop(String(id)))
   handle('folder', async () => {
+    const dir=config.scheduleDir
     await mkdir(dir, { recursive: true })
     await config.openFolder(dir)
   }, rosterError)
@@ -93,7 +94,7 @@ export async function registerHostPerformance(handle: RegisterAction, config: Co
     try {
       // 一键更新和定时日报从排班开始跟随，转入千川后沿用本次跟随状态。
       config.onAutomation?.(range?'live':'roster')
-      const saved = await download(native, dir, message => {
+      const saved = await download(native, config.scheduleDir, message => {
         task.message = message
         notify?.(message)
       })

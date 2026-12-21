@@ -65,15 +65,17 @@ export function mockSite(shop,index,options) {
           accounts.filter(a=>a.id!==id).map(a=>'<a class="account-name" href="/home?aavid='+a.id+'">'+a.name+'</a>').join('')+'</div>'
         if (url.pathname==='/home') return html(header)
         if (url.pathname==='/dataV3/roi2-material-analysis') {
+          const productFirst=id==='902'||id==='702'
           const query={DataSetKey:'roi2_video_material_analysis',StartTime:'2026-01-01 00:00:00',EndTime:'2026-01-01 23:59:59',
             PageParams:{Offset:0,Limit:10},Filters:{Conditions:[{Field:'material_type',Values:['3']},{Field:'marketing_goal',Values:['1']}]}}
           return html(header+'<button role="tab" aria-selected="true">视频素材</button>'+
-            '<label><input name="mode" value="2" type="radio" checked>推直播间</label>'+
-            '<label><input name="mode" value="1" type="radio">'+(index?'推商品':'推商品卡')+'</label>'+
+            '<label><input name="mode" value="2" type="radio"'+(productFirst?'':' checked')+'>推直播间</label>'+
+            '<label><input name="mode" value="1" type="radio"'+(productFirst?' checked':'')+'>'+(index?'推商品':'推商品卡')+'</label>'+
             '<script>setTimeout(()=>fetch("/ad/api/v1/account/user/info?aavid='+id+'"),'+(options.video.identityDelay??0)+');document.onchange=e=>{'+
             'const q='+JSON.stringify(query)+';q.Filters.Conditions[1].Values=[e.target.value];'+
             'fetch("/ad/api/data/v1/common/statQuery?aavid='+id+'&reqFrom=roi2_material_list",{method:"POST",'+
-            'headers:{"Content-Type":"application/json"},body:JSON.stringify(q)})}</script>')
+            'headers:{"Content-Type":"application/json"},body:JSON.stringify(q)})};'+
+            (id==='702'||id==='703'?'document.onchange({target:document.querySelector("input:checked")})':'')+'</script>')
         }
         if(url.pathname==='/ad/api/v1/account/user/info') return Response.json({status_code:0,data:{
           accountInfo:{advName:name,advId:id},shopInfo:{shopName:store.name,shopId:options.video.wrong===id?'77':store.compassId},
@@ -81,8 +83,17 @@ export function mockSite(shop,index,options) {
         if(url.pathname==='/ad/api/data/v1/common/statQuery') {
           const body=await request.json()
           options.video.queries.push({id,body,session:shop.name})
-          const Rows=Array.from({length:7},(_,i)=>({Dimensions:{material_id:{Value:String(200+i)},material_name_v2:{Value:'测试素材 '+i}},
-            Metrics:{stat_cost_for_roi2:{Value:Number(id)-i}}}))
+          const goal=body.Filters?.Conditions.find(c=>c.Field==='marketing_goal')?.Values[0]
+          const live=goal==='2'
+          if (!body.OrderBy && options.video.slowLive===id) {
+            if (live) {
+              await new Promise(resolve=>setTimeout(resolve,450))
+              options.video.liveReady=true
+            } else options.video.switchedAfterLive=options.video.liveReady===true
+          }
+          if (live && options.video.liveFailure===id && body.OrderBy) return new Response('',{status:403})
+          const Rows=Array.from({length:7},(_,i)=>({Dimensions:{material_id:{Value:String(200+i)},material_name_v2:{Value:'测试素材 '+i},
+            marketing_goal:{Value:goal}},Metrics:{stat_cost_for_roi2:{Value:live?Number(id)+i:Number(id)-i}}}))
           return Response.json({status_code:0,data:{StatsData:{TotalCount:Rows.length,Rows}}})
         }
         return new Response('',{status:404})

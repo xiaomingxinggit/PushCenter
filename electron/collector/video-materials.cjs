@@ -18,7 +18,12 @@ function sameParam(url, key, value, optional = false) {
     return (optional && !values.length) || (values.length === 1 && values[0] === value);
 }
 
-function productFilters(filters, account) {
+function matchesScope(data, goal) {
+    return (data.marketing_goal == null || String(data.marketing_goal) === goal) &&
+        (data.material_type == null || String(data.material_type) === schema.type);
+}
+
+function materialFilters(filters, account, goal) {
     const list = filters?.Conditions;
     if (!Array.isArray(list)) return false;
     function only(field, expected, optional = false) {
@@ -27,21 +32,23 @@ function productFilters(filters, account) {
         return (optional && !hits.length) || (hits.length === 1 && Array.isArray(values) &&
             values.length === 1 && String(values[0]) === expected);
     }
-    return only('material_type', schema.type) && only('marketing_goal', schema.goal) &&
+    return only('material_type', schema.type) && only('marketing_goal', goal) &&
         only('advertiser_id', account, true);
 }
 
-// 只用本次进入视频素材页时捕获的推商品列表。默认打开的直播间列表不能充当请求模板。
-function isProductList({ url, pageUrl, account, body }) {
+// 只用当前账户页面实际发出的单目标视频列表，两个目标不能互相代用。
+function isMaterialList({ url, pageUrl, account, body }, goal) {
+    if (goal !== schema.goals.product && goal !== schema.goals.live) return false;
     const api = URL.parse(url);
     const page = URL.parse(pageUrl);
     const valid = value => value?.origin === origin && !value.username && !value.password &&
         sameParam(value, 'aavid', account) && sameParam(value, 'advertiser_id', account, true);
     return valid(page) && page.pathname === schema.page && valid(api) && api.pathname === paths.material &&
         sameParam(api, 'reqFrom', schema.request, true) && (body?.reqFrom ?? api.searchParams.get('reqFrom')) === schema.request &&
-        body?.DataSetKey === schema.dataset && [body.aavid, body.advertiser_id].every(id => id == null || String(id) === account) &&
+        body?.DataSetKey === schema.dataset && matchesScope(body, goal) &&
+        [body.aavid, body.advertiser_id].every(id => id == null || String(id) === account) &&
         dateTime.test(body.StartTime) && dateTime.test(body.EndTime) && body.StartTime <= body.EndTime &&
-        count(body.PageParams?.Offset) !== null && count(body.PageParams?.Limit) > 0 && productFilters(body.Filters, account);
+        count(body.PageParams?.Offset) !== null && count(body.PageParams?.Limit) > 0 && materialFilters(body.Filters, account, goal);
 }
 
 function checkIdentity(json, target, account) {
@@ -51,7 +58,7 @@ function checkIdentity(json, target, account) {
         shopInfo?.shopName?.trim() !== target.shop) throw new ReportError(accountChanged);
 }
 
-function readPage(result, query, account, previousTotal) {
+function readPage(result, query, account, goal, previousTotal) {
     if (result?.status === 429) throw new ReportError('千川素材查询限流，请稍后重新采集。');
     if (!(result?.status >= 200 && result.status < 300) || String(result.response?.status_code) !== '0') {
         throw new ReportError('千川素材查询失败，请检查登录、验证或数据权限。');
@@ -65,8 +72,8 @@ function readPage(result, query, account, previousTotal) {
         if ((meta.StartTime != null && meta.StartTime !== query.StartTime) || (meta.EndTime != null && meta.EndTime !== query.EndTime)) {
             throw new ReportError('千川素材日期不符，请重新采集。');
         }
-        if ((meta.DataSetKey != null && meta.DataSetKey !== schema.dataset) ||
-            (meta.Filters != null && (!productFilters(meta.Filters, account) || !meta.Filters.Conditions.every(inScope)))) {
+        if (!matchesScope(meta, goal) || (meta.DataSetKey != null && meta.DataSetKey !== schema.dataset) ||
+            (meta.Filters != null && (!materialFilters(meta.Filters, account, goal) || !meta.Filters.Conditions.every(inScope)))) {
             throw new ReportError('千川素材范围不符。');
         }
         const start = meta.Offset ?? meta.offset;
@@ -82,11 +89,11 @@ function readPage(result, query, account, previousTotal) {
     return { rows, total };
 }
 
-function material(row, account) {
+function material(row, account, goal) {
     const dimensions = row?.Dimensions;
     const owner = dimensions?.advertiser_id?.Value;
     if (owner != null && String(owner) !== account) throw new ReportError(accountChanged);
-    for (const [field, expected] of [['marketing_goal', schema.goal], ['material_type', schema.type]]) {
+    for (const [field, expected] of [['marketing_goal', goal], ['material_type', schema.type]]) {
         const value = dimensions?.[field]?.Value;
         if (value != null && String(value) !== expected) throw new ReportError('千川返回了其他推广类型的素材。');
     }
@@ -106,12 +113,12 @@ function material(row, account) {
     return { materialId: String(id), title, spendFen: Math.round(cost * 100) };
 }
 
-async function topMaterials(record, range, signal, verify, progress) {
-    if (!isProductList(record)) throw new ReportError('未核对推商品卡视频素材列表。');
+async function topMaterials(record, goal, range, signal, verify, progress) {
+    if (!isMaterialList(record, goal)) throw new ReportError('未核对推广目标的视频素材列表。');
     const { body, account } = record;
     const query = {
         ...body, StartTime: range.start + ' 00:00:00', EndTime: range.end + ' 23:59:59',
-        // 页面可能记住上次搜索的商品、素材或消耗区间，榜单始终查本账户的全部推商品卡视频。
+        // 清理上次搜索的商品、素材和消耗区间，保留本次推广目标与投放模式。
         Filters: { ...body.Filters, Conditions: body.Filters.Conditions.filter(inScope) },
         Metrics: [schema.metric], OrderBy: [{ Field: schema.metric, Type: 2 }],
     };
@@ -130,9 +137,9 @@ async function topMaterials(record, range, signal, verify, progress) {
         const result = await record.replay(payload);
         signal.throwIfAborted();
         await verify();
-        const page = readPage(result, payload, account, total);
+        const page = readPage(result, payload, account, goal, total);
         total = page.total;
-        const materials = page.rows.map(row => material(row, account)).filter(Boolean);
+        const materials = page.rows.map(row => material(row, account, goal)).filter(Boolean);
         const key = materials.map(m => m.materialId).sort().join(',');
         if (pages.has(key)) throw new ReportError(badPage);
         pages.add(key);
@@ -152,4 +159,4 @@ async function topMaterials(record, range, signal, verify, progress) {
     }
 }
 
-module.exports = { isProductList, topMaterials, checkIdentity };
+module.exports = { isMaterialList, topMaterials, checkIdentity };

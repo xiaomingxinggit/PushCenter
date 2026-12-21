@@ -6,23 +6,29 @@ import { tmpdir } from 'node:os'
 import { DatabaseSync } from 'node:sqlite'
 import { LocalStore } from '../electron/main/local-store.ts'
 import { createLocalService, type LocalConfig } from '../electron/main/local-service.ts'
-import { videoBatch, videoShops } from './video-fixture.ts'
+import { legacyVideoBatch, videoBatch, videoShops } from './video-fixture.ts'
 import type { VideoJob } from '../src/modules/video/runtime.ts'
 
 const range={start:'2026-05-01',end:'2026-05-31'}
 const date='2026-05-09'
 const invalid=async()=>{throw new Error('不应访问其他服务')}
 
-test('商品卡榜单按完整区间和账户配置隔离，仅返回归档字段，拒绝缺少后缀账户或冒名的批次',async t=>{
+test('双榜按完整区间和账户配置隔离，允许同素材分别上榜，拒绝缺失、乱序或重复的榜单',async t=>{
   const dir=await mkdtemp(join(tmpdir(),'pc-video-'))
   let db=await LocalStore.open(dir,videoShops)
   t.after(async()=>{db.close(); await rm(dir,{recursive:true,force:true,maxRetries:5})})
   const data=videoBatch(range)
   data.accounts[0].materials=[]
+  data.accounts[1].liveMaterials=[]
   data.accounts[1].materials[0].title='  示例\u00b7视频\n一 '
   const saved=db.video.save({...data,extra:'do not archive'},range)
   assert.equal('extra' in saved,false)
   assert.equal(saved.accounts[1].materials[0].title,'示例 视频 一')
+  assert.deepEqual(saved.accounts[1].liveMaterials,[])
+  assert.equal(saved.accounts[0].liveMaterials?.length,5)
+  assert.equal(saved.accounts[2].materials[0].materialId,saved.accounts[2].liveMaterials?.[4].materialId)
+  assert.equal(saved.accounts[2].materials[0].spendFen,120234)
+  assert.equal(saved.accounts[2].liveMaterials?.[4].spendFen,81842)
   assert.equal(saved.accounts.length,4)
   assert.equal(saved.accounts[2].materials[0].materialId,saved.accounts[3].materials[0].materialId)
   assert.equal(db.video.read({start:date,end:date}),undefined)
@@ -44,6 +50,9 @@ test('商品卡榜单按完整区间和账户配置隔离，仅返回归档字�
     {accounts:[{...first,materials:[...first.materials].reverse()},...variant.accounts.slice(1)]},
     {accounts:[{...first,materials:[{...first.materials[0],spendFen:0}]},...variant.accounts.slice(1)]},
     {accounts:[{...first,materials:[first.materials[0],first.materials[0]]},...variant.accounts.slice(1)]},
+    ...[undefined,null,[...first.liveMaterials,first.liveMaterials[0]],[...first.liveMaterials].reverse(),
+      [first.liveMaterials[0],first.liveMaterials[0]],[{...first.liveMaterials[0],spendFen:0}]]
+      .map(liveMaterials=>({accounts:[{...first,liveMaterials},...variant.accounts.slice(1)]})),
   ]) assert.throws(()=>db.video.save({...variant,...patch},range))
   assert.throws(()=>db.video.save({...variant,collectedAt:'2026-06-30T12:00:00Z'},range),/较新/)
   assert.deepEqual(db.video.list(),{batches:[saved],unreadable:[]})
@@ -58,6 +67,32 @@ test('商品卡榜单按完整区间和账户配置隔离，仅返回归档字�
   db=await LocalStore.open(dir,videoShops)
   assert.deepEqual(db.video.list(),{batches:[],unreadable:[range.start+'_'+range.end]})
   assert.equal(db.video.read(range),undefined)
+})
+
+test('旧商品卡归档可查看但不可用于双榜任务，重采失败、错户不覆盖，成功后整期替换',async t=>{
+  const dir=await mkdtemp(join(tmpdir(),'pc-video-legacy-'))
+  const db=await LocalStore.open(dir,videoShops)
+  t.after(async()=>{db.close();await rm(dir,{recursive:true,force:true,maxRetries:5})})
+  const old=legacyVideoBatch(range)
+  const raw=new DatabaseSync(join(dir,'pushcenter.sqlite'))
+  try {
+    raw.prepare('INSERT INTO video_reports(profile,start,end,captured,payload) VALUES(?,?,?,?,?)')
+      .run(JSON.stringify(db.video.targets),range.start,range.end,Date.parse(old.collectedAt),JSON.stringify(old))
+  } finally {raw.close()}
+  assert.deepEqual(db.video.list(),{batches:[old],unreadable:[]})
+  assert.equal(db.video.read(range),undefined)
+  assert.throws(()=>db.video.save(old,range),/推直播间|双榜/)
+  const fresh=videoBatch(range)
+  const incomplete=structuredClone(fresh)
+  Reflect.deleteProperty(incomplete.accounts[1],'liveMaterials')
+  assert.throws(()=>db.video.save(incomplete,range),/榜单/)
+  const wrong=structuredClone(fresh)
+  wrong.accounts[0].accountId='999'
+  assert.throws(()=>db.video.save(wrong,range),/账户/)
+  assert.deepEqual(db.video.list().batches,[old])
+  db.video.save(fresh,range)
+  assert.deepEqual(db.video.read(range),fresh)
+  assert.deepEqual(db.video.list().batches,[fresh])
 })
 
 test('视频采集与主播的千川页面互斥，失败、取消或退出均不覆盖已有整批结果',async t=>{

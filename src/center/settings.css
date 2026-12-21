@@ -54,6 +54,13 @@
 .pref-control > a:hover { text-decoration:underline; }
 .pref-control > a svg { width:14px; }
 .pref-control p { font-size:12px; margin-top:6px; }
+.pref-roster { display:grid; gap:10px; margin-top:12px; }
+.pref-roster output {
+  padding:9px 12px; border-radius:8px; background:var(--raised); font-size:13px;
+  overflow-wrap:anywhere; user-select:text;
+}
+.pref-roster > div { display:flex; flex-wrap:wrap; gap:8px; }
+.pref-roster p { margin:0; }
 .pref-content [role="alert"] { color:var(--amber); }
 .pref-results { margin:0 0 12px; }
 .pref-content :is(.pref-toggle,.daily-autostart input) {

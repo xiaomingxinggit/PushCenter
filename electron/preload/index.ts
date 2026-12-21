@@ -16,6 +16,7 @@ const runtime: DesktopRuntime = {
   preferences:{
     read:()=>preferences('read'),
     save:patch=>preferences('save',patch),
+    scheduleFolder:action=>preferences('schedule-folder',action),
     onOpen:handler=>{
       const listener=()=>handler()
       ipcRenderer.on('preferences:open',listener)

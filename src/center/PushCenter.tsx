@@ -1,6 +1,6 @@
 import { Activity, useEffect, useRef, useState, type ReactNode } from 'react'
 import logo from '../assets/LOGO.jpg'
-import { modulePath, type Catalog, type PushModule, type WorkspaceProps } from './catalog.ts'
+import { modulePath, type Catalog, type Draft, type PushModule, type WorkspaceProps } from './catalog.ts'
 import { addDays, clean, todayShanghai, validDay } from './common.ts'
 import { Icon } from './Icon.tsx'
 import { DailySchedule } from './DailySchedule.tsx'
@@ -69,11 +69,9 @@ type ComposerProps = {
   setDate: (date: string) => void
 }
 
-function Composer({ catalog, item, select, date, setDate }: ComposerProps) {
+function ComposerOptions({ catalog, item, select, date, setDate, draft }: ComposerProps & { draft: Draft }) {
   const { module, template } = item
-  const draft = template.useDraft(date)
   const ready = draft.status === 'ready'
-  const [phone, setPhone] = useState(false)
   const [saving, setSaving] = useState(false)
   const [notice, setNotice] = useState<{ date: string; text: string; folder?: string }>()
   useEffect(() => { setNotice(undefined) }, [date, ready && draft.html])
@@ -107,7 +105,7 @@ function Composer({ catalog, item, select, date, setDate }: ComposerProps) {
     id: m.id, label: clean(m.name), items: catalog.templates.filter(t => t.module === m),
   }))
   const pictures = !!(window.desktopRuntime?.savePictures && template.scope)
-  return <main className="wrap center-home">
+  return (
     <div className="center-options">
       <h1>推送中心</h1>
       <div className="center-field">
@@ -145,6 +143,16 @@ function Composer({ catalog, item, select, date, setDate }: ComposerProps) {
           pictures ? '可导出 HTML 或长图，图片可推送给钉钉个人和群。' :
             '仅在本机预览和导出，不会自动发送。'}</small>
     </div>
+  )
+}
+
+function Composer({ active, ...props }: ComposerProps & { active: boolean }) {
+  const { module, template } = props.item
+  const draft = template.useDraft(props.date)
+  const [phone, setPhone] = useState(false)
+  // 保留预览文档和阅读位置，离开时仍卸载操作区，避免恢复旧的推送确认。
+  return <main className="wrap center-home" inert={!active} aria-hidden={!active}>
+    {active && <ComposerOptions {...props} draft={draft} />}
     <section className="center-preview" aria-label="推送预览">
       <header className="center-tools">
         <h2>内容预览</h2>
@@ -154,7 +162,7 @@ function Composer({ catalog, item, select, date, setDate }: ComposerProps) {
         </div>
       </header>
       <div className={'center-canvas' + (phone ? ' is-phone' : '')}>
-        {ready ? <iframe sandbox="" title="推送预览" srcDoc={draft.html} /> :
+        {draft.status === 'ready' ? <iframe sandbox="" title="推送预览" srcDoc={draft.html} /> :
           <div className="empty" role="status">
             <Icon name="file" />
             <h2>{draft.status === 'loading' ? '等待数据' : draft.status === 'error' ? '无法读取数据' : '暂无可预览的内容'}</h2>
@@ -186,6 +194,7 @@ export function PushCenter({ catalog }: { catalog: Catalog }) {
   const settings=hash==='#/settings' && api?.preferences
   const current = settings ? {href:hash,name:'设置'} : pages.find(page => page.href === hash) ?? pages[0]
   const fullBrowser=current.href==='#/browser'
+  const home = current.href === '#/'
   const canDock=!!browser && !fullBrowser && !settings && width>=980
   const docked=canDock && sideBySide
   const leftWidth=Math.round(Math.max(445,Math.min(width-445,width*split)))
@@ -261,8 +270,8 @@ export function PushCenter({ catalog }: { catalog: Catalog }) {
       <div className="main-work" ref={business} hidden={fullBrowser}>
         {settings && <Settings api={settings}/>}
         {current.href === '#/schedule' && <DailySchedule />}
-        {current.href === '#/' && (item ? <Composer key={item.key} {...{ catalog, item, select, date, setDate }} /> :
-          <main className="wrap"><h1>推送中心</h1><p>暂时没有可用的推送模板。</p></main>)}
+        {item ? <Composer key={item.key} active={home} {...{ catalog, item, select, date, setDate }} /> :
+          home && <main className="wrap"><h1>推送中心</h1><p>暂时没有可用的推送模板。</p></main>}
         {catalog.modules.map(module => <ModuleView key={module.id} module={module} active={active === module}
           selectedTemplate={item?.module === module ? item.template : undefined} selectTemplate={id => select(module.id + '/' + id)}
           date={date} setDate={setDate} preview={id => {

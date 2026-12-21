@@ -1,6 +1,6 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { mkdtemp, rm, writeFile, readFile, readdir } from 'node:fs/promises'
+import { mkdir, mkdtemp, rm, writeFile, readFile, readdir, utimes } from 'node:fs/promises'
 import { dirname, join } from 'node:path'
 import { tmpdir } from 'node:os'
 import * as XLSX from '@e965/xlsx'
@@ -9,6 +9,8 @@ import { stores } from '../src/modules/host-performance/roi.ts'
 import { syncSchedule, desktopSchedule } from '../electron/main/fresh.ts'
 import { collectionRange, PerformanceCollection, type Driver } from '../electron/main/collection.ts'
 import { Archive } from '../electron/main/archive.ts'
+import { createLocalService, type LocalConfig } from '../electron/main/local-service.ts'
+import { openScheduleLocation } from '../electron/main/schedule-location.ts'
 
 test('进度文件和个别店铺归档损坏不阻止启动，健康数据可读，修复损坏的店铺后能正常更新', async t => {
   const dir = await mkdtemp(join(tmpdir(), 'pc-repair-'))
@@ -42,7 +44,101 @@ function fixture(valid = true, date = '2026-12-17', modified?: string) {
   return XLSX.write(book, { bookType: 'xlsx', type: 'buffer' }) as Buffer
 }
 
-test('桌面只保留一份经过校验的排班表，必须是本次另存为的文件', async t => {
+test('只在首次启动复制有效桌面排班，保留原件及下载时间，重启不再读旧表', async t=>{
+  const root=await mkdtemp(join(tmpdir(),'pc-schedule-'))
+  t.after(()=>rm(root,{recursive:true,force:true,maxRetries:5}))
+  const old=join(root,'Desktop','pushcenter'), target=join(root,'Local','PushCenter','schedule')
+  await mkdir(old,{recursive:true})
+  const original=fixture()
+  await writeFile(join(old,scheduleName),original)
+  const at=new Date('2026-12-17T08:00:00Z')
+  await utimes(join(old,scheduleName),at,at)
+  const start=()=>createLocalService({appDir:process.cwd(),appData:root,local:join(root,'Local'),temp:root,
+    native:'',scheduleDir:target,legacyScheduleDir:old,openFolder:async()=>{},capture:async()=>Buffer.alloc(0)})
+  let service=await start()
+  try {
+    const saved=await service.actions.get('roi:saved')!(null) as {downloadedAt:string}
+    assert.equal(saved?.downloadedAt,at.toISOString())
+    assert.deepEqual(await readFile(join(target,scheduleName)),original)
+    assert.deepEqual(await readFile(join(old,scheduleName)),original)
+  } finally {await service.close()}
+  await rm(join(target,scheduleName))
+  service=await start()
+  try {assert.equal(await service.actions.get('roi:saved')!(null),null)}
+  finally {await service.close()}
+})
+
+test('损坏的桌面排班不迁移，默认目录已有排班时不覆盖，设置损坏也不会重新复制', async t=>{
+  const root=await mkdtemp(join(tmpdir(),'pc-schedule-legacy-'))
+  t.after(()=>rm(root,{recursive:true,force:true,maxRetries:5}))
+  const old=join(root,'Desktop'), target=join(root,'schedule')
+  await Promise.all([mkdir(old),mkdir(target)])
+  const broken=fixture(false), current=fixture(true,'2026-12-18')
+  await writeFile(join(old,scheduleName),broken)
+  const open=()=>openScheduleLocation(root,target,old)
+  assert.match((await open()).value.warning ?? '',/未能迁移/)
+  assert.deepEqual(await readdir(target),[])
+  assert.deepEqual(await readFile(join(old,scheduleName)),broken)
+  await writeFile(join(old,scheduleName),fixture())
+  await writeFile(join(target,scheduleName),current)
+  assert.deepEqual((await open()).value,{directory:target,isDefault:true})
+  assert.deepEqual(await readFile(join(target,scheduleName)),current)
+  await rm(join(target,scheduleName))
+  await writeFile(join(root,'schedule-location.local.json'),JSON.stringify({directory:'../非法相对路径'}))
+  const location=await open()
+  assert.match(location.value.warning ?? '',/设置无法读取/)
+  assert.equal(location.value.directory,target)
+  assert.deepEqual(await readdir(target),[])
+  await location.change(null,async()=>true)
+  assert.deepEqual((await open()).value,{directory:target,isDefault:true})
+})
+
+test('更改排班目录后，本机读取、打开、同步和重启共用新路径，已有文件须确认且不可覆盖', async t=>{
+  const root=await mkdtemp(join(tmpdir(),'pc-schedule-change-'))
+  t.after(()=>rm(root,{recursive:true,force:true,maxRetries:5}))
+  const first=join(root,'schedule'), custom=join(root,'工作 排班'), broken=join(root,'损坏')
+  await Promise.all([first,custom,broken].map(dir=>mkdir(dir)))
+  const original=fixture(), next=fixture(true,'2026-12-18')
+  await writeFile(join(first,scheduleName),original)
+  await writeFile(join(broken,scheduleName),fixture(false))
+  let opened=''
+  const config:LocalConfig={appDir:process.cwd(),appData:root,local:root,temp:root,native:'',scheduleDir:first,
+    openFolder:async dir=>{opened=dir},capture:async()=>Buffer.alloc(0),
+    adapters:{download:async(_native,dir)=>syncSchedule(dir,path=>writeFile(path,next),{attempts:1,interval:1})}}
+  let service=await createLocalService(config)
+  const saved=async()=>Buffer.from(((await service.actions.get('roi:saved')!(null)) as {bytes:Uint8Array}).bytes)
+  try {
+    await service.changeScheduleDir(custom,async()=>false)
+    assert.equal(service.scheduleLocation.directory,custom)
+    assert.deepEqual(await saved(),original)
+    await service.actions.get('roi:folder')!(null)
+    assert.equal(opened,custom)
+    const syncing=service.actions.get('roi:sync')!(null)
+    await assert.rejects(service.changeScheduleDir(null,async()=>true),/排班|采集/)
+    await syncing
+    assert.deepEqual(await saved(),next)
+    assert.deepEqual(await readFile(join(first,scheduleName)),original)
+    await assert.rejects(service.changeScheduleDir(broken,async()=>true),/班次|排班/)
+    assert.equal(service.scheduleLocation.directory,custom)
+  } finally {await service.close()}
+  service=await createLocalService(config)
+  try {
+    assert.deepEqual(await saved(),next)
+    await service.changeScheduleDir(null,async()=>{
+      await assert.rejects(service.actions.get('roi:sync')!(null),/正在更改排班目录/)
+      await assert.rejects(service.changeScheduleDir(first,async()=>true),/排班/)
+      return false
+    })
+    assert.equal(service.scheduleLocation.directory,custom)
+    await service.changeScheduleDir(null,async()=>true)
+    assert.equal(service.scheduleLocation.directory,first)
+    assert.equal(service.scheduleLocation.isDefault,true)
+    assert.deepEqual(await saved(),original)
+    assert.deepEqual(await readFile(join(custom,scheduleName)),next)
+  } finally {await service.close()}
+})
+
+test('排班目录只保留一份经过校验的排班表，必须是本次另存为的文件', async t => {
   const dir = await mkdtemp(join(tmpdir(), 'pc-test-'))
   t.after(() => rm(dir, { recursive: true, force: true }))
   assert.equal(await desktopSchedule(dir), null)
@@ -56,7 +152,7 @@ test('桌面只保留一份经过校验的排班表，必须是本次另存为�
   assert.deepEqual(await readFile(file), original)
   const updated = await syncSchedule(dir, async path => {
     assert.notEqual(path, file)
-    assert.notEqual(dirname(path), dir, '钉钉异步下载的存放位置必须与桌面原件分离')
+    assert.notEqual(dirname(path), dir, '钉钉异步下载的存放位置必须与排班原件分离')
     assert.match(path, /roster-[a-f0-9]{32}\.xlsx$/)
     await writeFile(path, original)
   }, retry)
@@ -67,7 +163,7 @@ test('桌面只保留一份经过校验的排班表，必须是本次另存为�
   assert.equal(saved?.downloadedAt, updated.downloadedAt)
 })
 
-test('同月缓存的工作簿修改时间早于现存版本时保留桌面原件', async t => {
+test('同月缓存的工作簿修改时间早于现存版本时保留排班原件', async t => {
   const dir = await mkdtemp(join(tmpdir(), 'pc-cache-'))
   t.after(() => rm(dir, { recursive: true, force: true }))
   const file = join(dir, scheduleName)
@@ -78,7 +174,7 @@ test('同月缓存的工作簿修改时间早于现存版本时保留桌面原�
   assert.deepEqual(await readFile(file), bytes)
 })
 
-test('不以旧月份覆盖桌面新版，下载中的半份文件等待写入完成', async t => {
+test('不以旧月份覆盖本地新版，下载中的半份文件等待写入完成', async t => {
   const dir = await mkdtemp(join(tmpdir(), 'pc-test-'))
   t.after(() => rm(dir, { recursive: true, force: true }))
   const file = join(dir, scheduleName)

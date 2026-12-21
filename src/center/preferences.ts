@@ -16,9 +16,12 @@ export const defaultPreferences:Preferences = {
 
 export type AutomationKind = 'live' | 'compass' | 'video' | 'roster' | 'dingtalk'
 
+export type ScheduleLocation = { directory:string; isDefault:boolean; warning?:string }
+
 export interface PreferencesRuntime {
   read():Promise<Preferences>
   save(patch:Partial<Preferences>):Promise<Preferences>
+  scheduleFolder(action?:'choose'|'reset'):Promise<ScheduleLocation>
   onOpen(handler:()=>void):()=>void
   onAutomation(handler:(kind:AutomationKind)=>void):()=>void
 }

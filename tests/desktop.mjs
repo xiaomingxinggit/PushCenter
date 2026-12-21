@@ -52,6 +52,37 @@ async function checkBrowser({runtime,page}) {
   await button('店铺与数据').click()
   await button('导出配置').waitFor()
   await button('打开排班文件夹').waitFor()
+  const rosterPath=page.getByLabel('当前排班目录',{exact:true})
+  const initialRoster=join(home,'schedule')
+  const custom=join(home,'排班文件 只做测试')
+  await mkdir(custom)
+  await rosterPath.waitFor()
+  assert.equal(await rosterPath.textContent(),initialRoster)
+  await runtime.evaluate(({dialog,shell},custom)=>{
+    const original=dialog.showOpenDialog, open=shell.openPath
+    let cancel=true
+    dialog.showOpenDialog=async()=>{
+      if (cancel) {cancel=false;return {canceled:true,filePaths:[]}}
+      return {canceled:false,filePaths:[custom]}
+    }
+    shell.openPath=async path=>{globalThis.openedRoster=path;return ''}
+    globalThis.restoreRosterDialogs=()=>{dialog.showOpenDialog=original;shell.openPath=open}
+  },custom)
+  try {
+    const choose=button('更改目录')
+    await choose.click()
+    await choose.and(page.locator(':enabled')).waitFor()
+    assert.equal(await rosterPath.textContent(),initialRoster)
+    await choose.focus()
+    await page.keyboard.press('Enter')
+    await rosterPath.filter({hasText:custom}).waitFor()
+    await button('打开排班文件夹').click()
+    await button('打开排班文件夹').and(page.locator(':enabled')).waitFor()
+    assert.equal(await runtime.evaluate(()=>globalThis.openedRoster),custom)
+    await shot('schedule-folder')
+    await button('恢复默认目录').click()
+    await rosterPath.filter({hasText:initialRoster}).waitFor()
+  } finally {await runtime.evaluate(()=>globalThis.restoreRosterDialogs())}
   await button('钉钉收件人').click()
   await page.getByText('小林（林测试）',{exact:false}).first().waitFor()
   assert.equal(await page.getByRole('checkbox').count(),0)
@@ -494,6 +525,14 @@ async function checkBrowser({runtime,page}) {
   await button('预览日报').click()
   const report=page.frameLocator('iframe[title="推送预览"]').locator('#douyin-page')
   await report.waitFor()
+  const originalPreview=await report.evaluate(()=>performance.timeOrigin)
+  await link('主播业绩').click()
+  await page.getByRole('heading',{name:'主播业绩',exact:true}).waitFor()
+  await link('推送中心').focus()
+  await page.keyboard.press('Enter')
+  await page.getByRole('region',{name:'推送预览'}).waitFor()
+  await report.waitFor()
+  assert.equal(await report.evaluate(()=>performance.timeOrigin),originalPreview,'桌面返回同一份报告不重新加载预览')
   assert.deepEqual(await report.locator('h2').allTextContents(),['自营','合作'])
   assert.deepEqual(await report.locator('thead th:first-child').allTextContents(),['直播','短视频','商品卡','载体不限'])
   assert.equal(await report.locator('[data-metric]').count(),20)
@@ -525,14 +564,17 @@ async function checkBrowser({runtime,page}) {
   await page.locator('.video-summary,.video-workspace .ops-notice.is-error').first().waitFor({timeout:24000})
   const videoJob=await page.evaluate(()=>window.desktopRuntime.modules.video.status())
   assert.equal(videoJob.state,'done',videoJob.message)
-  assert.equal(await page.locator('.video-summary [data-material]').count(),15)
+  assert.equal(await page.locator('.video-summary [data-material]').count(),30)
   assert.equal(videoJob.completed,3)
   await shot('video-workspace')
   await fits()
   await button('预览周报').click()
   const video=page.frameLocator('iframe[title="推送预览"]').locator('#video-page')
   await video.waitFor()
-  assert.equal(await video.locator('[data-material]').count(),15)
+  assert.equal(await video.locator('[data-goal="product"] [data-material]').count(),15)
+  assert.equal(await video.locator('[data-goal="live"] [data-material]').count(),15)
+  const firstAccount=video.locator('.video-account').first()
+  assert.deepEqual(await firstAccount.locator('tbody tr:first-child td:last-child').allTextContents(),['701.00','707.00'])
   assert.deepEqual(await video.locator('h2').allTextContents(),shops.map(s=>s.name))
   await button('导出图片').click()
   await page.getByText(/已导出 视频组-周报.png/).waitFor()

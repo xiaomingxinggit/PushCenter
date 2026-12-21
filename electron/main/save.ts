@@ -15,7 +15,7 @@ export async function saveExport(scheduleDir: string, raw: unknown, choose: Choo
   if (!path) return false
   if (extname(path).toLowerCase() !== ext) throw new Error('请保留原文件扩展名 ' + ext + '。')
   if (resolve(dirname(path)).toLowerCase() === resolve(scheduleDir).toLowerCase()) {
-    throw new Error('桌面 pushcenter 文件夹仅存放排班表，请选择其他目录。')
+    throw new Error('排班文件夹仅存放排班表，请选择其他目录。')
   }
   try { await writeFile(path, bytes) }
   catch { throw new Error('无法保存文件，请检查目标文件是否被占用。') }

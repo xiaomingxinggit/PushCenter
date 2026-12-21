@@ -46,6 +46,7 @@ export function VideoWorkspace({date,setDate,preview,selectedTemplate,selectTemp
       <strong>{range ? intervalLabel(range) : '请选已结束的统计日期'}</strong>
       {batch && <small>{failed?'上次归档':'采集于'} {timeStamp(batch.collectedAt)}　按千川账户分别排名</small>}
     </div>
+    {batch && report.status==='empty' && <div className="ops-notice" role="status">{report.message}</div>}
     {data.unreadable.length>0 && <div className="ops-notice is-error" role="status">
       有 {data.unreadable.length} 份视频素材归档无法读取，请重新采集对应周期。
       <details><summary>查看异常归档</summary>{data.unreadable.map(name=><p key={name}>{clean(name)}</p>)}</details>
@@ -61,8 +62,8 @@ export function VideoWorkspace({date,setDate,preview,selectedTemplate,selectTemp
         <Icon name="chart"/>
         <h2>{loading?'正在读取归档':busy?'正在采集视频素材':'当前周期暂无数据'}</h2>
         <p>{!range?'最晚统计到北京时间昨天。':desktop
-          ? '只需从一家店进入千川，确认能在同一标签页切换到全部目标账户。每个账户列出推商品卡视频素材消耗前五。'
-          : '请导入对应周期的千川推商品卡视频素材 JSON 归档。'}</p>
+          ? '从一家店进入千川，在同一标签页切换账户。每个账户分别列出推商品卡和推直播间消耗前五的视频。'
+          : '请导入对应周期的千川推商品卡和推直播间视频素材 JSON 归档。'}</p>
       </section>}
   </main>
 }
