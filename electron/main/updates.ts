@@ -16,13 +16,13 @@ function versionParts(value:string) {
   return value.split('.').map(Number)
 }
 
-function newer(tag:string,current:string,mode:Installation) {
+function newer(tag:string,current:string) {
   if(typeof tag!=='string'||!tag.startsWith('v')) throw new Error('GitHub 正式版标签无效。')
   const version=tag.slice(1)
   const local=versionParts(current), remote=versionParts(version)
   const i=remote.findIndex((n,i)=>n!==local[i])
   if(i<0||remote[i]<local[i]) return
-  const name='PushCenter-'+(mode==='installer'?'Setup':'Portable')+'-'+version+'.exe'
+  const name='PushCenter-Setup-'+version+'.exe'
   return {version,name,url:releases+'/download/'+tag+'/'+name}
 }
 
@@ -32,14 +32,14 @@ const validSize=(size:number)=>Number.isSafeInteger(size)&&size>0&&size<=maxSize
 const digestError='无法核对该版本的更新文件和 SHA-256 校验值。'
 
 // 公网出口共用 API 配额。限流时只认同仓库 latest 的跳转和 GitHub 生成的附件摘要。
-async function fallback(mode:Installation,current:string,request:Request) {
+async function fallback(current:string,request:Request) {
   const init={...options(18000),headers:{'User-Agent':'PushCenter-Desktop','Accept':'text/html'}}
   const latest=await request(releases+'/latest',init)
   const location=latest.headers.get('location')
   if(![301,302,307,308].includes(latest.status)||!location) throw new Error('暂时无法连接 GitHub 发布页，请稍后重试。')
   const target=new URL(location,releases).href
   if(!target.startsWith(releases+'/tag/')) throw new Error(digestError)
-  const item=newer(target.slice((releases+'/tag/').length),current,mode)
+  const item=newer(target.slice((releases+'/tag/').length),current)
   if(!item)return
   const response=await request(releases+'/expanded_assets/v'+item.version,init)
   if(!response.ok) throw new Error(digestError)
@@ -51,12 +51,13 @@ async function fallback(mode:Installation,current:string,request:Request) {
 }
 
 export async function checkRelease(mode:Installation,current:string,request:Request=fetch):Promise<Asset|undefined> {
+  if(mode!=='installer')throw new Error('仅 Windows 安装版支持更新。')
   const res=await request('https://api.github.com/repos/'+repo+'/releases/latest',options(15000)).catch(()=>undefined)
-  if(!res||[403,429,502,503,504].includes(res.status)) return fallback(mode,current,request)
+  if(!res||[403,429,502,503,504].includes(res.status)) return fallback(current,request)
   if(!res.ok) throw new Error('GitHub 正式版查询失败，请稍后重试。')
   const info=await res.json()
   if(info.draft!==false||info.prerelease!==false)throw new Error('尚未发布正式版。')
-  const item=newer(info.tag_name,current,mode)
+  const item=newer(info.tag_name,current)
   if(!item)return
   if(!Array.isArray(info.assets))throw new Error(digestError)
   const matches=info.assets.filter((a:{name:string})=>a.name===item.name)

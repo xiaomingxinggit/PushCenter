@@ -1,4 +1,4 @@
-export type Installation = 'installer'|'portable'
+export type Installation = 'installer'
 export type UpdateState = {
   mode?:Installation
   current:string

@@ -47,7 +47,7 @@ static partial class ReadRoster {
     [DllImport("user32.dll")] static extern bool IsWindowEnabled(IntPtr w);
     [DllImport("user32.dll")] static extern bool IsIconic(IntPtr w);
     [DllImport("user32.dll")] static extern bool GetWindowRect(IntPtr w, out Rect r);
-    [DllImport("user32.dll")] static extern bool ShowWindow(IntPtr w, int cmd);
+    [DllImport("user32.dll")] static extern bool ShowWindowAsync(IntPtr w, int cmd);
     [DllImport("user32.dll")] static extern bool SetForegroundWindow(IntPtr w);
     [DllImport("user32.dll")] static extern bool SetProcessDpiAwarenessContext(IntPtr context);
     [DllImport("user32.dll")] static extern uint GetClipboardSequenceNumber();
@@ -80,16 +80,10 @@ static partial class ReadRoster {
         }, IntPtr.Zero);
         return result;
     }
-    static bool Activate(IntPtr w) {
-        if (IsIconic(w)) ShowWindow(w, 9);
-        SetForegroundWindow(w);
-        for (int i = 0; i < 10 && GetForegroundWindow() != w; i++) Thread.Sleep(100);
-        return GetForegroundWindow() == w;
-    }
     static IntPtr MainWindow() {
         IntPtr window = Find(w => Caption(w) == "钉钉" && ProcessName(w) == "dingtalk");
         if (window == IntPtr.Zero) return window;
-        // 必须在 Activate 恢复最小化窗口之前取一次原始状态，启动器重试时不可覆盖。
+        // 恢复最小化窗口之前记录一次原始状态，启动器重试时不可覆盖。
         if (mainLayout == null) {
             var identity = Identity(window);
             if (identity.Item2 <= 0 || identity.Item3 != "dingtalk" || identity.Item4 != "钉钉")
@@ -101,38 +95,15 @@ static partial class ReadRoster {
         }
         return window;
     }
-    static void Launch() {
-        // 已激活的批次不再抢焦点。中途用户切换窗口或钉钉重启时中止。
-        if (mainLayout != null) {
-            Check(main);
-            if (mainLayout.Handle != main || Pid(main) != mainPid || Caption(main) != "钉钉" ||
-                IsIconic(main) || !IsWindowVisible(main) || !IsWindowEnabled(main))
-                throw new Exception("钉钉主窗口已切换，已停止。");
-            return;
-        }
-        Stage("launch");
-        main = MainWindow();
-        if (main == IntPtr.Zero || !Activate(main)) {
-            string command = Registry.GetValue(@"HKEY_CLASSES_ROOT\dingtalk\shell\open\command", "", "") as string;
-            var match = Regex.Match(command ?? "", "^\"([^\"]+\\\\DingtalkScheme.exe)\"", RegexOptions.IgnoreCase);
-            var root = match.Success ? Path.GetDirectoryName(match.Groups[1].Value) :
-                Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ProgramFilesX86), "DingDing");
-            var exe = Path.Combine(root, "DingtalkLauncher.exe");
-            if (!File.Exists(exe)) throw new Exception("没有找到钉钉客户端，请先打开电脑版钉钉。");
-            Process.Start(new ProcessStartInfo(exe) { UseShellExecute = false });
-            for (int i = 0; i < 80; i++) {
-                Thread.Sleep(250);
-                main = MainWindow();
-                if (main != IntPtr.Zero && (GetForegroundWindow() == main || (i == 3 && Activate(main)))) break;
-                if (i == 8) Console.WriteLine("FOCUS");
-            }
-        }
-        if (main == IntPtr.Zero) throw new Exception("未找到钉钉主窗口，请完成登录后重试。");
-        if (GetForegroundWindow() != main) throw new Exception("钉钉未进入前台，请先打开主窗口再同步。");
-        Check(main);
-        mainLayout.Center(GetDpiForWindow(main));
-        Check(main);
-        signals = new WindowSignals(mainPid);
+    static void OpenClient() {
+        string command = Registry.GetValue(@"HKEY_CLASSES_ROOT\dingtalk\shell\open\command", "", "") as string;
+        var match = Regex.Match(command ?? "", "^\"([^\"]+\\\\DingtalkScheme.exe)\"", RegexOptions.IgnoreCase);
+        var root = match.Success ? Path.GetDirectoryName(match.Groups[1].Value) :
+            Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ProgramFilesX86), "DingDing");
+        var exe = Path.Combine(root, "DingtalkLauncher.exe");
+        if (File.Exists(exe)) {
+            using (Process.Start(new ProcessStartInfo(exe) { UseShellExecute = false })) { }
+        } else if (main == IntPtr.Zero) throw new Exception("没有找到钉钉客户端，请先打开电脑版钉钉。");
     }
     static void Check(IntPtr w) {
         if (timedOut) throw new Exception("钉钉操作超时，已停止。");
@@ -258,7 +229,13 @@ static partial class ReadRoster {
 
     static HashSet<IntPtr> Search() {
         var panel = OpenSearchPanel();
-        OcrSearch(panel,"全新");
+        var verify = SearchView.Roster(panel, "全新");
+        if (verify == null) OcrSearch(panel, "全新");
+        else {
+            // 输入框的回读可能早于结果刷新。与 OCR 路径一样避免立即点击上一轮的文件。
+            Thread.Sleep(950);
+            verify();
+        }
         for (int i = 0; i < 8; i++) {
             scale = 4 - i % 3;
             var labels = Labels(panel, 410);
@@ -268,7 +245,7 @@ static partial class ReadRoster {
                 // 旧版单页预览只能关闭新窗口。新版多标签窗口另行核对活动标签。
                 var existing = new HashSet<IntPtr>();
                 bool complete = EnumWindows((h, _) => { existing.Add(h); return true; }, IntPtr.Zero);
-                Click(panel, matches[0].Center);
+                Click(panel, matches[0].Center, verify);
                 return complete ? existing : null;
             }
             Thread.Sleep(500);
@@ -500,7 +477,7 @@ static partial class ReadRoster {
             if (engine == null) throw new Exception("请先安装 Windows 简体中文 OCR 语言包，或手动导入排班表。");
             Launch();
             Console.WriteLine("READY");
-            var existing = Search();
+            var existing = SearchOperation(Search);
             var preview = Preview();
             var identity = Identity(preview);
             Console.WriteLine("OPENED");

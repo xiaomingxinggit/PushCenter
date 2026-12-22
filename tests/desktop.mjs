@@ -121,6 +121,7 @@ async function checkBrowser({runtime,page}) {
   await page.keyboard.press('Enter')
   const update=page.getByRole('dialog',{name:'软件更新'})
   await update.getByText(/0\.2\.1/).first().waitFor()
+  await update.getByText(/^PushCenter .* 安装版$/).waitFor()
   await update.getByRole('button',{name:'下载更新'}).click()
   await update.getByText(/50%/).waitFor()
   await shot('update-progress')
@@ -421,6 +422,8 @@ async function checkBrowser({runtime,page}) {
   await button('软件更新').click()
   const updateModal=page.getByRole('dialog',{name:'软件更新'})
   await updateModal.waitFor()
+  assert.equal(await updateModal.getByRole('button',{name:'检查更新'}).count(),0)
+  assert.doesNotMatch(await updateModal.innerText(),/免安装版|便携版/)
   await runtime.evaluate(({BrowserWindow})=>BrowserWindow.getAllWindows()[0].close())
   const job=await page.evaluate(()=>window.desktopRuntime.modules.operations.collect({date:'2026-02-03',period:'day'}))
   assert.equal(job.state,'running')
@@ -696,13 +699,13 @@ try {
   assert.equal(await session.page.evaluate(()=>window.desktopRuntime.browser.startup()),null)
   if (packed) {
     // 用测试进程里的替身捕获 Windows 启动参数，绝不改测试机的注册表。
-    const outer=join(home,'免安装版.exe')
-    await session.runtime.evaluate(({app},path)=>{
+    const executable=await session.runtime.evaluate(({app},path)=>{
       app.getLoginItemSettings=()=>({openAtLogin:globalThis.testStartup?.openAtLogin ?? false})
       app.setLoginItemSettings=item=>{globalThis.testStartup=item}
       delete process.env.PUSHCENTER_HOME
       process.env.PORTABLE_EXECUTABLE_FILE=path
-    },outer)
+      return process.execPath
+    },join(home,'旧版.exe'))
     await session.runtime.evaluate(({app})=>{app.emit('second-instance',{},[],process.cwd(),{})})
     const startup=session.page.getByLabel('登录 Windows 后自动运行')
     assert.equal(await startup.count(),0)
@@ -710,7 +713,7 @@ try {
     await startup.click()
     await session.page.waitForFunction(()=>document.querySelector('.daily-autostart input:checked:enabled'))
     assert.deepEqual(await session.runtime.evaluate(()=>globalThis.testStartup),
-      {openAtLogin:true,path:outer,args:['--pushcenter-background']})
+      {openAtLogin:true,path:executable,args:['--pushcenter-background']})
     await session.page.getByRole('link',{name:'设置',exact:true}).click()
     await session.page.getByRole('button',{name:'启动与更新'}).click()
     assert.ok(await startup.isChecked())

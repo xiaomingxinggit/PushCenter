@@ -90,7 +90,7 @@ export function Settings({api}:{api:PreferencesRuntime}) {
     void desktop.browser?.state().then(value=>{if(active)setConfigured(value.configured)},
       reason=>{if(active)setShopError(message(reason))})
     void desktop.updates?.state().then(info=>{
-      if(active)setVersion('PushCenter '+clean(info.current)+(info.mode==='portable'?' 免安装版':info.mode==='installer'?' 安装版':''))
+      if(active)setVersion('PushCenter '+clean(info.current)+(info.mode==='installer'?' 安装版':''))
     },()=>{})
     return ()=>{active=false}
   },[api,desktop])
@@ -130,7 +130,7 @@ export function Settings({api}:{api:PreferencesRuntime}) {
     {title:'启动与更新',icon:'refresh',rows:[
       {title:'登录 Windows 后自动运行',keywords:'开机 自启动',detail:'登录后在系统托盘运行，关闭主窗口时仍可执行定时任务。',control:<Startup settings/>},
       toggle('autoCheckUpdates','自动检查更新','启动时和运行期间每小时检查 GitHub 正式版。发现新版本后提醒你，由你决定何时安装。','通知 升级'),
-      {title:'软件版本',detail:version||'PushCenter',keywords:'关于 软件更新 GitHub 安装包 免安装版',
+      {title:'软件版本',detail:version||'PushCenter',keywords:'关于 软件更新 GitHub 安装包 安装版',
         control:desktop.updates && <SoftwareUpdate api={desktop.updates} settings/>}
     ]},
     {title:'店铺与数据',icon:'shop',rows:[

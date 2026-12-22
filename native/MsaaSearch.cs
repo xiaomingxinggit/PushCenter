@@ -10,6 +10,26 @@ using Accessibility;
 static partial class ReadRoster {
     sealed class IncompleteSearchTree : Exception {}
 
+    static void PrepareSearchBox(string initial, Func<string> read, Action clear) {
+        if (initial == "") return;
+        const string changed = "钉钉搜索关键词已变化，已停止。";
+        string current = null;
+        if (!WaitForSearchRead(null, () => {
+            current = read();
+            return true;
+        }, 1000, 80)) throw new InvalidOperationException("未能核实钉钉搜索框，已停止。");
+        if (current == "") return;
+        if (current != initial) throw new InvalidOperationException(changed);
+        // set_accValue 异步生效。只清除进来时已有的内容，轮询期间绝不重复写入。
+        clear();
+        if (!WaitForSearchRead(null, () => {
+            var value = read();
+            if (value == "") return true;
+            if (value != initial) throw new InvalidOperationException(changed);
+            return false;
+        }, 1600, 80)) throw new InvalidOperationException("未能清空钉钉搜索框，已停止。");
+    }
+
     // Chromium 切页或刷新结果时可能销毁正在读取的辅助功能树。只重读，写操作都在轮询外。
     static bool WaitForSearchRead(SearchMatch match, Func<bool> read, int timeout, int poll) {
         bool interrupted = false;
@@ -18,7 +38,7 @@ static partial class ReadRoster {
             catch (COMException) {}
             catch (InvalidCastException) {}
             catch (IncompleteSearchTree) {}
-            match.Invalidate();
+            if (match != null) match.Invalidate();
             interrupted = true;
             return false;
         }, timeout, poll);
@@ -190,40 +210,69 @@ static partial class ReadRoster {
             return words.ToArray();
         }
 
-        public static Point? Find(IntPtr panel, SearchMatch match) {
+        static SearchView Begin(IntPtr panel, string target, string term) {
             SearchView page = null;
             IntPtr host = IntPtr.Zero;
-            string initial = null;
+            string initial = null, existing = null;
             // Chromium 首次启用辅助功能时会异步建树。仅尚未操作且接口不可用时允许 OCR。
-            if (!WaitForSearchRead(match, () => {
+            if (!WaitForSearchRead(null, () => {
                 page = Read(panel, host, false);
                 if (page == null) return false;
                 if (initial != null && page.section != initial) throw new InvalidOperationException(Changed);
                 initial = page.section;
                 host = page.renderer;
-                page.Verify("", Location(page.edit, 0));
-                if (initial != match.Section) {
-                    var tab = page.tabs[match.Section];
-                    if (!Usable(tab, Tab) || tab.get_accName(0) != match.Section) throw new InvalidOperationException(Changed);
-                    page.Verify("", Location(tab, 0));
-                }
+                existing = page.Verify(null, Location(page.edit, 0));
                 return true;
             }, 1500, 90)) {
                 Check(panel);
                 return null;
             }
-            if (initial != match.Section) {
-                Check(panel);
-                page.tabs[match.Section].accDoDefaultAction(0);
-                if (!WaitForSearchRead(match, () => {
+            PrepareSearchBox(existing, () => {
+                page = Read(panel, host, false);
+                if (page.section != initial) throw new InvalidOperationException(Changed);
+                return page.Verify(null, Location(page.edit, 0));
+            }, () => page.edit.set_accValue(0, ""));
+            if (initial != target) {
+                var tab = page.tabs[target];
+                if (!Usable(tab, Tab) || tab.get_accName(0) != target) throw new InvalidOperationException(Changed);
+                page.Verify("", Location(tab, 0));
+                tab.accDoDefaultAction(0);
+                if (!WaitForSearchRead(null, () => {
                     page = Read(panel, host, false);
-                    if (page.section != initial && page.section != match.Section) throw new InvalidOperationException(Changed);
+                    if (page.section != initial && page.section != target) throw new InvalidOperationException(Changed);
                     page.Verify("", Location(page.edit, 0));
-                    return page.section == match.Section;
+                    return page.section == target;
                 }, 1800, 80)) throw new InvalidOperationException("钉钉搜索分类未能切换，已停止。");
             }
-            Check(panel);
-            page.edit.set_accValue(0, match.Name);
+            page.Verify("", Location(page.edit, 0));
+            page.edit.set_accValue(0, term);
+            return page;
+        }
+
+        // 排班仍按完整文件名做 OCR，搜索框和分类与收件人共用同一套核验。
+        public static Action Roster(IntPtr panel, string term) {
+            var page = Begin(panel, "综合", term);
+            if (page == null) return null;
+            var host = page.renderer;
+            if (!WaitForSearchRead(null, () => {
+                page = Read(panel, host, false);
+                if (page.section != "综合") throw new InvalidOperationException(Changed);
+                string value = page.Verify(null, Location(page.edit, 0));
+                if (value == "") return false;
+                if (value != term) throw new InvalidOperationException(Changed);
+                return true;
+            }, 1600, 80)) throw new InvalidOperationException("未能确认钉钉排班搜索词，已停止。");
+            return () => {
+                page = Read(panel, host, false);
+                if (page.section != "综合") throw new InvalidOperationException(Changed);
+                page.Verify(term, Location(page.edit, 0));
+            };
+        }
+
+        public static Point? Find(IntPtr panel, SearchMatch match) {
+            var page = Begin(panel, match.Section, match.Name);
+            if (page == null) return null;
+            var host = page.renderer;
             var timer = Stopwatch.StartNew();
             Point? result = null;
             if (!WaitForSearchRead(match, () => {
@@ -239,14 +288,20 @@ static partial class ReadRoster {
         }
     }
 
-    static Point? FindSearchCard(IntPtr panel, string name, string nickname, string role, string department,
-        int members, bool confidential) {
+    static T SearchOperation<T>(Func<T> action) {
         try {
-            return SearchView.Find(panel, new SearchMatch(name, nickname, role, department, members, confidential));
+            return action();
         } catch (COMException) {
             throw new InvalidOperationException("钉钉搜索界面已失效，已停止。");
         } catch (InvalidCastException) {
             throw new InvalidOperationException("未能识别钉钉搜索控件，已停止。");
+        } catch (IncompleteSearchTree) {
+            throw new InvalidOperationException("钉钉搜索界面未能稳定，已停止。");
         }
+    }
+
+    static Point? FindSearchCard(IntPtr panel, string name, string nickname, string role, string department,
+        int members, bool confidential) {
+        return SearchOperation(() => SearchView.Find(panel, new SearchMatch(name, nickname, role, department, members, confidential)));
     }
 }

@@ -17,13 +17,9 @@
       { "from": "dist/native/ReadRoster.exe", "to": "native/ReadRoster.exe" },
       { "from": "dist/native/UpdateInstall.exe", "to": "native/UpdateInstall.exe" }
     ],
-    "target": ["nsis","portable"],
+    "target": ["nsis"],
     "signAndEditExecutable": false,
     "icon": "src/assets/LOGO.ico"
-  },
-  "portable": {
-    "artifactName": "PushCenter-Portable-${version}.${ext}",
-    "unpackDirName": true
   },
   "mac": {
     "target": "zip"

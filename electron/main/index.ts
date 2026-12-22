@@ -1,7 +1,6 @@
 import { app, BrowserWindow, dialog, Menu, nativeImage, shell, Tray } from 'electron'
-import { dirname, join } from 'node:path'
+import { join } from 'node:path'
 import { mkdirSync } from 'node:fs'
-import { writeFile } from 'node:fs/promises'
 import { fileURLToPath } from 'node:url'
 import { saveExport } from './save.ts'
 import { handlersFor } from './ipc.ts'
@@ -20,8 +19,6 @@ import { openPreferences } from './preferences.ts'
 import type { AutomationKind } from '../../src/center/preferences.ts'
 
 const paths=runtimePaths()
-const updateToken=process.env.PUSHCENTER_UPDATE_ACK
-delete process.env.PUSHCENTER_UPDATE_ACK
 const userData=join(paths.local,'PushCenter','desktop')
 mkdirSync(userData,{recursive:true})
 app.setPath('userData',userData)
@@ -275,13 +272,6 @@ if (!app.requestSingleInstanceLock()) {
     await registerHandlers()
     if (process.platform==='win32') tray=createTray()
     await createWindow(process.argv.includes(backgroundFlag))
-    // 便携包装器存活只表明开始解压。数据库和窗口就绪后，才通知助手可以移除旧包。
-    const outer=process.env.PORTABLE_EXECUTABLE_FILE
-    if(app.isPackaged && outer && updateToken && /^[a-f0-9]{32}$/.test(updateToken) &&
-       process.argv.includes('--updated') && detectInstallation()==='portable') {
-      await writeFile(join(dirname(outer),'.PushCenter-'+updateToken+'.ready'),'ready',{flag:'wx'})
-        .catch(()=>console.error('未能确认新版启动，已保留旧版备份。'))
-    }
   }).catch((error:unknown)=>{
     const reason=error instanceof Error && /[\u4e00-\u9fff]/.test(error.message) ? error.message :
       '请检查本机数据目录和程序文件。'

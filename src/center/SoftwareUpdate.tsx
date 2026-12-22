@@ -37,7 +37,7 @@ export function SoftwareUpdate({api,settings=false}:{api:UpdateRuntime;settings?
         <h2 id={heading}>软件更新</h2>
         <button className="plain square" aria-label="关闭软件更新" onClick={()=>dialog.current?.close()}><Icon name="close"/></button>
       </header>
-      <p>PushCenter {current} {mode==='portable'?'免安装版':mode==='installer'?'安装版':'本地运行'}</p>
+      <p>PushCenter {current} {mode==='installer'?'安装版':'本地运行'}</p>
       <div className="update-summary" role="status">
         <strong>{!info?'正在读取版本':!mode?'当前运行方式不支持就地更新':phase==='checking'?'正在检查 GitHub 正式版':
           phase==='latest'?'已是最新版本':phase==='error'?'未能检查更新':phase==='installing'?'正在准备重启':
@@ -46,7 +46,7 @@ export function SoftwareUpdate({api,settings=false}:{api:UpdateRuntime;settings?
         {phase==='downloading'?<>
           <progress aria-label="下载更新进度" value={size?received:undefined} max={size??1}/>
           <small>{percent===undefined?'已下载 '+mb(received):percent+'%  '+mb(received)+' / '+mb(size!)}</small>
-        </>:<p>{!mode?'请从安装版或免安装版启动软件。':phase==='ready'?'请先保存临时内容。更新会保留本机配置和历史数据。':
+        </>:<p>{!mode?'请使用 Windows 安装版检查更新。':phase==='ready'?'请先保存临时内容。更新会保留本机配置和历史数据。':
           phase==='available'?'下载后会核对 SHA-256，确认重启后才会安装。':
           '可在设置中管理自动检查。安装前会先征求你的确认。'}</p>}
       </div>

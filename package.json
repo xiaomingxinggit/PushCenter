@@ -1,6 +1,6 @@
 {
   "name": "push-center",
-  "version": "0.2.4",
+  "version": "0.2.5",
   "private": true,
   "description": "PushCenter 推送中心，支持三店采集、排班业绩核算与钉钉日报推送",
   "type": "module",
@@ -27,8 +27,7 @@
     "preview:web": "node --experimental-strip-types web/start.ts",
     "typecheck": "tsc --noEmit",
     "test:ui": "node --experimental-strip-types tests/dashboard.mjs",
-    "test:desktop": "node tests/desktop.mjs",
-    "test:portable": "node tests/portable-launch.mjs"
+    "test:desktop": "node tests/desktop.mjs"
   },
   "dependencies": {
     "@e965/xlsx": "0.20.3",

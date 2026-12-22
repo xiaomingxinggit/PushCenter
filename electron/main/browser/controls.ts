@@ -9,10 +9,9 @@ import type { BrowserAssistant } from './assistant.ts'
 
 export const backgroundFlag='--pushcenter-background'
 
-// 免安装版的主进程位于临时解压目录。启动项须指向外层程序，且仅在用户勾选时写入。
 function loginItem() {
   if (process.platform!=='win32' || !app.isPackaged || process.env.PUSHCENTER_HOME) return null
-  return {path:process.env.PORTABLE_EXECUTABLE_FILE || process.execPath,args:[backgroundFlag]}
+  return {path:process.execPath,args:[backgroundFlag]}
 }
 
 export function registerBrowser(windows:Set<BrowserWindow>,browser:ShopBrowser,directory:string,assistant:BrowserAssistant) {
@@ -63,7 +62,7 @@ export function registerBrowser(windows:Set<BrowserWindow>,browser:ShopBrowser,d
       buttons:['立即重启','稍后重启'],cancelId:1,defaultId:1,
     })
     if (choice.response===0) {
-      app.relaunch(process.env.PORTABLE_EXECUTABLE_FILE ? {execPath:process.env.PORTABLE_EXECUTABLE_FILE,args:[]} : {})
+      app.relaunch()
       app.quit()
     }
     return true

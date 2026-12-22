@@ -161,13 +161,27 @@ async function run() {
     '<div>请向右滑动完成拼图</div>','<div class="puzzle-slider"><div class="slider-handle">向右滑动</div></div>',
     '<div class="puzzle-slider"><span>向右滑动</span></div>',
     '<iframe title="滑块验证"></iframe>',
-    '<div id=captcha_container>验证码</div>','<section role=dialog><button>确认授权</button></section>']) {
+    '<section role=dialog><button>确认授权</button></section>','<div id=captcha_container>验证码</div>']) {
     await js('document.body.innerHTML='+JSON.stringify('<h2>验证场景</h2>'+panel))
     await assert.rejects(read(),/验证|授权/)
     await assert.rejects(action.run({...page(),action:'scroll',distance:30},context),/验证|授权/)
     assert.equal(wc.debugger.isAttached(),false,'敏感页面不占用调试连接')
   }
+  // 确保最后一个模拟验证页已被主进程识别，覆盖验证结束后恢复读取的路径。
+  const verifying=()=>hub.state().tabs.find(tab=>tab.id===wc.id).waiting
+  for (let i=0;i<80 && !verifying();i++) await delay(25)
+  assert.equal(verifying(),true)
   await js('document.body.innerHTML="<h1>新列表</h1><button onclick=window.sent=true>发布</button>"')
+  // DOM 已换页时，预加载脚本可能还在异步通知验证及遮罩状态。只等待状态，不重试助手操作。
+  for (let i=0;i<80;i++) {
+    try {hub.assertAvailable(wc.id);break}
+    catch (error) {
+      if (!/登录或验证|弹窗或遮罩/.test(error.message)) throw error
+      await delay(25)
+    }
+  }
+  assert.equal(verifying(),false)
+  hub.assertAvailable(wc.id)
   view=await read()
   const first={...page(),ref:byName('发布').ref,action:'click'}
   const shop=await open({type:'open',site:'shop',shop:'甲店'})

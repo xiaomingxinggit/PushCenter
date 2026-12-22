@@ -20,6 +20,9 @@ static partial class ReadRoster {
         return WaitForSearchRead(target, read, 4, 1);
     }
     public static Exception PartialFrame() { return new IncompleteSearchTree(); }
+    public static void Prepare(string initial, Func<string> read, Action clear) {
+        PrepareSearchBox(initial, read, clear);
+    }
     static uint GetDpiForWindow(IntPtr w) { throw new Exception("意外读取窗口"); }
     static bool IsWindowEnabled(IntPtr w) { throw new Exception("意外读取窗口"); }
     static bool IsWindowVisible(IntPtr w) { throw new Exception("意外读取窗口"); }
@@ -76,7 +79,44 @@ class MsaaSearchTests {
         return target.Observe(target.Section, target.Name, () => words, Panel, dpi, 1500);
     }
 
+    static void PreviousQuery() {
+        int clears = 0, reads = 0;
+        Action clear = () => clears++;
+        ReadRoster.Prepare("", () => { throw new Exception("空搜索框不应再次操作"); }, clear);
+        Must(clears == 0);
+        // 提交一次清空，允许旧值短暂残留。清空前和清空后都要核实控件内容。
+        ReadRoster.Prepare(Name, () => {
+            reads++;
+            if (reads == 1) Must(clears == 0);
+            else Must(clears == 1);
+            if (reads == 2) throw ReadRoster.PartialFrame();
+            return reads < 5 ? Name : "";
+        }, clear);
+        Must(clears == 1 && reads == 5);
+        ReadRoster.Prepare(Group, () => "", clear);
+        Must(clears == 1);
+        Blocked(() => ReadRoster.Prepare(Group, () => Name, clear));
+        Must(clears == 1);
+        Blocked(() => ReadRoster.Prepare(Group, () => clears == 1 ? Group : Name, clear));
+        Must(clears == 2);
+        Blocked(() => ReadRoster.Prepare(Group, () => Group, clear));
+        Must(clears == 3);
+        Blocked(() => ReadRoster.Prepare(Group, () => { throw new InvalidOperationException("失焦"); }, clear));
+        Must(clears == 3);
+        ReadRoster.Prepare(" ", () => clears == 3 ? " " : "", clear);
+        Must(clears == 4);
+        int refresh = 0;
+        ReadRoster.Prepare(Name, () => {
+            if (++refresh == 1) throw ReadRoster.PartialFrame();
+            return clears == 4 ? Name : "";
+        }, clear);
+        Must(clears == 5 && refresh == 3);
+        Blocked(() => ReadRoster.Prepare(Name, () => { throw ReadRoster.PartialFrame(); }, clear));
+        Must(clears == 5);
+    }
     static void Main() {
+        try { PreviousQuery(); }
+        catch (Exception error) { Console.Error.WriteLine("PreviousQuery: " + error.Message); Environment.Exit(1); }
         Blocked(() => ReadRoster.TryPanel(0));
         Blocked(() => ReadRoster.TryPanel(-101));
         Blocked(() => ReadRoster.TryPanel(-102));
