@@ -20,23 +20,48 @@ const values=Object.fromEntries(indicators.map(({key}:{key:string})=>[key,1]))
 const batch = { source:'trade_shop_trade_overview', start:day, end:day, collectedAt:at,
   shops:shopNames.map(shop=>({shop,indicators,current:values,previous:values,segments:segments(values)})) }
 
-test('三店日归档一次写入五组，重启后共用该批数据，缺组不能替换',async t=>{
-  const dir=await mkdtemp(join(tmpdir(),'pc-five-scopes-'))
+test('三店日归档一次写入七组，重启后共用该批数据，缺组不能替换',async t=>{
+  const dir=await mkdtemp(join(tmpdir(),'pc-seven-scopes-'))
   t.after(()=>rm(dir,{recursive:true,force:true,maxRetries:5}))
   const db=await LocalStore.open(dir)
   try {
     await db.operations.save(batch)
     const partial=structuredClone(batch)
     partial.collectedAt=next
-    delete partial.shops[0].segments.partner
+    delete partial.shops[0].segments.partnerCard
     await assert.rejects(db.operations.save(partial),/明细|合作/)
-    await assert.rejects(db.operations.save({...partial,shops:partial.shops.map(({segments,...row})=>row)}),/明细|五组/)
+    await assert.rejects(db.operations.save({...partial,shops:partial.shops.map(({segments,...row})=>row)}),/明细|七组/)
   } finally {db.close()}
   const fresh=await LocalStore.open(dir)
   try {
     assert.deepEqual(fresh.dailyBatch(day,0),batch)
     assert.deepEqual((await fresh.operations.summary()).batches,[batch])
   } finally {fresh.close()}
+})
+
+test('旧合作汇总归档可查看全店，不能生成新分组报告，补齐七组后复用新快照',async t=>{
+  const dir=await mkdtemp(join(tmpdir(),'pc-old-partner-'))
+  t.after(()=>rm(dir,{recursive:true,force:true,maxRetries:5}))
+  const db=await LocalStore.open(dir)
+  try {
+    const old=structuredClone(batch)
+    for (const row of old.shops) {
+      const {live,video,card,partnerLive}=row.segments
+      row.segments={live,video,card,partner:partnerLive}
+    }
+    const raw=new DatabaseSync(join(dir,'pushcenter.sqlite'))
+    try {
+      raw.prepare("INSERT INTO reports VALUES ('shop',?,?,?,?,?)").run(old.source,day,day,Date.parse(at),JSON.stringify(old))
+      const {batches,unreadable}=await db.operations.summary()
+      assert.deepEqual(unreadable,[])
+      assert.deepEqual(batches[0].shops.map(row=>row.current),batch.shops.map(row=>row.current))
+      assert.equal(db.tradeBatch({start:day,end:day}),undefined)
+      assert.equal(raw.prepare("SELECT payload FROM reports WHERE source='shop'").get()?.payload,JSON.stringify(old))
+    } finally {raw.close()}
+    await assert.rejects(db.operations.save(old),/明细|七组/)
+    await db.operations.save({...batch,collectedAt:next})
+    assert.deepEqual(db.dailyBatch(day,0),{...batch,collectedAt:next})
+  } finally {db.close()}
 })
 
 test('旧首页归档不能导入、预览或定时发送，同一天可以重新采集成交概览',async t=>{

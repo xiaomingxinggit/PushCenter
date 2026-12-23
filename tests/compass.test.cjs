@@ -23,8 +23,9 @@ test('多日区间查询全店成交概览，忽略展示勾选并请求全部�
   })
 })
 
-test('单日按所选自然日请求五组完整指标，核对每组筛选与日期回显', () => {
-  const scopes={all:['0','0'],live:['1','1'],video:['1','2'],card:['1','3'],partner:['2','0']}
+test('单日按所选自然日请求七组完整指标，核对每组筛选与日期回显', () => {
+  const scopes={all:['0','0'],live:['1','1'],video:['1','2'],card:['1','3'],
+    partnerLive:['2','1'],partnerVideo:['2','2'],partnerCard:['2','3']}
   for (const date of ['2024-02-29','2026-12-19']) {
     const range={start:date,end:date}
     const day=date.replaceAll('-','/')+' 00:00:00'
@@ -43,8 +44,11 @@ test('单日按所选自然日请求五组完整指标，核对每组筛选与�
       meta.date_type=2
       meta.content_type=content_type==='0'?1:0
       assert.throws(()=>readCard(body,indicators,range,'',key),/筛选/)
+      meta.content_type=+content_type
+      meta.operate_type=operate_type==='1'?2:1
+      assert.throws(()=>readCard(body,indicators,range,'',key),/筛选/)
     }
-    for (const invalid of ['other','constructor','__proto__']) assert.throws(()=>tradeQuery(range,indicators,invalid),/筛选/)
+    for (const invalid of ['partner','other','constructor','__proto__']) assert.throws(()=>tradeQuery(range,indicators,invalid),/筛选/)
   }
 })
 

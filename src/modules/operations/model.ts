@@ -74,12 +74,17 @@ export function parseBatch(value: unknown, expected?: Range): Batch {
   if (!Array.isArray(shops) || shops.length !== shopNames.length) throw new Error('运营归档必须包含完整三店数据。')
   const detailed = shops.some(row => row?.segments !== undefined)
   if (detailed && start !== end) throw new Error('成交概览明细仅支持单个自然日。')
+  // 旧版三店均只有合作合计。保留全店数据供运营查看，分载体报告需补采当天。
+  const legacy = detailed && shops.every(row => {
+    const keys = Object.keys(row?.segments ?? {})
+    return keys.length===4 && ['live','video','card','partner'].every(key=>keys.includes(key))
+  })
   return { source, start, end, collectedAt, shops: shopNames.map(shop => {
     const row = shops.find(item => item?.shop === shop)
     if (!row) throw new Error('运营归档店铺缺失或重复。')
     const indicators = parseIndicators(row.indicators)
     const result:ShopRow = { shop, indicators, ...parseComparison(row,indicators,shop) }
-    if (detailed) {
+    if (detailed && !legacy) {
       const segments = {} as Record<Segment,Comparison>
       for (const key of segmentKeys) {
         segments[key] = parseComparison(row.segments?.[key],indicators,shop+' '+tradeScopes[key].label)
@@ -90,11 +95,11 @@ export function parseBatch(value: unknown, expected?: Range): Batch {
   }) }
 }
 
-// 历史归档可以查看。日采集入库和定时日报都必须拿到同一次完整的三店五组数据。
+// 日采集入库和定时日报都必须拿到同一次完整的三店七组数据。
 export function parseCollection(value: unknown, expected?: Range): Batch {
   const batch=parseBatch(value,expected)
   if (batch.start===batch.end && batch.shops.some(row=>!row.segments)) {
-    throw new Error('日采集缺少自营或合作明细，请重新采集三店五组数据。')
+    throw new Error('日采集缺少自营或合作明细，请重新采集三店七组数据。')
   }
   return batch
 }
@@ -126,7 +131,7 @@ export type Report = ReturnType<typeof evaluateReport>
 
 export function dailyTrade(batches:Batch[],range:Range) {
   const byDay=new Map(batches.filter(b=>b.start===b.end && b.source===tradeSource &&
-    b.shops.length===shopNames.length && b.shops.every(row=>row.segments)).map(b=>[b.start,b]))
+    b.shops.length===shopNames.length && b.shops.every(row=>segmentKeys.every(key=>row.segments?.[key]))).map(b=>[b.start,b]))
   const dates=calendarDays(range)
   const missing=dates.filter(date=>!byDay.has(date))
   return {missing,days:dates.flatMap(date=>byDay.get(date) ?? [])}

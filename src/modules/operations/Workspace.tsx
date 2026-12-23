@@ -89,17 +89,17 @@ function TradeWorkspace({ date, setDate, preview, selectedTemplate, selectTempla
       <div className="douyin-summary"><DouyinTables report={result.report}/></div>
       <p>消耗取店铺绑定投放消耗。成交 ROI = 成交 ÷ 消耗，净成交 ROI = 净成交 ÷ 消耗。</p>
       {period==='day' && batch && <details className="ops-fields daily-raw">
-        <summary>查看五组原始指标</summary><DailyIndicators shops={batch.shops}/>
+        <summary>查看七组原始指标</summary><DailyIndicators shops={batch.shops}/>
       </details>}
     </>}
     {!available &&
       <section className="ops-empty">
         <Icon name="chart" />
-        <h2>{loading ? '正在读取归档' : busy ? '正在采集三店' : missing ? '当前归档缺少自营和合作明细' : '当前周期暂无数据'}</h2>
+        <h2>{loading ? '正在读取归档' : busy ? '正在采集三店' : missing ? '当前归档缺少完整的载体明细' : '当前周期暂无数据'}</h2>
         {douyin && range && <p>{fill ? '缺少 '+result?.missing.length+' 天三店明细，首个缺失日期为 '+result?.missing[0]+'。' :
-          '与运营日报共用三店数据，按自营直播、自营短视频、自营商品卡和合作不限展示。'}</p>}
+          '与运营日报共用三店数据，自营和合作均按直播、短视频、商品卡展示。'}</p>}
         <p>{!range ? '运营数据最晚统计到北京时间昨天。' :
-          missing ? (desktop ? '请重新采集当天的三店数据。' : '请导入当天包含五组数据的三店归档。') :
+          missing ? (desktop ? '请重新采集当天的三店数据。' : '请导入当天包含七组数据的三店归档。') :
           fill ? desktop ? '补采只查询缺失的自然日，已采集的日期会直接复用。' : '请逐日导入缺失的三店归档。' :
           window.desktopRuntime?.browser ? '请先在内置浏览器分别登录三家抖店。需要验证时会打开对应页面。' :
           desktop ? '请在各店的 Chrome 窗口完成登录或验证。出现验证码的窗口会保留，采集结束后可手动关闭。' :

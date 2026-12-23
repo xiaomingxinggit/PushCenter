@@ -24,10 +24,13 @@ function textContrast(element) {
 async function checkSaleGroups(root) {
   const groups=root.locator('section[data-sale]')
   assert.deepEqual(await groups.locator('h2').allTextContents(),['自营','合作'])
-  assert.deepEqual(await groups.first().locator('thead th:first-child').allTextContents(),['直播','短视频','商品卡'])
-  assert.deepEqual(await groups.last().locator('thead th:first-child').allTextContents(),['载体不限'])
-  for (const name of ['自营直播','自营短视频','自营商品卡','合作不限']) {
-    assert.equal(await root.getByRole('table',{name,exact:true}).count(),1)
+  for (const sale of ['自营','合作']) {
+    const group=root.getByRole('region',{name:sale,exact:true})
+    const carriers=['直播','短视频','商品卡']
+    assert.deepEqual(await group.locator('thead th:first-child').allTextContents(),carriers)
+    for (const carrier of carriers) {
+      assert.equal(await group.getByRole('table',{name:sale+carrier,exact:true}).count(),1)
+    }
   }
   const tones=await groups.evaluateAll(items=>items.map(item=>[
     getComputedStyle(item.querySelector('h2')).color,
@@ -226,10 +229,10 @@ try {
   assert.equal(await page.locator('.ops-fields li').count(),20)
   assert.match(await page.locator('.ops-fields li').nth(5).innerText(),/净成交金额[\s\S]*直接读取/)
   assert.match(await page.locator('.ops-shop').first().innerText(),/净成交金额\s+1,900\.00/)
-  // 切换工作区沿用同一天的三店数据，历史全店归档不会被当作四组明细。
+  // 切换工作区沿用同一天的三店数据，历史全店归档不会被当作六组明细。
   await link('抖音每日数据')
   assert.equal(await page.getByLabel('抖音数据日期').inputValue(),today)
-  await page.getByText(/缺少自营和合作明细/).waitFor()
+  await page.getByText(/缺少完整的载体明细/).waitFor()
   const daily={...batch,shops:batch.shops.map((r,i)=>{
     const segments=trade.segments(r.current)
     segments.video.current.ad_cost=i===0?null:i===1?0:15.5
@@ -239,42 +242,47 @@ try {
   await importDaily(daily)
   const panels=page.locator('.douyin-summary [data-segment]')
   await panels.first().waitFor()
-  assert.equal(await panels.count(),4)
+  assert.equal(await panels.count(),6)
   await checkSaleGroups(page.locator('.douyin-summary'))
-  assert.deepEqual(await panels.locator('caption').allTextContents(),['自营直播','自营短视频','自营商品卡','合作不限'])
+  assert.deepEqual(await panels.locator('caption').allTextContents(),['自营直播','自营短视频','自营商品卡','合作直播','合作短视频','合作商品卡'])
   assert.deepEqual(await panels.nth(1).locator('[data-metric="ad"] td').allTextContents(),['0.00','—','15.50'])
   assert.deepEqual(await panels.nth(1).locator('[data-metric="roi"] td').allTextContents(),['—','—','6.58'])
-  await page.getByText('查看五组原始指标').click()
+  await page.getByText('查看七组原始指标').click()
   const table=page.getByRole('table',{name:'分组对比'})
   await table.waitFor()
-  assert.equal(await table.locator('tbody tr').count(),5)
+  assert.equal(await table.locator('tbody tr').count(),7)
   const scopeValues=name=>table.locator('tr').filter({hasText:name}).locator('td').allTextContents()
   assert.deepEqual(await scopeValues('自营短视频'),['0.00','—','15.50'])
   assert.deepEqual(await scopeValues('全店不限'),['160.00','160.00','160.00'])
   const metric=page.getByLabel('对比指标')
   assert.equal(await metric.locator('option').count(),58)
   await metric.selectOption('income_amt')
-  assert.deepEqual(await scopeValues('合作不限'),['104.00','104.00','104.00'])
-  await click('合作不限')
+  assert.deepEqual(await scopeValues('合作直播'),['104.00','104.00','104.00'])
+  assert.deepEqual(await scopeValues('合作短视频'),['105.00','105.00','105.00'])
+  assert.deepEqual(await scopeValues('合作商品卡'),['106.00','106.00','106.00'])
+  await click('合作商品卡')
   await page.evaluate(()=>Promise.all(document.getAnimations().map(a=>a.finished.catch(()=>{}))))
-  assert.ok(await button('合作不限').evaluate(textContrast)>=4.5,
+  assert.ok(await button('合作商品卡').evaluate(textContrast)>=4.5,
     '鼠标悬停在已选择的分组上仍应保持高对比度')
   const detail=page.locator('.daily-indicators')
   assert.equal(await detail.locator('tbody tr').count(),58)
   assert.equal(await detail.locator('caption').count(),4)
   await click('上期')
-  assert.deepEqual(await scopeValues('合作不限'),['54.00','54.00','54.00'])
+  assert.deepEqual(await scopeValues('合作商品卡'),['56.00','56.00','56.00'])
   const income=detail.getByRole('rowheader',{name:'成交金额',exact:true}).locator('..')
-  assert.deepEqual(await income.locator('td').allTextContents(),['54.00','54.00','54.00'])
+  assert.deepEqual(await income.locator('td').allTextContents(),['56.00','56.00','56.00'])
   await click('本期')
   await button('自营直播').press('Enter')
   assert.equal(await button('自营直播').getAttribute('aria-pressed'),'true')
   assert.deepEqual(await income.locator('td').allTextContents(),['101.00','101.00','101.00'])
   await metric.selectOption('ad_cost')
-  for (const [width,height] of [[1160,808],[820,620],[440,800],[320,600]]) {
+  for (const [width,height] of [[1440,960],[1160,808],[820,620],[440,800],[320,600]]) {
     await page.setViewportSize({width,height})
     await page.emulateMedia({colorScheme:width===820?'dark':'light'})
     await checkSaleGroups(page.locator('.douyin-summary'))
+    const columns=await panels.evaluateAll(tables=>tables.map(el=>Math.round(el.getBoundingClientRect().x)))
+    assert.deepEqual(columns.slice(0,3),columns.slice(3))
+    if(width===1440 || width<=820) assert.equal(new Set(columns).size,width===1440?3:1)
     await page.evaluate(()=>Promise.all(document.getAnimations().map(a=>a.finished.catch(()=>{}))))
     assert.ok(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth+1))
     assert.ok(await page.locator('.daily-comparison,.daily-indicators').evaluateAll(sections=>
@@ -284,21 +292,25 @@ try {
     await page.screenshot({path:'dist/check/douyin-'+width+'.png'})
   }
   await page.setViewportSize({width:1160,height:808})
-  await page.getByText('查看五组原始指标').click()
+  await page.getByText('查看七组原始指标').click()
   await click('预览日报')
   const douyinPage=preview.locator('#douyin-page')
   await douyinPage.waitFor()
   await checkSaleGroups(douyinPage)
   assert.equal(await page.getByLabel('推送模板').inputValue(),'douyin-daily/douyin-day')
-  assert.equal(await douyinPage.locator('[data-segment]').count(),4)
-  assert.equal(await douyinPage.locator('[data-metric]').count(),20)
+  assert.equal(await douyinPage.locator('[data-segment]').count(),6)
+  assert.equal(await douyinPage.locator('[data-metric]').count(),30)
+  assert.deepEqual(await douyinPage.locator('[data-sale="partner"] [data-metric="roi"] td:first-of-type').allTextContents(),
+    ['7.43','7.00','6.63'])
   assert.deepEqual(await douyinPage.locator('[data-segment="live"] [data-metric="roi"] td').allTextContents(),['9.18','9.18','9.18'])
   assert.deepEqual(await douyinPage.locator('[data-segment="live"] [data-metric="netRoi"] td').allTextContents(),['172.73','86.36','259.09'])
   await click('手机')
   assert.equal(await douyinPage.evaluate(el=>el.scrollWidth<=el.clientWidth+1),true)
   const [douyinFile]=await Promise.all([page.waitForEvent('download'),click('导出 HTML')])
   assert.equal(douyinFile.suggestedFilename(),'抖音数据日报_'+today+'.html')
-  assert.doesNotMatch(await readFile(await douyinFile.path(),'utf8'),/全店不限|退款率|\u00b7|NaN|Infinity|undefined/)
+  const douyinHtml=await readFile(await douyinFile.path(),'utf8')
+  assert.doesNotMatch(douyinHtml,/全店不限|合作不限|载体不限|退款率|\u00b7|NaN|Infinity|undefined/)
+  assert.match(douyinHtml,/合作直播[\s\S]+合作短视频[\s\S]+合作商品卡/)
   await click('电脑')
   await link('运营汇总')
   assert.equal(await page.getByLabel('运营日期',{exact:true}).inputValue(),today)

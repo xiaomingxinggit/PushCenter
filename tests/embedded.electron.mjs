@@ -60,12 +60,12 @@ async function collectors(hub,reveal,shell) {
     const trade=steps.filter(e=>e.shop===shop && e.source==='compass' && e.host==='compass.jinritemai.com' && e.http)
     assert.ok(trade.some(e=>!e.total))
     assert.deepEqual(trade.filter(e=>e.unit==='项').map(e=>[e.completed,e.total]),
-      Array.from({length:6},(_,i)=>[[i,6],[i+1,6]]).flat())
+      Array.from({length:8},(_,i)=>[[i,8],[i+1,8]]).flat())
   }
   assert.deepEqual(batch.shops.map(item=>item.current.pay_amt),[1,1.01,1.02])
   for (const [i,{segments}] of batch.shops.entries()) {
-    assert.deepEqual(['live','video','card','partner'].map(k=>segments[k].current.pay_amt),
-      [200,300,400,500].map(v=>(v+i)/100))
+    assert.deepEqual(['live','video','card','partnerLive','partnerVideo','partnerCard'].map(k=>segments[k].current.pay_amt),
+      [200,300,400,500,600,700].map(v=>(v+i)/100))
   }
   assert.deepEqual(saved.map(item=>item.shop),names)
   assert.deepEqual(options.visits,['902','702','902'],'抖店基础账户进入直播账户后原路切回')

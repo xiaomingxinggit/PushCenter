@@ -30,7 +30,7 @@ function card(index=0) {
   return {st:0,data:{module_data:{homepage_core_index:{compass_general_multi_index_card_value:{data:[row]}}}}}
 }
 function segments(values) {
-  return Object.fromEntries(['live','video','card','partner'].map((key,i)=>[key,{
+  return Object.fromEntries(['live','video','card','partnerLive','partnerVideo','partnerCard'].map((key,i)=>[key,{
     current:{...values,ad_cost:11+i,income_amt:101+i},previous:{...values,ad_cost:i,income_amt:51+i},
   }]))
 }

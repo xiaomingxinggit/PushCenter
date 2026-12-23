@@ -28,7 +28,7 @@ test('报告工具沿用四类统计口径，不传排班原件、素材编号�
   actions.set('roi:saved',async()=>({shifts:[{store:shop,role:'主播',person:'示例',date,startMinute:0,endMinute:60}],bytes:'private'}))
   actions.set('roi:hours',async()=>({hours:[{store:shop,date,hour:0,gmv:123,cost:10}]}))
   const metrics={current:{income_amt:120,net_income_amt:96,ad_cost:30},previous:{}}
-  const segments={live:metrics,video:metrics,card:metrics,partner:metrics}
+  const segments={live:metrics,video:metrics,card:metrics,partnerLive:metrics,partnerVideo:metrics,partnerCard:metrics}
   actions.set('operations:list',async()=>({batches:[{...source,source:tradeSource,shops:shopNames.map(shop=>({shop,...metrics,segments}))}]}))
   actions.set('video:list',async()=>({batches:[
     {...source,start:'2024-11-04',source:videoSource,accounts:[{name:'other-date'}]},
@@ -39,6 +39,7 @@ test('报告工具沿用四类统计口径，不传排班原件、素材编号�
   assert.match(data,/12\.3/)
   assert.match(data,/"afterRoi":3\.2/)
   assert.match(data,/"live"/)
+  for (const key of ['partnerLive','partnerVideo','partnerCard']) assert.ok(data.includes('"'+key+'"'))
   assert.match(data,/1\.68/)
   assert.doesNotMatch(data,/private|other-date|materialId|accountId|bytes|startMinute/)
   assert.equal(confirmed.length,4)

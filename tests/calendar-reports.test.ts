@@ -35,7 +35,9 @@ test('连续日采集后周一恰逢月初，三份日周月报共用自然日�
         assert.match(groups[0],/<h2>自营<\/h2>/)
         assert.match(groups[1],/<h2>合作<\/h2>/)
         assert.deepEqual(groups.map(g=>Array.from(g.matchAll(/data-segment="(\w+)"/g),m=>m[1])),
-          [['live','video','card'],['partner']])
+          [['live','video','card'],['partnerLive','partnerVideo','partnerCard']])
+        for (const section of groups) assert.deepEqual(Array.from(section.matchAll(/<thead><tr><th scope="col">([^<]+)/g),m=>m[1]),
+          ['直播','短视频','商品卡'])
       }
       reports.push(html.match(/<title>([^<]+)<\/title>/)?.[1]??'')
       return Buffer.from('模拟测试图片')

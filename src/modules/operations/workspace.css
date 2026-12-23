@@ -50,7 +50,7 @@
 .daily-indicators h2 { font-size:16px; }
 .douyin-summary .douyin-group { display:grid; gap:12px; grid-template-columns:minmax(0,1fr); }
 @container (min-width:1120px) {
-  .douyin-summary .douyin-group[data-sale="self"] { grid-template-columns:repeat(3,minmax(0,1fr)); }
+  .douyin-summary .douyin-group { grid-template-columns:repeat(3,minmax(0,1fr)); }
 }
 .douyin-summary table {
   table-layout:fixed; width:100%; border-collapse:separate; border-spacing:0;

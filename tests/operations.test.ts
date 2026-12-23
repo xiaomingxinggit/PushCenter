@@ -35,9 +35,9 @@ const daily = () => {
   return {...data,shops:data.shops.map(row=>({...row,segments:segments(row.current)}))}
 }
 
-test('三店五组保留本期上期、零和空值，运营日报仍只读全店，拒绝缺组、错期或漏指标',()=>{
+test('三店七组保留本期上期、零和空值，运营日报仍只读全店，拒绝缺组、错期或漏指标',()=>{
   const data=daily()
-  data.shops[0].segments.partner.current.ad_cost=null
+  data.shops[0].segments.partnerVideo.current.ad_cost=null
   data.shops[2].segments.live.current.ad_cost=0
   const result=parseBatch(data)
   assert.deepEqual(result,data)
@@ -64,7 +64,7 @@ test('日采集不能只返回全店，缺组失败保留同日完整快照，�
   jobs.start({date,period:'day'})
   await jobs.settled()
   assert.equal(jobs.view().state,'failed')
-  assert.match(jobs.view().message,/明细|五组/)
+  assert.match(jobs.view().message,/明细|七组/)
   assert.deepEqual((await archive.summary()).batches,[previous])
   jobs.start({date,period:'week'})
   await jobs.settled()
@@ -72,7 +72,7 @@ test('日采集不能只返回全店，缺组失败保留同日完整快照，�
   assert.equal((await archive.summary()).batches.length,2)
 })
 
-test('四组按店汇总每日金额后算双 ROI，全店、被投消耗和上期不参与，未出数不补零',()=>{
+test('六组按店汇总每日金额后算双 ROI，全店、被投消耗和上期不参与，未出数不补零',()=>{
   const range={start:'2026-06-01',end:'2026-06-07'}
   const days=Array.from({length:7},(_,i)=>{
     const day=addDays(range.start,i)
@@ -81,23 +81,27 @@ test('四组按店汇总每日金额后算双 ROI，全店、被投消耗和上�
     Object.assign(row.shops[0].segments.live.current,{ad_cost:i?1:4,ad_costed_amt:100,income_amt:i?3:18,net_income_amt:i?2:5})
     row.shops[1].segments.card.current.ad_cost=0
     row.shops[2].segments.video.current.ad_cost=0.1
-    if (!i) row.shops[1].segments.partner.current.income_amt=null
+    if (!i) row.shops[1].segments.partnerLive.current.income_amt=null
+    Object.assign(row.shops[0].segments.partnerVideo.current,{ad_cost:i?2:8,income_amt:i?5:20,net_income_amt:i?3:14})
+    row.shops[2].segments.partnerCard.current.ad_cost=0
     return parseBatch(row)
   })
   const report=trade.douyinReport([...days].reverse(),range)
-  assert.deepEqual(Object.keys(report.groups),['live','video','card','partner'])
+  assert.deepEqual(Object.keys(report.groups),['live','video','card','partnerLive','partnerVideo','partnerCard'])
   assert.deepEqual(report.groups.live[0],{shop:shopNames[0],ad:10,gmv:36,gsv:17,roi:3.6,netRoi:1.7})
   assert.equal(report.groups.card[1].roi,null)
   assert.equal(report.groups.card[1].netRoi,null)
   assert.equal(report.groups.video[2].ad,.7)
-  assert.equal(report.groups.partner[1].gmv,null)
-  assert.equal(report.groups.partner[1].roi,null)
-  assert.equal(report.groups.partner[1].netRoi,1900/14)
+  assert.equal(report.groups.partnerLive[1].gmv,null)
+  assert.equal(report.groups.partnerLive[1].roi,null)
+  assert.equal(report.groups.partnerLive[1].netRoi,1900/14)
+  assert.deepEqual(report.groups.partnerVideo[0],{shop:shopNames[0],ad:20,gmv:50,gsv:32,roi:2.5,netRoi:1.6})
+  assert.deepEqual(report.groups.partnerCard[2],{shop:shopNames[2],ad:0,gmv:742,gsv:19950,roi:null,netRoi:null})
   assert.throws(()=>trade.douyinReport([...days.slice(1),days[1]],range),/2026-06-01/)
   assert.throws(()=>trade.douyinReport([parseBatch(batch())],{start:date,end:date}),/明细|缺少/)
 })
 
-test('抖音周报按自然日补缺，复用已采集的五组，不查询跨天汇总',async t=>{
+test('抖音周报按自然日补缺，复用七组完整的日期，旧合作合计需要补采',async t=>{
   const dir=await mkdtemp(join(tmpdir(),'ops-calendar-'))
   t.after(()=>rm(dir,{recursive:true,force:true}))
   const archive=new OperationsArchive(dir)
@@ -108,6 +112,20 @@ test('抖音周报按自然日补缺，复用已采集的五组，不查询跨�
     return {...daily(),...range,collectedAt:'2026-06-08T08:05:00Z'}
   })
   await archive.save(daily())
+  const oldDay='2026-06-02'
+  const old={...daily(),start:oldDay,end:oldDay}
+  for (const row of old.shops) {
+    const {live,video,card,partnerLive}=row.segments
+    row.segments={live,video,card,partner:partnerLive}
+  }
+  const oldRange={start:oldDay,end:oldDay}
+  assert.deepEqual(trade.dailyTrade([old],oldRange).missing,[oldDay])
+  assert.throws(()=>trade.parseCollection(old),/明细|七组/)
+  await writeFile(join(dir,oldDay+'_'+oldDay+'.json'),JSON.stringify(old))
+  const history=await archive.summary()
+  assert.deepEqual(history.unreadable,[])
+  assert.equal(history.batches.length,2)
+  assert.deepEqual(trade.dailyTrade(history.batches,oldRange).missing,[oldDay])
   for(let i=0;i<2;i++){
     jobs.start({date,period:'week',source:'douyin'})
     await jobs.settled()

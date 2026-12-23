@@ -12,7 +12,7 @@ import groupCss from './douyin.css?raw'
 
 const saleGroups=[
   {id:'self',label:'自营',carriers:[['live','直播'],['video','短视频'],['card','商品卡']]},
-  {id:'partner',label:'合作',carriers:[['partner','载体不限']]},
+  {id:'partner',label:'合作',carriers:[['partnerLive','直播'],['partnerVideo','短视频'],['partnerCard','商品卡']]},
 ] as const
 const metrics=[
   ['ad','消耗',money],['gmv','成交',money],['gsv','净成交',money],
@@ -64,5 +64,5 @@ export function douyinDocument(report:DouyinReport,period:Period):Extract<Draft,
   })
   const text=[title+'  '+span(report),note,...blocks].join('\n\n')
   return {status:'ready',filename:title+'_'+report.start+'.html',html,text,images:[{kind:'douyin',html}],
-    message:span(report)+'，三店自营直播、短视频、商品卡和合作不限。'}
+    message:span(report)+'，三店自营和合作均按直播、短视频、商品卡展示。'}
 }
