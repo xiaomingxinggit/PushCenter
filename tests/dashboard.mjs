@@ -337,6 +337,24 @@ try {
   assert.match(douyinHtml,/全店直播[\s\S]+全店短视频[\s\S]+全店商品卡/)
   assert.match(douyinHtml,/合作直播[\s\S]+合作短视频[\s\S]+合作商品卡/)
   await click('电脑')
+  // 切换同一视口下的所有模板和周期，不能移动左栏或改变右侧预览外框。
+  const templateSelect=page.getByLabel('推送模板')
+  const geometry=()=>page.locator('.center-home, .center-options, .center-preview').evaluateAll(nodes=>
+    nodes.map(node=>{const {x,width}=node.getBoundingClientRect();return [x,width]}))
+  const keys=await templateSelect.locator('option').evaluateAll(options=>options.map(o=>o.value))
+  for (const width of [1968,1160,820,440]) {
+    await page.setViewportSize({width,height:820})
+    await templateSelect.selectOption('host-performance/daily')
+    const normal=await geometry()
+    for (const key of keys) {
+      await templateSelect.selectOption(key)
+      assert.deepEqual(await geometry(),normal,'推送模板外框位移 '+key+' '+width)
+    }
+    await templateSelect.selectOption('douyin-daily/douyin-day')
+    await douyinPage.waitFor()
+    assert.ok(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth))
+  }
+  await page.setViewportSize({width:1160,height:808})
   await link('运营汇总')
   assert.equal(await page.getByLabel('运营日期',{exact:true}).inputValue(),today)
   await click('预览日报')

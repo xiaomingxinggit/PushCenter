@@ -175,20 +175,31 @@ export async function sendStudioGroup(root:string, raw:unknown, saved:StudioGrou
   }
 }
 
+// 只在本次服务的手动导出和复制之间复用最后一张图。每次先核验原稿，定时和推送独立渲染。
+export function sharePreviewCapture(capture: Capture): Capture {
+  let last: { html: string; layout?: PictureLayout; png: Promise<Buffer> } | undefined
+  return (html,layout) => {
+    if (last?.html === html && last.layout === layout) return last.png
+    const png = capture(html,layout)
+    last = { html, layout, png }
+    void png.catch(() => { if (last?.png === png) last = undefined })
+    return png
+  }
+}
+
+// parsePreview 只接受与报告原稿相符的一张图。导出和剪贴板共用相同的模板核验及完整 PNG。
+export async function renderPreviewPicture(raw: unknown, capture: Capture, original?:VideoOriginal) {
+  const {name, images:[{kind,html}], layout} = parsePreview(raw,original)
+  return {filename:attachmentName(name,kind), data:await capture(html,layout)}
+}
+
 export async function savePictures(directory: string, schedule: string, raw: unknown, capture: Capture, original?:VideoOriginal) {
   if (resolve(directory).toLowerCase() === resolve(schedule).toLowerCase()) throw new Error('排班文件夹仅存放排班表，请选择其他图片目录。')
-  const {name, images, layout} = parsePreview(raw,original)
-  const written: string[] = []
+  const {filename,data}=await renderPreviewPicture(raw,capture,original)
   try {
-    for (const {kind,html} of images) {
-      const filename = attachmentName(name, kind)
-      const data = await capture(html,layout)
-      await writeFile(join(directory, filename), data, { flag: 'wx', mode: 0o600 })
-      written.push(filename)
-    }
-    return written
+    await writeFile(join(directory, filename), data, { flag: 'wx', mode: 0o600 })
+    return [filename]
   } catch (error) {
-    for (const file of written) await rm(join(directory, file), {force: true})
     if ((error as NodeJS.ErrnoException).code === 'EEXIST') throw new Error('目录已有同名图片，请选择其他目录。')
     throw error
   }

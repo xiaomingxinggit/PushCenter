@@ -45,7 +45,7 @@ export function webApi(actions: Actions) {
     const key = route && route[1] + ':' + route[2]
     const run = key && actions.get(key)
     if (!run) return reply(res,404,{error:'未知操作。'})
-    const preview = key === 'center:save-pictures' || key === 'center:prepare-dingtalk' ||
+    const preview = key === 'center:save-pictures' || key === 'center:preview-picture' || key === 'center:prepare-dingtalk' ||
       key === 'center:send-dingtalk' || key === 'center:send-studio-group'
     const screenshot = key === 'center:recognize-screenshot'
     let input: unknown
@@ -66,6 +66,7 @@ export function webApi(actions: Actions) {
     } catch { return reply(res,400,{error:'请求内容无效。'}) }
     try {
       let data = await run(input)
+      if (key==='center:preview-picture' && data instanceof Uint8Array) data=Buffer.from(data).toString('base64')
       if (data && (key === 'roi:saved' || key === 'roi:sync')) {
         const { bytes, shifts, downloadedAt, sameContent } = data as ScheduleResult
         data = { bytes: Buffer.from(bytes).toString('base64'), shifts, downloadedAt, sameContent }

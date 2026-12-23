@@ -9,6 +9,7 @@ import { Settings } from './Settings.tsx'
 import { ShopBrowserPanel } from './ShopBrowserPanel.tsx'
 import { DingTalk } from './DingTalk.tsx'
 import { DingTalkProgress } from './DingTalkProgress.tsx'
+import { ReportPreview } from './ReportPreview.tsx'
 import { saveFile } from './save.ts'
 
 type NavItem = { href: string; name: string }
@@ -150,28 +151,10 @@ function ComposerOptions({ catalog, item, select, date, setDate, draft }: Compos
 function Composer({ active, ...props }: ComposerProps & { active: boolean }) {
   const { module, template } = props.item
   const draft = template.useDraft(props.date)
-  const [phone, setPhone] = useState(false)
   // 保留预览文档和阅读位置，离开时仍卸载操作区，避免恢复旧的推送确认。
   return <main className="wrap center-home" data-scope={template.scope} inert={!active} aria-hidden={!active}>
     {active && <ComposerOptions {...props} draft={draft} />}
-    <section className="center-preview" aria-label="推送预览">
-      <header className="center-tools">
-        <h2>内容预览</h2>
-        <div className="segmented" role="group" aria-label="预览宽度">
-          <button aria-pressed={!phone} onClick={() => setPhone(false)}><Icon name="monitor" />电脑</button>
-          <button aria-pressed={phone} onClick={() => setPhone(true)}><Icon name="phone" />手机</button>
-        </div>
-      </header>
-      <div className={'center-canvas' + (phone ? ' is-phone' : '')}>
-        {draft.status === 'ready' ? <iframe sandbox="" title="推送预览" srcDoc={draft.html} /> :
-          <div className="empty" role="status">
-            <Icon name="file" />
-            <h2>{draft.status === 'loading' ? '等待数据' : draft.status === 'error' ? '无法读取数据' : '暂无可预览的内容'}</h2>
-            <p>{clean(draft.message)}</p>
-            <a href={modulePath(module)}>前往{clean(module.name)}<Icon name="arrow" /></a>
-          </div>}
-      </div>
-    </section>
+    <ReportPreview draft={draft} module={module} active={active} douyin={template.scope==='douyin'}/>
   </main>
 }
 

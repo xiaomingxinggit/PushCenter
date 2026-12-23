@@ -61,6 +61,10 @@ function localRuntime(token: string): DesktopRuntime {
     stopDingTalk: id => call('center/stop-dingtalk',id),
     prepareDingTalk: request => call('center/prepare-dingtalk', report(request)),
     savePictures: request => call('center/save-pictures', report(request)),
+    previewPicture: async request => {
+      const data=await call<string>('center/preview-picture', report(request))
+      return Uint8Array.from(atob(data),c=>c.charCodeAt(0))
+    },
     openPictures: folder => call('center/open-pictures',folder),
     saveExport: downloadFile,
     modules: {

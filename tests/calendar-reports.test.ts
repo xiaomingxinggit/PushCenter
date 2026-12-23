@@ -1,13 +1,13 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { mkdtemp, rm } from 'node:fs/promises'
+import { mkdtemp, readFile, rm } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { createRequire } from 'node:module'
 import { randomUUID } from 'node:crypto'
 import { createServer } from 'vite'
 import { createLocalService, type LocalConfig } from '../electron/main/local-service.ts'
-import { parsePreview, prepareAttachment, savePictures, sendPictures } from '../electron/main/delivery.ts'
+import { parsePreview, prepareAttachment, renderPreviewPicture, savePictures, sendPictures, sharePreviewCapture } from '../electron/main/delivery.ts'
 import { addDays, calendarDays, type Period } from '../src/center/common.ts'
 import { shopNames } from '../src/modules/operations/model.ts'
 import { reportTitles } from '../src/center/attachments.ts'
@@ -17,6 +17,21 @@ const {indicators,segments}=createRequire(import.meta.url)('./trade-fixture.cjs'
 const values=Object.fromEntries(indicators.map(({key}:{key:string})=>[key,1]))
 const group={name:'示例日报群',organization:'测试公司',members:7,confidential:false}
 const invalid=async()=>{throw new Error('不能使用真实服务')}
+
+test('仅复用内容、版式相同的最后一张手动预览图，失败可重试',async()=>{
+  let count=0
+  const capture=sharePreviewCapture(async()=>{
+    if (++count===1) throw new Error('模拟失败')
+    return Buffer.from([count])
+  })
+  await assert.rejects(capture('甲','desktop'),/模拟失败/)
+  const [a,b]=await Promise.all([capture('甲','desktop'),capture('甲','desktop')])
+  assert.deepEqual(a,b)
+  assert.equal((await capture('甲','desktop'))[0],2)
+  assert.equal((await capture('甲','phone'))[0],3)
+  assert.equal((await capture('乙','phone'))[0],4)
+  assert.equal((await capture('甲','phone'))[0],5)
+})
 
 test('抖音手动导图、复制和群发沿用预览版式，缺全店载体或版式异常时拒绝投递',async t=>{
   const dir=await mkdtemp(join(tmpdir(),'pc-layout-'))
@@ -39,13 +54,18 @@ test('抖音手动导图、复制和群发沿用预览版式，缺全店载体�
   const capture:LocalConfig['capture']=async(source,layout)=>{
     assert.equal(source,html)
     seen.push(layout??'phone')
-    return Buffer.from('模拟图片')
+    return Buffer.from('模拟图片'+seen.length)
   }
+  const previewCapture=sharePreviewCapture(capture)
   const contact={nickname:'小林',realName:'林测试',role:'运营',department:'示例公司-运营组'}
   for(const layout of ['desktop','phone'] as const) {
     const folder=await mkdtemp(join(dir,'output-'))
     const preview={...report,layout}
-    await savePictures(folder,'elsewhere',preview,capture)
+    const copied=await renderPreviewPicture(preview,previewCapture)
+    const [filename]=await savePictures(folder,'elsewhere',preview,previewCapture)
+    assert.equal(copied.filename,filename)
+    assert.deepEqual(copied.data,await readFile(join(folder,filename)))
+    await assert.rejects(renderPreviewPicture({...preview,images:[]},previewCapture),/原始报告/)
     await prepareAttachment(folder,{...preview,contact,format:'douyin'},async()=>{},capture)
     await sendPictures(folder,{...preview,batchId:randomUUID(),contacts:[contact],groups:[group],formats:['douyin']},
       {begin:()=>{},contacts:[contact],groups:[group],capture,submit:async()=>{},submitGroup:async()=>{}})

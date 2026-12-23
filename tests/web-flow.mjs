@@ -11,7 +11,7 @@ import { StudioGroupBlocked } from '../electron/main/dingtalk.ts'
 import { renderDaily } from '../dist/report/daily-preview.js'
 import { localWebPlugin } from '../web/plugin.ts'
 import { renderWebPicture } from '../web/picture.ts'
-import { savePictures } from '../electron/main/delivery.ts'
+import { checkCopyGuards, checkPreviewCopy } from './preview-copy.mjs'
 import { videoBatch } from './video-fixture.ts'
 
 // 用真实的本机 Web 入口和临时 SQLite，只替换钉钉、千川及罗盘三个外部数据源。
@@ -40,7 +40,12 @@ export async function checkLocalWeb(browser, book, batch) {
   let stopAt = 0
   const unexpected = async () => { throw new Error('不应调用本机组件') }
   const service = await createLocalService({
-    renderDaily, appDir:dir, appData:dir, temp:dir, scheduleDir:dir, native:'', openFolder:unexpected, capture:async html=>{captures.push(html);return Buffer.from('example')},
+    renderDaily, appDir:dir, appData:dir, temp:dir, scheduleDir:dir, native:'', openFolder:unexpected,
+    capture:async (html,layout)=>{
+      if (layout) return renderWebPicture(html,layout)
+      captures.push(html)
+      return Buffer.from('example')
+    },
     adapters:{
       now:()=>now,
       recognize:async (_exe,bytes)=>{
@@ -97,9 +102,9 @@ export async function checkLocalWeb(browser, book, batch) {
   const exported=[]
   service.actions.set('center:save-pictures',async input=>{
     const folder=await mkdtemp(join(dir,'export-'))
-    const names=await savePictures(folder,dir,input,renderWebPicture)
+    const names=await service.exportPictures(folder,input)
     const bytes=await readFile(join(folder,names[0]))
-    exported.push([bytes.readUInt32BE(16),bytes.readUInt32BE(20)])
+    exported.push(bytes)
     return names
   })
   const {plugin} = localWebPlugin(service.actions,process.cwd())
@@ -213,10 +218,11 @@ export async function checkLocalWeb(browser, book, batch) {
       assert.equal(response.status(),200,view+' '+result.error)
       await page.waitForFunction(()=>!document.querySelector('.center-actions button')?.disabled)
       assert.match(await page.locator('.center-options small[role=status]').innerText(),/已导出 抖音数据-日报.png/)
+      await checkPreviewCopy(page,exported.at(-1))
     }
-    assert.deepEqual(exported.map(([width])=>width),[2960,1320])
-    assert.ok(exported[0][1]<2960 && exported[1][1]>6000)
-    await page.setViewportSize({width:440,height:956})
+    assert.deepEqual(exported.map(file=>file.readUInt32BE(16)),[2960,1320])
+    assert.ok(exported[0].readUInt32BE(20)<2960 && exported[1].readUInt32BE(20)>6000)
+    await checkCopyGuards(page)
     await nav.getByRole('link',{name:'运营汇总'}).click()
     await page.getByRole('heading',{name:'运营汇总'}).waitFor()
     await button('预览日报').click()

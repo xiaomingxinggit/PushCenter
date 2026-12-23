@@ -8,6 +8,7 @@ import trade from './trade-fixture.cjs'
 import { mockDesktopVideo } from './video-ui.mjs'
 import { checkAssistantCollection, checkAssistantDefault, checkAssistantTasks, mockAssistant } from './assistant-ui.mjs'
 import { checkOverlaySamples } from './overlay-ui.mjs'
+import { checkPreviewCopy } from './preview-copy.mjs'
 
 const home=await mkdtemp(join(tmpdir(),'pc-desktop-'))
 const root=join(home,'PushCenter')
@@ -581,6 +582,7 @@ async function checkBrowser({runtime,page}) {
   assert.equal(wide.readUInt32BE(16),2960)
   assert.ok(wide.readUInt32BE(20)>1600 && wide.readUInt32BE(20)<wide.readUInt32BE(16))
   if(inspectDir) await writeFile(join(inspectDir,'douyin-wide.png'),wide)
+  await checkPreviewCopy(page,wide)
   await button('手机').click()
   await runtime.evaluate(({dialog},path)=>{
     if (process.env.PUSHCENTER_TEST_OFFLINE!=='1') throw new Error('需要隔离环境')
@@ -593,6 +595,7 @@ async function checkBrowser({runtime,page}) {
   assert.equal(picture.readUInt32BE(16),1320)
   assert.ok(picture.readUInt32BE(20)>6000)
   if (inspectDir) await writeFile(join(inspectDir,'douyin-report.png'),picture)
+  await checkPreviewCopy(page,picture)
   await link('运营汇总').click()
   await page.locator('.ops-shop').first().waitFor()
   assert.equal(await page.getByLabel('运营日期',{exact:true}).inputValue(),'2026-02-02')
@@ -633,6 +636,7 @@ async function checkBrowser({runtime,page}) {
   assert.equal(videoPicture.readUInt32BE(16),1320)
   assert.ok(videoPicture.readUInt32BE(20)>2000)
   if (inspectDir) await writeFile(join(inspectDir,'video-report.png'),videoPicture)
+  await checkPreviewCopy(page,videoPicture)
   // 仅在离线测试进程替换排班下载，验证尚未打开千川时的等待提示和失败收尾。
   await runtime.evaluate(({ipcMain})=>{
     if (process.env.PUSHCENTER_TEST_OFFLINE!=='1') throw new Error('需要隔离环境')

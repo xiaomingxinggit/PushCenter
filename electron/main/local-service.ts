@@ -4,7 +4,7 @@ import { calendarDays, periodRange, validDay, type Period, type Range } from '..
 import type { Picture } from '../../src/center/attachments.ts'
 import type { AutomationKind } from '../../src/center/preferences.ts'
 import { LocalStore } from './local-store.ts'
-import { DeliveryBlocked, parseStudioGroup, prepareAttachment, reportGroupKey, sendPictures, sendStudioGroup, studioGroupKey, type Capture } from './delivery.ts'
+import { DeliveryBlocked, parseStudioGroup, prepareAttachment, renderPreviewPicture, reportGroupKey, savePictures, sendPictures, sendStudioGroup, sharePreviewCapture, studioGroupKey, type Capture } from './delivery.ts'
 import type { BatchResult, Contact, StudioGroup } from '../../src/runtime.ts'
 import { inProgress } from '../../src/modules/operations/runtime.ts'
 import type { OperationJobs } from './operations-jobs.ts'
@@ -118,6 +118,15 @@ export async function createLocalService(config: LocalConfig) {
     })
     video('stop',async id=>videos.stop(id))
     const center = register('center')
+    const previewCapture=sharePreviewCapture(config.capture)
+    const exportPictures=(directory:string,request:unknown)=>
+      savePictures(directory,schedule.value.directory,request,previewCapture,videoOriginal)
+    center('preview-picture',async request=>{
+      if (activity.locating) throw new Error('钉钉正在使用剪贴板，请稍后再复制。')
+      const image=await renderPreviewPicture(request,previewCapture,videoOriginal)
+      if (activity.locating) throw new Error('钉钉正在使用剪贴板，请稍后再复制。')
+      return image.data
+    },'生成报表图片失败，请重试。')
     center('contacts', async () => db.contacts())
     center('save-contact', async input => db.saveContact(input))
     center('recognize-screenshot',async bytes=>{
@@ -301,7 +310,7 @@ export async function createLocalService(config: LocalConfig) {
       updating=true
       return ()=>{updating=false}
     }
-    return { actions, close, daily, reserveUpdate, videoOriginal, changeScheduleDir, get scheduleLocation(){return schedule.value} }
+    return { actions, close, daily, reserveUpdate, exportPictures, changeScheduleDir, get scheduleLocation(){return schedule.value} }
   } catch (error) {
     db.close()
     unlock()

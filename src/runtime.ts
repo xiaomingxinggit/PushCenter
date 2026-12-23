@@ -37,6 +37,7 @@ export interface DesktopRuntime {
   contacts?(): Promise<Contact[]>
   saveContact?(contact: Contact): Promise<Contact[]>
   savePictures?(preview: Preview): Promise<string[]>
+  previewPicture?(preview: Preview): Promise<Uint8Array>
   sendDingTalk?(request: PictureBatch): Promise<BatchResult>
   dingTalkStatus?(): Promise<DingTalkStatus|null>
   stopDingTalk?(id:string): Promise<boolean>
@@ -50,16 +51,24 @@ declare global {
   }
 }
 
+// 允许外层读出内嵌报告的高度并接收右键。禁止报告运行脚本、跳转顶层页面、提交表单或打开新窗口。
+export const previewSandbox='allow-same-origin'
+
+// 对应 douyin-wide.css 的断点。缩小窗口或分屏也能改变实际版式。
+export function previewLayout(frame: HTMLIFrameElement): PictureLayout {
+  return frame.clientWidth>=690 ? 'desktop' : 'phone'
+}
+
 export function bindPreview(request: Preview) {
   const frame = document.querySelector<HTMLIFrameElement>('iframe[title="推送预览"]')
   const option = document.querySelector<HTMLSelectElement>('#message-template')?.selectedOptions[0]
   const date = document.querySelector<HTMLInputElement>('#message-date')?.value
-  if (!date || !option || frame?.getAttribute('sandbox') !== '' ||
+  if (!date || !option || frame?.getAttribute('sandbox') !== previewSandbox || frame.closest('[inert]') ||
     frame.getAttribute('srcdoc') !== new TextDecoder().decode(request.bytes)) {
     throw new Error('当前报告已变化，请核对预览后再试。')
   }
   // 手动导出、复制和推送在这里核对同一个预览窗口。小窗口按实际显示的版式处理。
-  const layout:PictureLayout=frame.clientWidth>=690 ? 'desktop' : 'phone'
+  const layout=previewLayout(frame)
   const kind=option.dataset.scope
   return { ...request, date, kind, period: option.dataset.period, ...(kind==='douyin' ? {layout} : {}) }
 }

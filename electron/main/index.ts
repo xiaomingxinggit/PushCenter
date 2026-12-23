@@ -4,7 +4,6 @@ import { mkdirSync } from 'node:fs'
 import { fileURLToPath } from 'node:url'
 import { saveExport } from './save.ts'
 import { handlersFor } from './ipc.ts'
-import { savePictures } from './delivery.ts'
 import { renderPicture } from './picture.ts'
 import { createLocalService } from './local-service.ts'
 import { shopLabels } from '../../src/center/shops.ts'
@@ -160,7 +159,7 @@ async function registerHandlers() {
       title: '选择图片保存目录', defaultPath: app.getPath('downloads'), properties: ['openDirectory', 'createDirectory'],
     })
     if (result.canceled || !result.filePaths[0]) return []
-    return savePictures(result.filePaths[0], service!.scheduleLocation.directory, request, renderPicture,service?.videoOriginal)
+    return service!.exportPictures(result.filePaths[0], request)
   })
   const native = app.isPackaged
     ? join(process.resourcesPath, 'native', 'ReadRoster.exe')

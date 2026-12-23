@@ -4,7 +4,6 @@ import { mkdir, mkdtemp, rmdir } from 'node:fs/promises'
 import { spawn } from 'node:child_process'
 import { createServer, preview } from 'vite'
 import { createLocalService } from '../electron/main/local-service.ts'
-import { savePictures } from '../electron/main/delivery.ts'
 import { renderWebPicture } from './picture.ts'
 import { localWebPlugin } from './plugin.ts'
 import { runtimePaths } from '../electron/main/profile.ts'
@@ -42,7 +41,7 @@ service.actions.set('center:save-pictures', async input => {
     const stamp = new Date(Date.now() + 8 * 3600000).toISOString().slice(0,19).replace(/[T:]/g,'-')
     const dir = await mkdtemp(join(downloads, stamp + '-'))
     try {
-      const files = await savePictures(dir, service.scheduleLocation.directory, input, renderWebPicture,service.videoOriginal)
+      const files = await service.exportPictures(dir, input)
       const folder = dir.slice(downloads.length + 1)
       exportsByFolder.set(folder, dir)
       return files.map(file => folder + '/' + file)

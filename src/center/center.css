@@ -54,7 +54,7 @@
 .center-options small { min-height: 20px; overflow-wrap: anywhere; }
 /* 保留 iframe 的视口和绘制层。折叠会丢失滚动位置，visibility:hidden 在切回时会闪空一帧。 */
 .center-home[inert] { position: absolute; inset: 0 0 auto; max-height: 100%; overflow: clip; opacity: 0; }
-.center-preview { grid-column: -2 / -1; min-width: 0; overflow: hidden; }
+.center-preview { position: relative; grid-column: -2 / -1; min-width: 0; overflow: hidden; }
 .center-tools { padding: 13px 22px; min-height: 62px; border-bottom: 1px solid var(--line); }
 .center-tools h2 { font-size: 16px; }
 .center-canvas {
@@ -67,14 +67,30 @@
   overflow: hidden;
   padding-inline: 15px;
 }
+.center-canvas:focus-visible { outline-offset: -3px; }
 .center-canvas iframe { width: min(100%, 716px); height: 100%; border: 0; color-scheme: light; }
+.preview-menu, .preview-notice {
+  color: var(--ink); background: var(--panel); border: 1px solid var(--line);
+  border-radius: 10px; box-shadow: 0 5px 18px #13255324;
+}
+.preview-menu { position: fixed; inset: auto; margin: 0; padding: 4px; }
+.preview-menu button { min-width: 132px; justify-content: flex-start; border: 0; background: transparent; font-size: 14px; }
+.preview-menu button:hover, .preview-menu button:focus-visible { background: var(--tint); color: var(--accent); }
+.preview-notice {
+  position: absolute; top: 74px; left: 50%; transform: translateX(-50%); pointer-events: none;
+  width: max-content; max-width: calc(100% - 24px); padding: 8px 14px; font-size: 14px; overflow-wrap: anywhere;
+}
 .center-canvas.is-phone { padding-block: 18px; }
 .center-canvas.is-phone iframe { width: min(100%, 440px); border-radius: 14px; box-shadow: 0 6px 24px #1b337324; }
 /* 只有抖音电脑报告需要并排显示三个载体，其他模板保留原来的预览宽度。 */
 @container (min-width: 601px) {
-  .center-home[data-scope="douyin"] { width:min(calc(100% - 44px),1880px); }
-  .center-home[data-scope="douyin"] .center-canvas:not(.is-phone) { padding-inline:0; overflow:auto; justify-items:start; }
-  .center-home[data-scope="douyin"] .center-canvas:not(.is-phone) iframe { width:100%; min-width:690px; }
+  .center-home[data-scope="douyin"] .center-canvas:not(.is-phone):has(iframe) {
+    display:block; padding-inline:0; overflow:auto;
+  }
+  .center-home[data-scope="douyin"] .center-canvas:not(.is-phone) iframe {
+    display:block; margin-inline:auto; width:var(--report-width,1480px);
+    height:var(--report-height,100%); min-height:100%;
+  }
 }
 .center-canvas .empty { max-width: 390px; padding: 25px 12px; }
 .center-canvas .empty a { padding: 9px 12px; }

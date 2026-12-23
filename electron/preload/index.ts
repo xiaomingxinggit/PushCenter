@@ -102,6 +102,7 @@ const runtime: DesktopRuntime = {
   stopDingTalk: id => center('stop-dingtalk',id),
   prepareDingTalk: request => center('prepare-dingtalk', bindPreview(request)),
   savePictures: request => center('save-pictures', bindPreview(request)),
+  previewPicture: request => center('preview-picture', bindPreview(request)),
   saveExport: (name, bytes) => center('save-export', { name, bytes }),
 }
 

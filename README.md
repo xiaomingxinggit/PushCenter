@@ -4,7 +4,7 @@
 
 ## Windows 桌面版
 
-在 Windows 10/11 x64 上，从 [GitHub 正式版](https://github.com/xiaomingxinggit/PushCenter/releases/latest) 下载安装包 `PushCenter-Setup-0.2.7.exe` 并运行。本地构建的安装包为 `release/PushCenter Setup 0.2.7.exe`。同步排班和发送图片还需要电脑版钉钉、Windows 简体中文 OCR 和 .NET Framework 4.x。
+在 Windows 10/11 x64 上，从 [GitHub 正式版](https://github.com/xiaomingxinggit/PushCenter/releases/latest) 下载安装包 `PushCenter-Setup-0.2.8.exe` 并运行。本地构建的安装包为 `release/PushCenter Setup 0.2.8.exe`。同步排班和发送图片还需要电脑版钉钉、Windows 简体中文 OCR 和 .NET Framework 4.x。
 
 **从旧便携版迁移**　0.2.4 是最后一个提供便携版的版本。切换到安装版需手动安装一次，之后可在应用内更新。若已开启「登录 Windows 后自动运行」，先在旧版关闭该选项，再从托盘选择「完全退出」。使用同一 Windows 账户安装并启动新版，默认数据目录下的配置和历史会保留。核对定时任务后，按需重新开启自启动。
 
@@ -144,6 +144,8 @@ npm start
 | 运营汇总 | `抖店运营日报_日期.html`，按店铺依次展示 | `抖店-日报.png` |
 | 抖音每日数据 | `抖音数据日报_日期.html`，全店、自营、合作各按直播、商品卡、短视频对比三店 | `抖音数据-日报.png` |
 | 视频组 | `视频组日报_日期.html`，按千川账户分别列出推商品卡、推直播间视频素材消耗前五 | `视频组-日报.png` |
+
+切换推送模板时，左右两栏保持原宽。抖音电脑宽图可在「内容预览」里上下、左右滚动。右击报表或旁边的留白，选择「复制图片」，即可粘贴与「导出图片」相同的完整 PNG。滚动位置不影响图片范围，复制时无需选择目录。
 
 周报、月报使用相应的周期名称，独立 HTML 的文件名使用周期起始日期。图片在本机离线渲染。抖音报告的手动导出、复制图片和手动推送跟随「电脑 / 手机」预览。电脑宽图按 1480 像素的 2 倍输出，宽 2960 像素。手机长图按 440 像素的 3 倍输出，宽 1320 像素。所有定时任务和其他报告仍用手机长图。Web 端导出到当前用户的 `Downloads/PushCenter`，每次使用独立目录。导出成功后可点击「打开图片目录」。
 
