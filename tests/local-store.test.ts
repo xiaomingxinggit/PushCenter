@@ -227,6 +227,77 @@ test('定时日报只使用本轮三店同一天数据，排除旧归档和跨�
   assert.equal(db.dailyBatch(day,Date.parse(next)).collectedAt,next)
 })
 
+test('删除前列出所有引用的任务，确认时复查新增绑定，手动解绑后才能删除',async t=>{
+  const dir=await mkdtemp(join(tmpdir(),'pc-recipient-tasks-'))
+  t.after(()=>rm(dir,{recursive:true,force:true,maxRetries:5}))
+  const db=await LocalStore.open(dir)
+  try {
+    const person={nickname:'小林',realName:'林测试',role:'运营经理',department:'测试公司-运营部'}
+    const group={name:'测试群（周报）',organization:'测试企业（总部）',members:12,confidential:false}
+    const other={...group,organization:'其他公司'}
+    db.saveContact(person)
+    db.saveGroup(group)
+    db.saveGroup(other)
+    assert.deepEqual(db.recipientTasks(person),[])
+    assert.deepEqual(db.recipientTasks(group),[])
+    const first={id:'first',name:'每周运营',enabled:true}
+    const second={id:'second',name:'月度汇总',enabled:false}
+    const data={kind:'shop' as const,time:'10:20',revision:1,contacts:[{...person,department:'测试公司-旧部门'}],
+      groups:[{name:'测试群(周报)',organization:'测试企业(总部)',members:10}]}
+    db.saveDaily({...first,...data,period:'week'},10)
+    db.saveDaily({...second,...data,period:'month'},11)
+    const before=db.dailyTasks()
+    for(const target of [person,group]){
+      assert.deepEqual(db.recipientTasks(target),[first,second])
+      assert.deepEqual(db.deleteRecipient(target),{inUse:[first,second]})
+    }
+    assert.deepEqual(db.dailyTasks(),before)
+    assert.deepEqual(db.contacts(),[person])
+    assert.deepEqual(db.groups(),[group,other])
+    db.saveDaily({...before[0],contacts:[],groups:[other],revision:2},12)
+    assert.deepEqual(db.deleteRecipient(person),{inUse:[second]})
+    db.saveDaily({...before[1],contacts:[],groups:[other],revision:2},13)
+    assert.deepEqual(db.deleteRecipient(group),{contacts:[person],groups:[other]})
+    assert.deepEqual(db.deleteRecipient(person),{contacts:[],groups:[other]})
+    assert.deepEqual(db.dailyTasks().map(t=>t.groups),[[other],[other]])
+  } finally {db.close()}
+})
+
+test('删除仅匹配当前资料，旧群不会在重启后恢复，防重记录保留',async t=>{
+  const dir=await mkdtemp(join(tmpdir(),'pc-recipient-legacy-'))
+  t.after(()=>rm(dir,{recursive:true,force:true,maxRetries:5}))
+  const legacy={name:'测试群',organization:'示例（公司）',members:10}
+  const updated={...legacy,organization:'示例(公司)',members:11,confidential:false}
+  const other={...legacy,organization:'其他企业'}
+  const person={nickname:'小林',realName:'林测试',role:'运营经理'}
+  const db=await LocalStore.open(dir)
+  try {
+    db.saveContact(person)
+    db.saveStudioGroup(legacy)
+    db.saveGroup(other)
+    db.beginDispatch('studio-group:2026-06-02:示例(公司):测试群')
+    db.saveGroup(updated)
+    assert.throws(()=>db.deleteRecipient(legacy),/资料已变化/)
+    assert.throws(()=>db.deleteRecipient({...updated,confidential:true}),/资料已变化/)
+    assert.throws(()=>db.deleteRecipient({...person,department:'测试公司'}),/资料已变化/)
+    assert.throws(()=>db.deleteRecipient(null))
+    assert.deepEqual(db.deleteRecipient(other),{contacts:[person],groups:[updated]})
+    assert.deepEqual(db.studioGroup(),legacy)
+    assert.deepEqual(db.deleteRecipient(updated),{contacts:[person],groups:[]})
+    assert.equal(db.studioGroup(),null)
+    db.saveStudioGroup(legacy)
+    assert.deepEqual(db.deleteRecipient(legacy),{contacts:[person],groups:[]})
+    assert.deepEqual(db.deleteRecipient(person),{contacts:[],groups:[]})
+    assert.throws(()=>db.deleteRecipient(person),/资料已变化/)
+  } finally {db.close()}
+  const fresh=await LocalStore.open(dir)
+  try {
+    assert.deepEqual(fresh.contacts(),[])
+    assert.deepEqual(fresh.groups(),[])
+    assert.ok(fresh.dispatchStarted('studio-group:2026-06-02:示例(公司):测试群'))
+  } finally {fresh.close()}
+})
+
 test('移除旧组合但保留联系人、群、防重和历史，旧核验群继续使用原身份',async t=>{
   const dir=await mkdtemp(join(tmpdir(),'pc-task-migrate-'))
   t.after(()=>rm(dir,{recursive:true,force:true,maxRetries:5}))

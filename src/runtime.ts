@@ -11,6 +11,8 @@ import type { HostRuntime } from './modules/host-performance/runtime.ts'
 
 export type Contact = { nickname: string; realName: string; role: string; department?: string }
 export type StudioGroup = { name:string; organization:string; members:number; confidential?:boolean }
+export type RecipientTask = Pick<DailySettings,'id'|'name'|'enabled'>
+export type RecipientDeletion = {inUse:RecipientTask[]} | {contacts:Contact[];groups:StudioGroup[]}
 export type Preview = { name: string; bytes: Uint8Array; images: PictureSource[]; layout?: PictureLayout }
 export type Delivery = Preview & { contact: Contact; format: Format }
 
@@ -36,6 +38,8 @@ export interface DesktopRuntime {
   saveDailyTask?(settings:DailySettings): Promise<DailyStatus>
   contacts?(): Promise<Contact[]>
   saveContact?(contact: Contact): Promise<Contact[]>
+  recipientTasks?(target:Contact|StudioGroup): Promise<RecipientTask[]>
+  deleteRecipient?(target:Contact|StudioGroup): Promise<RecipientDeletion>
   savePictures?(preview: Preview): Promise<string[]>
   previewPicture?(preview: Preview): Promise<Uint8Array>
   sendDingTalk?(request: PictureBatch): Promise<BatchResult>

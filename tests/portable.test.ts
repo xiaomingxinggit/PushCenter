@@ -17,6 +17,58 @@ const shops=['云朵一店','云朵二店','云朵三店'].map((name,i)=>({
 const person={nickname:'小林',realName:'林测试',role:'运营经理',department:'测试公司-测试运营部'}
 const profile={version:1,shops,time:'08:55',contacts:[person]}
 
+test('删除导入的联系人后重启和导出均不恢复，保留同名不同职务的联系人',async t=>{
+  const dir=await mkdtemp(join(tmpdir(),'pc-recipient-profile-'))
+  t.after(()=>rm(dir,{recursive:true,force:true,maxRetries:5}))
+  const other={...person,role:'店铺主管'}
+  const data={...profile,contacts:[person,other]}
+  await writeFile(join(dir,'profile.local.json'),JSON.stringify(data))
+  const db=await LocalStore.open(dir)
+  try {
+    db.seedProfile(data)
+    assert.deepEqual(db.deleteRecipient(person),{contacts:[other],groups:[]})
+  } finally {db.close()}
+  const fresh=await LocalStore.open(dir)
+  try {
+    fresh.seedProfile(data)
+    assert.deepEqual(fresh.contacts(),[other])
+    const out=join(dir,'export.json')
+    assert.equal(await exportProfile(dir,out),1)
+    assert.deepEqual(JSON.parse(await readFile(out,'utf8')),{...profile,contacts:[other]})
+    assert.deepEqual(await loadProfile(dir),data)
+  } finally {fresh.close()}
+})
+
+test('首次导入选择稍后重启，导入后删除优先于待生效名单，导入前删除不影响主动导入',async t=>{
+  const dir=await mkdtemp(join(tmpdir(),'pc-pending-profile-'))
+  t.after(()=>rm(dir,{recursive:true,force:true,maxRetries:5}))
+  const another={...person,nickname:'测试同事'}
+  const keep={...person,role:'店铺主管'}
+  const data={...profile,contacts:[person,another,keep]}
+  const source=join(dir,'迁移.private.json')
+  await writeFile(source,JSON.stringify(data))
+  const db=await LocalStore.open(dir)
+  try {
+    db.saveContact(keep)
+    db.deleteRecipient(keep)
+    db.saveContact(person)
+    await importProfile(dir,source)
+    db.saveContact(another)
+    db.deleteRecipient(person)
+    assert.deepEqual(db.deleteRecipient(another),{contacts:[],groups:[]})
+    assert.deepEqual(await loadProfile(dir),data)
+  } finally {db.close()}
+  const fresh=await LocalStore.open(dir)
+  try {
+    fresh.seedProfile((await loadProfile(dir))!)
+    assert.deepEqual(fresh.contacts(),[keep])
+    const out=join(dir,'export.json')
+    assert.equal(await exportProfile(dir,out),1)
+    assert.deepEqual(JSON.parse(await readFile(out,'utf8')),{...profile,contacts:[keep]})
+    assert.deepEqual(await loadProfile(dir),data)
+  } finally {fresh.close()}
+})
+
 test('旧配置导出可回读旧计划的时间和已选联系人，升级后不恢复任务或携带启用状态',async t=>{
   const dir=await mkdtemp(join(tmpdir(),'pc-profile-old-'))
   t.after(()=>rm(dir,{recursive:true,force:true,maxRetries:5}))

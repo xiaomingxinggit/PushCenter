@@ -56,6 +56,8 @@ function localRuntime(token: string): DesktopRuntime {
     saveDailyTask: settings => call('center/save-daily-task',settings),
     contacts: () => call('center/contacts'),
     saveContact: contact => call('center/save-contact', contact),
+    recipientTasks: target => call('center/recipient-tasks',target),
+    deleteRecipient: target => call('center/delete-recipient',target),
     sendDingTalk: request => call('center/send-dingtalk', report(request)),
     dingTalkStatus: () => call('center/dingtalk-status'),
     stopDingTalk: id => call('center/stop-dingtalk',id),

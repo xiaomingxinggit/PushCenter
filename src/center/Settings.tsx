@@ -145,8 +145,8 @@ export function Settings({api}:{api:PreferencesRuntime}) {
         detail:'手动同步和定时采集共用此目录。更改时会复制当前排班表，保留原件。',below:<ScheduleFolder api={api}/>}
     ]},
     {title:'钉钉收件人',icon:'users',rows:[
-      {title:'常用联系人和群聊',keywords:'部门 企业 群资料 名单 新增 截图识别',
-        detail:'新增或更新群聊时会打开钉钉核验资料。保存资料不会发送消息。',
+      {title:'常用联系人和群聊',keywords:'部门 企业 群资料 名单 新增 截图识别 删除联系人 删除群聊 移除 解绑',
+        detail:'新增或更新群聊时会打开钉钉核验资料，不会发送消息。删除收件人只影响本机名单。',
         below:<Recipients manage/>}
     ]},
   ]

@@ -3,6 +3,7 @@ import { _electron as electron } from 'playwright-core'
 import assert from 'node:assert/strict'
 import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
+import { DatabaseSync } from 'node:sqlite'
 import { join, resolve } from 'node:path'
 import trade from './trade-fixture.cjs'
 import { mockDesktopVideo } from './video-ui.mjs'
@@ -22,6 +23,89 @@ const data={version:1,shops,time:'08:55',contacts:[
 const packed=process.argv[2]
 const errors=[]
 const inspectDir=process.env.PUSHCENTER_TEST_SCREENSHOTS
+
+async function checkRecipientRemoval(page,shot) {
+  const button=name=>page.getByRole('button',{name,exact:true})
+  const dialog=page.getByRole('dialog')
+  const tasks=()=>page.evaluate(()=>window.desktopRuntime.dailyTasks())
+  const original=await tasks()
+  const group={name:'运营测试群',organization:'测试公司',members:15}
+  // 仅在隔离数据库预置旧群，避免调用钉钉核验或发送。
+  function setTestGroup(value) {
+    const db=new DatabaseSync(join(root,'pushcenter.sqlite'))
+    try {db.prepare("INSERT OR REPLACE INTO state VALUES('studioGroup',?)").run(JSON.stringify(value))}
+    finally {db.close()}
+  }
+  setTestGroup(group)
+  await page.evaluate(()=>window.desktopRuntime.saveContact({nickname:'小周',realName:'周测试',role:'店铺主管'}))
+  await button('钉钉收件人').click()
+  await page.getByText('2 位联系人，1 个群',{exact:true}).waitFor()
+  assert.equal(await page.getByRole('checkbox').count(),0)
+  await button('补充部门').waitFor()
+  await button('更新群资料 运营测试群').waitFor()
+  await shot('settings-recipients')
+  const bound=button('删除联系人 小林（林测试）')
+  await bound.click()
+  await dialog.getByText('直播间早报',{exact:true}).waitFor()
+  await dialog.getByText('已暂停',{exact:true}).waitFor()
+  assert.equal(await button('确认删除').count(),0)
+  await shot('recipient-in-use')
+  await page.keyboard.press('Escape')
+  await bound.and(page.locator(':focus')).waitFor()
+  assert.deepEqual(await tasks(),original)
+
+  const removeGroup=button('删除群聊 运营测试群')
+  await removeGroup.click()
+  await button('确认删除').waitFor()
+  assert.ok(await button('取消').evaluate(el=>el===document.activeElement))
+  assert.match(await dialog.evaluate(el=>document.getElementById(el.getAttribute('aria-describedby'))?.textContent??''),/运营测试群/)
+  await button('取消').click()
+  assert.deepEqual(await page.evaluate(()=>window.desktopRuntime.groups()),[group])
+  await removeGroup.click()
+  await button('确认删除').waitFor()
+  // 在已打开的确认框后新增绑定。提交时必须重新列出任务，不能删除或替用户解绑。
+  await page.evaluate(task=>window.desktopRuntime.saveDailyTask(task),{...original[0].settings,groups:[group]})
+  await button('确认删除').click()
+  await dialog.getByText('直播间早报',{exact:true}).waitFor()
+  assert.equal(await button('确认删除').count(),0)
+  assert.deepEqual((await tasks())[0].settings.groups,[group])
+  await button('取消').click()
+  setTestGroup({...group,members:16})
+  await button('自动化').click()
+  await button('钉钉收件人').click()
+  await removeGroup.click()
+  await dialog.getByText(/资料已变化.*移除/).waitFor()
+  assert.equal(await button('确认删除').count(),0)
+  await button('前往定时任务').click()
+  await button('编辑').click()
+  const selected=dialog.getByRole('checkbox',{name:/运营测试群/})
+  await selected.waitFor()
+  assert.equal(await dialog.getByRole('button',{name:/^删除(联系人|群聊)/}).count(),0)
+  assert.equal(await selected.isChecked(),false)
+  await dialog.getByRole('button',{name:'移除',exact:true}).click()
+  await button('保存任务').click()
+  await dialog.waitFor({state:'hidden'})
+  const afterEdit=await tasks()
+  assert.deepEqual(afterEdit[0].settings.groups,[])
+  assert.deepEqual(afterEdit[0].settings.contacts,data.contacts)
+  await page.getByRole('link',{name:'设置',exact:true}).click()
+  const search=page.getByRole('searchbox',{name:'搜索设置'})
+  await search.fill('删除收件人')
+  await removeGroup.waitFor()
+  await search.fill('删除群聊')
+  await removeGroup.click()
+  await button('确认删除').waitFor()
+  await shot('recipient-confirm')
+  await button('确认删除').click()
+  await removeGroup.waitFor({state:'detached'})
+  assert.deepEqual(await page.evaluate(()=>window.desktopRuntime.groups()),[])
+  await button('钉钉收件人').click()
+  await button('删除联系人 小周（周测试）').click()
+  await button('确认删除').click()
+  await page.getByText('1 位联系人',{exact:true}).waitFor()
+  assert.deepEqual(await page.evaluate(()=>window.desktopRuntime.contacts()),data.contacts)
+  assert.deepEqual(await tasks(),afterEdit)
+}
 
 async function checkBrowser({runtime,page}) {
   const link=name=>page.getByRole('navigation',{name:'主导航'}).getByRole('link',{name,exact:true})
@@ -93,9 +177,7 @@ async function checkBrowser({runtime,page}) {
     await button('恢复默认目录').click()
     await rosterPath.filter({hasText:initialRoster}).waitFor()
   } finally {await runtime.evaluate(()=>globalThis.restoreRosterDialogs())}
-  await button('钉钉收件人').click()
-  await page.getByText('小林（林测试）',{exact:false}).first().waitFor()
-  assert.equal(await page.getByRole('checkbox').count(),0)
+  await checkRecipientRemoval(page,shot)
   await button('新增群聊').click()
   await page.getByRole('dialog',{name:'新增群聊'}).waitFor()
   await page.keyboard.press('Escape')
@@ -207,6 +289,20 @@ async function checkBrowser({runtime,page}) {
   await follow.waitFor()
   await fits()
   await shot('settings-small')
+  await button('钉钉收件人').click()
+  await page.emulateMedia({colorScheme:'dark',reducedMotion:'reduce'})
+  const remove=button('删除联系人 小林（林测试）')
+  await remove.focus()
+  await fits()
+  await shot('settings-recipients-small-dark')
+  await page.keyboard.press('Enter')
+  const inUse=page.getByRole('dialog',{name:'暂时无法删除联系人'})
+  await inUse.getByText('直播间早报',{exact:true}).waitFor()
+  assert.ok(await inUse.evaluate(el=>el.scrollWidth<=el.clientWidth))
+  await shot('recipient-in-use-small-dark')
+  await page.keyboard.press('Escape')
+  await remove.and(page.locator(':focus')).waitFor()
+  await page.emulateMedia({colorScheme:'light'})
   await link('内置浏览器').click()
   await page.getByRole('link',{name:'查看定时任务'}).click()
   await schedule.locator('.daily-state').filter({hasText:'已暂停'}).waitFor()

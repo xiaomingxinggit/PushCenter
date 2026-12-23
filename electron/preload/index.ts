@@ -97,6 +97,8 @@ const runtime: DesktopRuntime = {
   },
   contacts: () => center('contacts'),
   saveContact: contact => center('save-contact', contact),
+  recipientTasks: target => center('recipient-tasks',target),
+  deleteRecipient: target => center('delete-recipient',target),
   sendDingTalk: request => center('send-dingtalk', bindPreview(request)),
   dingTalkStatus: () => center('dingtalk-status'),
   stopDingTalk: id => center('stop-dingtalk',id),

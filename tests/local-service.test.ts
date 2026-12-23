@@ -234,7 +234,13 @@ test('无店铺配置时可以在本机识别和核验群，不存截图、不�
   await assert.rejects(call('save-group',{...group,members:15}),/人数/)
   assert.deepEqual(await call('groups'),[])
   assert.deepEqual(await call('save-group',group),[group])
-  assert.deepEqual(actions,['识别','dingtalk','核验15','dingtalk','核验12'])
+  assert.deepEqual(await call('recipient-tasks',group),[])
+  const verifying=call('save-group',group)
+  await assert.rejects(call('delete-recipient',group),/钉钉正在/)
+  assert.deepEqual(await verifying,[group])
+  assert.deepEqual(await call('delete-recipient',group),{contacts:[],groups:[]})
+  assert.deepEqual(await call('groups'),[])
+  assert.deepEqual(actions,['识别','dingtalk','核验15','dingtalk','核验12','dingtalk','核验12'])
 })
 
 test('重启后店铺配置缺失，已启用的抖店计划不能使用默认示例店铺采集',async t=>{

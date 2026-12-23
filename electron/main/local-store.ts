@@ -1,4 +1,6 @@
 import { DatabaseSync } from 'node:sqlite'
+import { createHash } from 'node:crypto'
+import { existsSync } from 'node:fs'
 import { mkdir } from 'node:fs/promises'
 import { join } from 'node:path'
 import { Archive, summarizeSnapshots } from './archive.ts'
@@ -7,6 +9,8 @@ import { VideoArchive } from './video-archive.ts'
 import { videoTargets } from '../../src/modules/video/model.ts'
 import { earliestTime, validTime, type DailyRun, type DailySettings } from '../../src/center/schedule.ts'
 import { reportTitles } from '../../src/center/attachments.ts'
+import { fingerprint, targetId } from '../../src/center/recipient-identity.ts'
+import type { Contact, RecipientDeletion } from '../../src/runtime.ts'
 import { transferableContacts, type Profile } from './profile.ts'
 import { parseContact, parseStudioGroup, studioGroupKey } from './delivery.ts'
 import { mergeSnapshots, stores, type Snapshot, type Store } from '../../src/modules/host-performance/roi.ts'
@@ -18,6 +22,9 @@ import { addDays, clean, periods, todayShanghai, type Range } from '../../src/ce
 type Kind = 'host' | 'shop'
 type Entry = { shop: string; start: string; end: string; payload: string; captured: number }
 export type SavedTask = DailySettings & { savedAt:number }
+
+// 首次导入选择稍后重启时，临时记下应跳过的身份摘要，避免再保存一份被删的联系人资料。
+const skipProfileContact=(person:Contact)=>'skipProfileContact:'+createHash('sha256').update(targetId(person)).digest('hex')
 
 function readTask(row:Record<string,unknown>):SavedTask {
   const task=JSON.parse(String(row.payload)) as SavedTask
@@ -47,19 +54,21 @@ function validateSnapshot(item: Snapshot) {
 // 一个业务区间只保留同一来源的最新有效快照。三店经营数据在同一行提交，千川按店保存断点。
 export class LocalStore {
   private db: DatabaseSync
+  private readonly profileFile:string
   private badHosts = 0
   private badShops: string[] = []
 
   readonly video: VideoArchive
-  private constructor(db: DatabaseSync, shops?:Profile['shops']) {
+  private constructor(db: DatabaseSync, dir:string, shops?:Profile['shops']) {
     this.db = db
+    this.profileFile=join(dir,'profile.local.json')
     this.video = new VideoArchive(db,videoTargets(shops))
   }
 
   static async open(dir: string, shops?:Profile['shops']) {
     await mkdir(dir, { recursive: true })
     const db = new DatabaseSync(join(dir, 'pushcenter.sqlite'))
-    const store = new LocalStore(db,shops)
+    const store = new LocalStore(db,dir,shops)
     try {
       db.exec(`
         PRAGMA busy_timeout=5000;
@@ -139,8 +148,10 @@ export class LocalStore {
     if (this.db.prepare("SELECT 1 FROM state WHERE key='profileImported'").get()) return
     this.db.exec('BEGIN IMMEDIATE')
     try {
-      // 配置落盘到重启间也能新增联系人。保留本机部门，冲突者不预选。
-      this.seedContacts({contacts,time})
+      // 配置落盘到重启间也能增删联系人。跳过已删除的身份，保留本机部门。
+      const skipped=new Set(this.db.prepare("SELECT key FROM state WHERE key GLOB 'skipProfileContact:*'").all().map(row=>row.key))
+      this.seedContacts({contacts:contacts.filter(p=>!skipped.has(skipProfileContact(p))),time})
+      this.db.exec("DELETE FROM state WHERE key GLOB 'skipProfileContact:*'")
       this.db.prepare("INSERT INTO state(key,value) VALUES('profileImported','true')").run()
       this.db.exec('COMMIT')
     } catch (error) {
@@ -360,6 +371,65 @@ export class LocalStore {
 
   contacts() {
     return this.db.prepare('SELECT nickname,realName,role,department FROM contacts ORDER BY id').all().map(parseContact)
+  }
+
+  private checkRecipient(raw:unknown) {
+    if (!raw || typeof raw!=='object' || ('nickname' in raw)===('name' in raw)) {
+      throw new Error('请选择要删除的联系人或群聊。')
+    }
+    const target='nickname' in raw ? parseContact(raw) : parseStudioGroup(raw)
+    const current='nickname' in target ? this.contacts() : this.groups()
+    if (!current.some(item=>fingerprint(item)===fingerprint(target))) {
+      throw new Error('收件人资料已变化，请重新打开设置后再试。')
+    }
+    const id=targetId(target)
+    const inUse=this.dailyTasks().filter(task=>{
+      const recipients='nickname' in target ? task.contacts : task.groups
+      return recipients.some(item=>targetId(item)===id)
+    }).map(({id,name,enabled})=>({id,name,enabled}))
+    return {target,inUse}
+  }
+
+  recipientTasks(raw:unknown) {
+    return this.checkRecipient(raw).inUse
+  }
+
+  deleteRecipient(raw:unknown):RecipientDeletion {
+    // 确认框打开后任务和资料仍可能变化。获取写锁后再检查，绝不替用户修改任务。
+    this.db.exec('BEGIN IMMEDIATE')
+    try {
+      const {target,inUse}=this.checkRecipient(raw)
+      if (inUse.length) {
+        this.db.exec('ROLLBACK')
+        return {inUse}
+      }
+      if ('nickname' in target) {
+        this.db.prepare('DELETE FROM contacts WHERE nickname=? AND realName=? AND role=?')
+          .run(target.nickname,target.realName,target.role)
+        if (!this.db.prepare("SELECT 1 FROM state WHERE key='profileImported'").get() && existsSync(this.profileFile)) {
+          this.db.prepare("INSERT OR IGNORE INTO state(key,value) VALUES(?,'true')").run(skipProfileContact(target))
+        }
+        // 无独立任务时配置导出仍使用旧计划或首次导入的默认名单。
+        const row=this.db.prepare("SELECT value FROM state WHERE key='dailyDefaults'").get()
+        if (row) {
+          const defaults=JSON.parse(String(row.value)) as Pick<Profile,'contacts'|'time'>
+          defaults.contacts=defaults.contacts.filter(person=>targetId(person)!==targetId(target))
+          this.db.prepare("UPDATE state SET value=? WHERE key='dailyDefaults'").run(JSON.stringify(defaults))
+        }
+      } else {
+        this.db.prepare('DELETE FROM report_groups WHERE identity=?').run(studioGroupKey('',target))
+        const legacy=this.studioGroup()
+        if (legacy && targetId(legacy)===targetId(target)) {
+          this.db.prepare("DELETE FROM state WHERE key='studioGroup'").run()
+        }
+      }
+      const list={contacts:this.contacts(),groups:this.groups()}
+      this.db.exec('COMMIT')
+      return list
+    } catch(error) {
+      this.db.exec('ROLLBACK')
+      throw error
+    }
   }
 
   studioGroup() {

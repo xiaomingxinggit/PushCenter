@@ -129,6 +129,11 @@ export async function createLocalService(config: LocalConfig) {
     },'生成报表图片失败，请重试。')
     center('contacts', async () => db.contacts())
     center('save-contact', async input => db.saveContact(input))
+    center('recipient-tasks',async input=>db.recipientTasks(input),'无法核对定时任务，请稍后重试。')
+    center('delete-recipient',async input=>{
+      if (activity.locating) throw new Error('钉钉正在处理其他任务，请稍后再删除收件人。')
+      return db.deleteRecipient(input)
+    },'删除收件人失败，请稍后重试。')
     center('recognize-screenshot',async bytes=>{
       if (!(bytes instanceof Uint8Array)) throw new Error('请选择 PNG 截图。')
       return (config.adapters?.recognize ?? recognizeScreenshot)(config.native,bytes)
