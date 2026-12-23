@@ -2,8 +2,10 @@
   --sale-ink:var(--accent,var(--brand-blue));
   --sale-fill:var(--tint,var(--brand-soft));
 }
+.douyin-group[data-sale="all"] { --sale-ink:#502ca7; --sale-fill:#ede9fc; }
 .douyin-group[data-sale="partner"] { --sale-ink:#006656; --sale-fill:#e2f5ef; }
 @media (prefers-color-scheme:dark) {
+  .douyin-summary .douyin-group[data-sale="all"] { --sale-ink:#cebfff; --sale-fill:#332956; }
   .douyin-summary .douyin-group[data-sale="partner"] { --sale-ink:#79e2c9; --sale-fill:#123c3b; }
 }
 .douyin-group+.douyin-group { margin-top:26px; }
@@ -20,5 +22,7 @@
 .douyin-group .op-table tbody tr[data-metric="netRoi"] td { color:var(--sale-ink); font-weight:700; }
 #douyin-page .douyin-group h2 { margin-bottom:11px; }
 #douyin-page .op-table { break-inside:avoid; }
-#douyin-page .op-table tbody tr td { font-size:clamp(11px,3.1vw,16px); padding-block:8px; }
-#douyin-page .op-table tbody tr th { font-size:clamp(11px,2.95vw,14px); padding-block:8px; }
+@media (max-width:689px) {
+  #douyin-page .op-table tbody tr td { font-size:clamp(11px,3.1vw,16px); padding-block:8px; }
+  #douyin-page .op-table tbody tr th { font-size:clamp(11px,2.95vw,14px); padding-block:8px; }
+}

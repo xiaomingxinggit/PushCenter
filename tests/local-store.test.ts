@@ -20,8 +20,8 @@ const values=Object.fromEntries(indicators.map(({key}:{key:string})=>[key,1]))
 const batch = { source:'trade_shop_trade_overview', start:day, end:day, collectedAt:at,
   shops:shopNames.map(shop=>({shop,indicators,current:values,previous:values,segments:segments(values)})) }
 
-test('三店日归档一次写入七组，重启后共用该批数据，缺组不能替换',async t=>{
-  const dir=await mkdtemp(join(tmpdir(),'pc-seven-scopes-'))
+test('三店日归档一次写入十组，重启后共用该批数据，缺组不能替换',async t=>{
+  const dir=await mkdtemp(join(tmpdir(),'pc-ten-scopes-'))
   t.after(()=>rm(dir,{recursive:true,force:true,maxRetries:5}))
   const db=await LocalStore.open(dir)
   try {
@@ -30,7 +30,7 @@ test('三店日归档一次写入七组，重启后共用该批数据，缺组�
     partial.collectedAt=next
     delete partial.shops[0].segments.partnerCard
     await assert.rejects(db.operations.save(partial),/明细|合作/)
-    await assert.rejects(db.operations.save({...partial,shops:partial.shops.map(({segments,...row})=>row)}),/明细|七组/)
+    await assert.rejects(db.operations.save({...partial,shops:partial.shops.map(({segments,...row})=>row)}),/明细|十组/)
   } finally {db.close()}
   const fresh=await LocalStore.open(dir)
   try {
@@ -39,15 +39,16 @@ test('三店日归档一次写入七组，重启后共用该批数据，缺组�
   } finally {fresh.close()}
 })
 
-test('旧合作汇总归档可查看全店，不能生成新分组报告，补齐七组后复用新快照',async t=>{
+for (const generation of ['旧合作汇总','旧七组']) test(generation+'归档可查看全店，不能生成新分组报告，补齐十组后复用新快照',async t=>{
   const dir=await mkdtemp(join(tmpdir(),'pc-old-partner-'))
   t.after(()=>rm(dir,{recursive:true,force:true,maxRetries:5}))
   const db=await LocalStore.open(dir)
   try {
     const old=structuredClone(batch)
     for (const row of old.shops) {
-      const {live,video,card,partnerLive}=row.segments
-      row.segments={live,video,card,partner:partnerLive}
+      const {live,video,card,partnerLive,partnerVideo,partnerCard}=row.segments
+      row.segments=generation==='旧七组' ? {live,video,card,partnerLive,partnerVideo,partnerCard} :
+        {live,video,card,partner:partnerLive}
     }
     const raw=new DatabaseSync(join(dir,'pushcenter.sqlite'))
     try {
@@ -58,7 +59,7 @@ test('旧合作汇总归档可查看全店，不能生成新分组报告，补�
       assert.equal(db.tradeBatch({start:day,end:day}),undefined)
       assert.equal(raw.prepare("SELECT payload FROM reports WHERE source='shop'").get()?.payload,JSON.stringify(old))
     } finally {raw.close()}
-    await assert.rejects(db.operations.save(old),/明细|七组/)
+    await assert.rejects(db.operations.save(old),/明细|十组/)
     await db.operations.save({...batch,collectedAt:next})
     assert.deepEqual(db.dailyBatch(day,0),{...batch,collectedAt:next})
   } finally {db.close()}

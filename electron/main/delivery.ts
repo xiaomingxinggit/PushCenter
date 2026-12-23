@@ -3,13 +3,13 @@ import { mkdir, rm, rmdir, writeFile } from 'node:fs/promises'
 import { join, resolve } from 'node:path'
 import type { Contact, Delivery, Preview, PictureBatch, BatchResult, StudioGroup } from '../../src/runtime.ts'
 import { clean, intervalLabel, periodRange, rangeFor, titles, validDay, type Period, type Range } from '../../src/center/common.ts'
-import { attachmentName, reportTitles, type Scope } from '../../src/center/attachments.ts'
+import { attachmentName, reportTitles, type PictureLayout, type Scope } from '../../src/center/attachments.ts'
 import { segmentKeys, shopNames, tradeScopes, tradeSource } from '../../src/modules/operations/model.ts'
 import { shortStore } from '../../src/center/shops.ts'
 
 type Selection = { date: string; period: Period; kind: Scope }
 type Locate = (id: string, name: string, contact: Contact) => Promise<void>
-type Capture = (html: string) => Promise<Buffer>
+export type Capture = (html: string, layout?: PictureLayout) => Promise<Buffer>
 
 export class DeliveryBlocked extends Error {}
 export class DeliveryStopped extends Error {}
@@ -55,7 +55,8 @@ function checkDocument(html: string, title: string, interval: string, kind: Scop
 }
 
 export function parsePreview(raw: unknown, original?:VideoOriginal) {
-  const { name, bytes, date, period, kind, images } = (raw ?? {}) as Preview & Selection
+  const { name, bytes, date, period, kind, images, layout='phone' } = (raw ?? {}) as Preview & Selection
+  if (layout!=='phone' && !(kind==='douyin' && layout==='desktop')) throw new Error('报告图片版式无效。')
   const range = typeof date === 'string' && validDay(date) && (kind === 'studio' && period === 'day'
     ? { start:date, end:date } : rangeFor(date, period))
   if (!range || typeof kind!=='string' || !Object.hasOwn(reportTitles,kind) || !(bytes instanceof Uint8Array) || !bytes.length ||
@@ -72,7 +73,7 @@ export function parsePreview(raw: unknown, original?:VideoOriginal) {
   if (images.length !== 1 || images[0]?.kind !== kind || images[0].html !== html) {
     throw new Error('图片与原始报告不符。')
   }
-  return { name, bytes, date, period, kind, images, range }
+  return { name, bytes, date, period, kind, images, range, ...(kind==='douyin' ? {layout} : {}) }
 }
 
 export function parseDelivery(raw: unknown, original?:VideoOriginal) {
@@ -176,12 +177,12 @@ export async function sendStudioGroup(root:string, raw:unknown, saved:StudioGrou
 
 export async function savePictures(directory: string, schedule: string, raw: unknown, capture: Capture, original?:VideoOriginal) {
   if (resolve(directory).toLowerCase() === resolve(schedule).toLowerCase()) throw new Error('排班文件夹仅存放排班表，请选择其他图片目录。')
-  const {name, images} = parsePreview(raw,original)
+  const {name, images, layout} = parsePreview(raw,original)
   const written: string[] = []
   try {
     for (const {kind,html} of images) {
       const filename = attachmentName(name, kind)
-      const data = await capture(html)
+      const data = await capture(html,layout)
       await writeFile(join(directory, filename), data, { flag: 'wx', mode: 0o600 })
       written.push(filename)
     }
@@ -194,13 +195,13 @@ export async function savePictures(directory: string, schedule: string, raw: unk
 }
 
 export async function prepareAttachment(root: string, raw: unknown, locate: Locate, capture?: Capture, original?:VideoOriginal) {
-  const { name, bytes, contact, format, images } = parseDelivery(raw,original)
+  const { name, bytes, contact, format, images, layout } = parseDelivery(raw,original)
   const filename = attachmentName(name, format)
   let data = bytes
   if (format !== 'html') {
     const source = images.find(img => img.kind === format)
     if (!capture || !source) throw new Error('无法生成图片。')
-    data = await capture(source.html)
+    data = await capture(source.html,layout)
   }
   const id = randomUUID().replaceAll('-', '')
   const directory = join(root, id)
@@ -271,7 +272,7 @@ export async function sendPictures(root: string, raw: unknown, handlers: BatchHa
   let submitted = 0
   try {
     const filename = attachmentName(report.name,report.kind)
-    await writeFile(join(directory,filename), await handlers.capture(report.images[0].html), { flag:'wx', mode:0o600 })
+    await writeFile(join(directory,filename), await handlers.capture(report.images[0].html,report.layout), { flag:'wx', mode:0o600 })
     for (const target of [...people,...chats]) {
       try {
         if ('nickname' in target) await handlers.submit(id,filename,target)

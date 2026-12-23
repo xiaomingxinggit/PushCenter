@@ -1,8 +1,9 @@
 import { BrowserWindow } from 'electron'
+import { pictureSize, type PictureLayout } from '../../src/center/attachments.ts'
 
 // 对独立报告本身做高清整页截图。只加载内嵌资源，截图窗口没有预加载脚本、网络或 Node 权限。
-export async function renderPicture(html: string): Promise<Buffer> {
-  const width = 440
+export async function renderPicture(html: string, layout?: PictureLayout): Promise<Buffer> {
+  const {width,scale}=pictureSize(layout)
   const win = new BrowserWindow({
     show: false, width, height: 400, useContentSize: true, backgroundColor: '#ffffff',
     webPreferences: {
@@ -32,7 +33,7 @@ export async function renderPicture(html: string): Promise<Buffer> {
     await win.loadURL('data:text/html;charset=UTF-8;base64,' + Buffer.from(html).toString('base64'))
     remote.attach('1.3')
     await remote.sendCommand('Emulation.setDeviceMetricsOverride', {
-      width, height: 400, deviceScaleFactor: 3, mobile: false,
+      width, height: 400, deviceScaleFactor: scale, mobile: false,
     })
     await remote.sendCommand('Emulation.setScrollbarsHidden', { hidden: true })
     const { cssContentSize } = await remote.sendCommand('Page.getLayoutMetrics')
@@ -45,8 +46,8 @@ export async function renderPicture(html: string): Promise<Buffer> {
       clip: { x: 0, y: 0, width, height, scale: 1 },
     })
     const png = Buffer.from(data, 'base64')
-    if (png.length < 1000 || png.readUInt32BE(0) !== 0x89504e47 || png.readUInt32BE(16) !== width * 3
-      || png.readUInt32BE(20) !== height * 3) throw new Error('图片生成不完整，请重新导出。')
+    if (png.length < 1000 || png.readUInt32BE(0) !== 0x89504e47 || png.readUInt32BE(16) !== width * scale
+      || png.readUInt32BE(20) !== height * scale) throw new Error('图片生成不完整，请重新导出。')
     return png
   }
 }

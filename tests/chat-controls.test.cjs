@@ -23,8 +23,11 @@ test('使用合成钉钉窗口核验搜索卡片、会话控件和单次提交',
     ...['paste', 'submit'].flatMap(step => ['identity', 'focus', 'draft', 'clipboard', 'covered', 'offscreen', 'cancel', 'background'].map(reason => step + '-' + reason)),
     'prepare-cancel', 'prepare-identity', 'prepare-draft']
   const run = promisify(execFile)
-  await Promise.all(scenarios.map(scenario => t.test(scenario, async () => {
-    const task = run(exe, [scenario], {windowsHide:true, timeout:12000, env:{...process.env, TEMP:dir, TMP:dir}})
+  const cases = [...scenarios.map(scenario => [scenario]),
+    ['send','抖音数据-日报.png'], ['direct-contact','抖音数据-周报.png'], ['copy-contact','抖音数据-月报.png']]
+  await Promise.all(cases.map(args => t.test(args.join(' '), async () => {
+    const [scenario] = args
+    const task = run(exe, args, {windowsHide:true, timeout:12000, env:{...process.env, TEMP:dir, TMP:dir}})
     task.child.stdin.end(scenario.endsWith('contact')
       ? '小林\n林测试\n运营主管\n测试公司-测试部\n' : '测试群\n测试公司\n15\nconfidential\n')
     await task

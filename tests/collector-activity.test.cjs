@@ -56,7 +56,7 @@ test('罗盘在各自的页面上报告请求开始与校验完成，三店进�
   }
 })
 
-test('罗盘日采集每店只读一次配置，依次核对七组本期和上期，进度为八项',async()=>{
+test('罗盘日采集每店只读一次配置，依次核对十组本期和上期，进度为十一项',async()=>{
   const seen=new Map()
   const {events,collect}=compassFixture((shop,params)=>{
     if (!seen.has(shop)) seen.set(shop,[])
@@ -70,18 +70,31 @@ test('罗盘日采集每店只读一次配置，依次核对七组本期和上�
   const result=await collect({...range,end:range.start},signal(),noop)
   assert.equal(result.shops.length,3)
   for (const row of result.shops) {
-    assert.deepEqual(seen.get(row.shop),['0/0','1/1','1/2','1/3','2/1','2/2','2/3'])
+    assert.deepEqual(seen.get(row.shop),['0/0','0/1','0/2','0/3','1/1','1/2','1/3','2/1','2/2','2/3'])
     const trace=events.get(row.shop)
-    assert.equal(trace.filter(e=>e==='request').length,8)
+    assert.equal(trace.filter(e=>e==='request').length,11)
     assert.deepEqual(trace.filter(e=>e.total).map(e=>[e.completed,e.total]),
-      Array.from({length:8},(_,i)=>[[i,8],[i+1,8]]).flat())
-    const {live,video,card:product,partnerLive,partnerVideo,partnerCard}=row.segments
-    for (const [i,group] of [row,live,video,product,partnerLive,partnerVideo,partnerCard].entries()) {
+      Array.from({length:11},(_,i)=>[[i,11],[i+1,11]]).flat())
+    const {allLive,allVideo,allCard,live,video,card:product,partnerLive,partnerVideo,partnerCard}=row.segments
+    for (const [i,group] of [row,allLive,allVideo,allCard,live,video,product,partnerLive,partnerVideo,partnerCard].entries()) {
       assert.equal(Object.keys(group.current).length,row.indicators.length)
       assert.equal(group.current.ad_cost,(301+i)/100)
       assert.equal(group.previous.ad_cost,(1+i)/10)
       if(i) assert.equal(group.indicators,undefined)
     }
+  }
+})
+
+test('全店各载体若返回不限或自营数据，整轮失败且不使用自营加合作替代',async()=>{
+  for (const [type,label] of [['1','直播'],['2','短视频'],['3','商品卡']]) {
+    const {collect}=compassFixture((_shop,params)=>{
+      const body=card()
+      if (params.get('operate_type')==='0' && params.get('content_type')===type) {
+        Object.assign(body.data,type==='2' ? {operate_type:1} : {content_type:0})
+      }
+      return body
+    })
+    await assert.rejects(collect({...range,end:range.start},signal(),noop),new RegExp('全店'+label+'.*筛选'))
   }
 })
 
@@ -99,7 +112,7 @@ test('合作商品卡误返回合作不限时整轮失败，不将汇总当分�
 test('某店自营短视频不完整时日采集失败，不退回仅全店结果',async()=>{
   const {collect}=compassFixture((shop,params)=>{
     const body=card()
-    if (shop===Object.keys(shopIds)[0] && params.get('content_type')==='2') {
+    if (shop===Object.keys(shopIds)[0] && params.get('operate_type')==='1' && params.get('content_type')==='2') {
       delete body.data.module_data.homepage_core_index.compass_general_multi_index_card_value.data[0].ad_cost
     }
     return body

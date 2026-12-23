@@ -88,7 +88,8 @@ static partial class ReadRoster {
         uint clipboard;
         using (var image = file.EndsWith(".png", StringComparison.Ordinal) ? Image.FromFile(file) : null)
         using (var copy = image == null ? null : new Bitmap(image)) {
-            if (image != null && image.Width != 1320) throw new Exception("报告图片尺寸无效。");
+            if (image != null && !ContactMatch.ReportPictureWidth(Path.GetFileName(file), image.Width))
+                throw new Exception("报告图片尺寸无效。");
             if (submit) FocusEmptyEditor(chat);
             else chat.Require();
             clipboard = CopyReport(file, copy, submit);

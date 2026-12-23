@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict'
-import { mkdtemp, rm, writeFile } from 'node:fs/promises'
+import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { tmpdir } from 'node:os'
 import { preview } from 'vite'
@@ -10,6 +10,8 @@ import { createLocalService } from '../electron/main/local-service.ts'
 import { StudioGroupBlocked } from '../electron/main/dingtalk.ts'
 import { renderDaily } from '../dist/report/daily-preview.js'
 import { localWebPlugin } from '../web/plugin.ts'
+import { renderWebPicture } from '../web/picture.ts'
+import { savePictures } from '../electron/main/delivery.ts'
 import { videoBatch } from './video-fixture.ts'
 
 // 用真实的本机 Web 入口和临时 SQLite，只替换钉钉、千川及罗盘三个外部数据源。
@@ -91,6 +93,14 @@ export async function checkLocalWeb(browser, book, batch) {
         return { ...range, source:batch.source, collectedAt:new Date().toISOString(), shops:batch.shops }
       },
     },
+  })
+  const exported=[]
+  service.actions.set('center:save-pictures',async input=>{
+    const folder=await mkdtemp(join(dir,'export-'))
+    const names=await savePictures(folder,dir,input,renderWebPicture)
+    const bytes=await readFile(join(folder,names[0]))
+    exported.push([bytes.readUInt32BE(16),bytes.readUInt32BE(20)])
+    return names
   })
   const {plugin} = localWebPlugin(service.actions,process.cwd())
   let server, page
@@ -186,10 +196,27 @@ export async function checkLocalWeb(browser, book, batch) {
     assert.deepEqual(calls,['sync','host','shop'])
     await nav.getByRole('link',{name:'抖音每日数据'}).click()
     assert.equal(await page.getByLabel('抖音数据日期').inputValue(),date)
-    await page.getByText('查看七组原始指标').click()
+    await page.getByText('查看十组原始指标').click()
     await button('合作短视频').click()
     await page.getByRole('heading',{name:/合作短视频.*本期全部指标/}).waitFor()
     assert.equal(await page.locator('.daily-indicators tbody tr').count(),58)
+    await page.setViewportSize({width:1440,height:960})
+    await button('预览日报').click()
+    await frame.locator('#douyin-page').waitFor()
+    for(const view of ['电脑','手机']) {
+      await button(view).click()
+      const [response]=await Promise.all([
+        page.waitForResponse(r=>r.url().endsWith('/api/center/save-pictures'),{timeout:20000}),
+        button('导出图片').click(),
+      ])
+      const result=await response.json()
+      assert.equal(response.status(),200,view+' '+result.error)
+      await page.waitForFunction(()=>!document.querySelector('.center-actions button')?.disabled)
+      assert.match(await page.locator('.center-options small[role=status]').innerText(),/已导出 抖音数据-日报.png/)
+    }
+    assert.deepEqual(exported.map(([width])=>width),[2960,1320])
+    assert.ok(exported[0][1]<2960 && exported[1][1]>6000)
+    await page.setViewportSize({width:440,height:956})
     await nav.getByRole('link',{name:'运营汇总'}).click()
     await page.getByRole('heading',{name:'运营汇总'}).waitFor()
     await button('预览日报').click()

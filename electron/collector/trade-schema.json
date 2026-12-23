@@ -7,6 +7,9 @@
   },
   "scopes": {
     "all":          {"label":"全店不限",  "operate_type":"0", "content_type":"0"},
+    "allLive":      {"label":"全店直播",  "operate_type":"0", "content_type":"1"},
+    "allVideo":     {"label":"全店短视频","operate_type":"0", "content_type":"2"},
+    "allCard":      {"label":"全店商品卡","operate_type":"0", "content_type":"3"},
     "live":         {"label":"自营直播",  "operate_type":"1", "content_type":"1"},
     "video":        {"label":"自营短视频","operate_type":"1", "content_type":"2"},
     "card":         {"label":"自营商品卡","operate_type":"1", "content_type":"3"},

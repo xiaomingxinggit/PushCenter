@@ -9,8 +9,10 @@ import { tradeScopes, tradeSource, type DouyinReport } from './model.ts'
 import { EditionHeader } from './ShopMessage.tsx'
 import css from './shop.css?raw'
 import groupCss from './douyin.css?raw'
+import wideCss from './douyin-wide.css?raw'
 
 const saleGroups=[
+  {id:'all',label:'全店',carriers:[['allLive','直播'],['allVideo','短视频'],['allCard','商品卡']]},
   {id:'self',label:'自营',carriers:[['live','直播'],['video','短视频'],['card','商品卡']]},
   {id:'partner',label:'合作',carriers:[['partnerLive','直播'],['partnerVideo','短视频'],['partnerCard','商品卡']]},
 ] as const
@@ -25,7 +27,7 @@ export function DouyinTables({report}:{report:DouyinReport}) {
     <h2>{group.label}</h2>
     {group.carriers.map(([key,carrier])=>{
       const rows=report.groups[key]
-      return <table className="op-table" data-segment={key} key={key}>
+      return <table className="op-table" data-carrier={carrier} data-segment={key} key={key}>
         <caption>{tradeScopes[key].label}</caption>
         <colgroup><col className="op-label"/><col/><col/><col/></colgroup>
         <thead><tr><th scope="col">{carrier}</th>
@@ -42,8 +44,8 @@ export function DouyinTables({report}:{report:DouyinReport}) {
 
 export function douyinDocument(report:DouyinReport,period:Period):Extract<Draft,{status:'ready'}> {
   const title=reportTitles.douyin+titles[period]
-  const html=renderDocument(title+' '+span(report),hostCss+'\n'+css+'\n'+groupCss,
-    <main className="pc-edition">
+  const html=renderDocument(title+' '+span(report),hostCss+'\n'+css+'\n'+groupCss+'\n'+wideCss,
+    <main className="pc-edition douyin-edition">
       <EditionHeader title={title} report={report} day={period==='day'}/>
       <article id="douyin-page" data-source={tradeSource} className="pc-report op-page">
         <div className="op-comparison"><DouyinTables report={report}/></div>
@@ -64,5 +66,5 @@ export function douyinDocument(report:DouyinReport,period:Period):Extract<Draft,
   })
   const text=[title+'  '+span(report),note,...blocks].join('\n\n')
   return {status:'ready',filename:title+'_'+report.start+'.html',html,text,images:[{kind:'douyin',html}],
-    message:span(report)+'，三店自营和合作均按直播、短视频、商品卡展示。'}
+    message:span(report)+'，全店、自营和合作各有三种载体。手动导图和推送跟随当前预览版式。'}
 }

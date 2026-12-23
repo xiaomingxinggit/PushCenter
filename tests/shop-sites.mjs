@@ -48,7 +48,7 @@ export function mockSite(shop,index,options) {
       if (url.pathname==='/compass_api/shop/common/trade/core_index_v3' &&
           url.searchParams.get('index_selected')===trade.indicators.map(m=>m.key).join(',')) {
         const pair=url.searchParams.get('operate_type')+'/'+url.searchParams.get('content_type')
-        const scope=['0/0','1/1','1/2','1/3','2/1','2/2','2/3'].indexOf(pair)
+        const scope=['0/0','0/1','0/2','0/3','1/1','1/2','1/3','2/1','2/2','2/3'].indexOf(pair)
         if (scope<0 || url.searchParams.get('date_type')!=='2') return new Response('',{status:400})
         const result=trade.card(index+scope*100)
         Object.assign(result.data,Object.fromEntries(url.searchParams),{shop_id:shop.compassId})

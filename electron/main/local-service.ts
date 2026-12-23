@@ -4,7 +4,7 @@ import { calendarDays, periodRange, validDay, type Period, type Range } from '..
 import type { Picture } from '../../src/center/attachments.ts'
 import type { AutomationKind } from '../../src/center/preferences.ts'
 import { LocalStore } from './local-store.ts'
-import { DeliveryBlocked, parseStudioGroup, prepareAttachment, reportGroupKey, sendPictures, sendStudioGroup, studioGroupKey } from './delivery.ts'
+import { DeliveryBlocked, parseStudioGroup, prepareAttachment, reportGroupKey, sendPictures, sendStudioGroup, studioGroupKey, type Capture } from './delivery.ts'
 import type { BatchResult, Contact, StudioGroup } from '../../src/runtime.ts'
 import { inProgress } from '../../src/modules/operations/runtime.ts'
 import type { OperationJobs } from './operations-jobs.ts'
@@ -44,7 +44,7 @@ export type LocalConfig = {
   temp: string
   openFolder: (path: string) => Promise<void>
   renderDaily?: typeof renderDaily
-  capture: (html: string) => Promise<Buffer>
+  capture: Capture
 }
 export type CollectorConfig = LocalConfig & { browser?:CollectorBrowser }
 export type Activity = {

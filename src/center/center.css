@@ -70,6 +70,12 @@
 .center-canvas iframe { width: min(100%, 716px); height: 100%; border: 0; color-scheme: light; }
 .center-canvas.is-phone { padding-block: 18px; }
 .center-canvas.is-phone iframe { width: min(100%, 440px); border-radius: 14px; box-shadow: 0 6px 24px #1b337324; }
+/* 只有抖音电脑报告需要并排显示三个载体，其他模板保留原来的预览宽度。 */
+@container (min-width: 601px) {
+  .center-home[data-scope="douyin"] { width:min(calc(100% - 44px),1880px); }
+  .center-home[data-scope="douyin"] .center-canvas:not(.is-phone) { padding-inline:0; overflow:auto; justify-items:start; }
+  .center-home[data-scope="douyin"] .center-canvas:not(.is-phone) iframe { width:100%; min-width:690px; }
+}
 .center-canvas .empty { max-width: 390px; padding: 25px 12px; }
 .center-canvas .empty a { padding: 9px 12px; }
 @media (prefers-color-scheme: dark) {

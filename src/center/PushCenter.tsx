@@ -152,7 +152,7 @@ function Composer({ active, ...props }: ComposerProps & { active: boolean }) {
   const draft = template.useDraft(props.date)
   const [phone, setPhone] = useState(false)
   // 保留预览文档和阅读位置，离开时仍卸载操作区，避免恢复旧的推送确认。
-  return <main className="wrap center-home" inert={!active} aria-hidden={!active}>
+  return <main className="wrap center-home" data-scope={template.scope} inert={!active} aria-hidden={!active}>
     {active && <ComposerOptions {...props} draft={draft} />}
     <section className="center-preview" aria-label="推送预览">
       <header className="center-tools">

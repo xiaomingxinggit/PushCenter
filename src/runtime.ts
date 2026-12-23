@@ -4,14 +4,14 @@ import type { DailySettings, DailyStatus } from './center/schedule.ts'
 import type { ShopBrowserRuntime } from './center/browser.ts'
 import type { UpdateRuntime } from './center/updates.ts'
 import type { DingTalkStatus } from './center/dingtalk-status.ts'
-import type { Format, Picture, PictureSource } from './center/attachments.ts'
+import type { Format, Picture, PictureLayout, PictureSource } from './center/attachments.ts'
 import type { OperationsRuntime } from './modules/operations/runtime.ts'
 import type { VideoRuntime } from './modules/video/runtime.ts'
 import type { HostRuntime } from './modules/host-performance/runtime.ts'
 
 export type Contact = { nickname: string; realName: string; role: string; department?: string }
 export type StudioGroup = { name:string; organization:string; members:number; confidential?:boolean }
-export type Preview = { name: string; bytes: Uint8Array; images: PictureSource[] }
+export type Preview = { name: string; bytes: Uint8Array; images: PictureSource[]; layout?: PictureLayout }
 export type Delivery = Preview & { contact: Contact; format: Format }
 
 export type PictureBatch = Preview & { batchId: string; contacts: Contact[]; groups?:StudioGroup[]; formats: Picture[] }
@@ -58,5 +58,8 @@ export function bindPreview(request: Preview) {
     frame.getAttribute('srcdoc') !== new TextDecoder().decode(request.bytes)) {
     throw new Error('当前报告已变化，请核对预览后再试。')
   }
-  return { ...request, date, kind: option.dataset.scope, period: option.dataset.period }
+  // 手动导出、复制和推送在这里核对同一个预览窗口。小窗口按实际显示的版式处理。
+  const layout:PictureLayout=frame.clientWidth>=690 ? 'desktop' : 'phone'
+  const kind=option.dataset.scope
+  return { ...request, date, kind, period: option.dataset.period, ...(kind==='douyin' ? {layout} : {}) }
 }

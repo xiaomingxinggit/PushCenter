@@ -4,8 +4,10 @@ import { mkdtemp, rm } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { createRequire } from 'node:module'
+import { randomUUID } from 'node:crypto'
 import { createServer } from 'vite'
 import { createLocalService, type LocalConfig } from '../electron/main/local-service.ts'
+import { parsePreview, prepareAttachment, savePictures, sendPictures } from '../electron/main/delivery.ts'
 import { addDays, calendarDays, type Period } from '../src/center/common.ts'
 import { shopNames } from '../src/modules/operations/model.ts'
 import { reportTitles } from '../src/center/attachments.ts'
@@ -15,6 +17,41 @@ const {indicators,segments}=createRequire(import.meta.url)('./trade-fixture.cjs'
 const values=Object.fromEntries(indicators.map(({key}:{key:string})=>[key,1]))
 const group={name:'示例日报群',organization:'测试公司',members:7,confidential:false}
 const invalid=async()=>{throw new Error('不能使用真实服务')}
+
+test('抖音手动导图、复制和群发沿用预览版式，缺全店载体或版式异常时拒绝投递',async t=>{
+  const dir=await mkdtemp(join(tmpdir(),'pc-layout-'))
+  t.after(()=>rm(dir,{recursive:true,force:true,maxRetries:5}))
+  const server=await createServer({configFile:false,cacheDir:join(dir,'vite'),server:{middlewareMode:true,watch:null,hmr:false,ws:false},
+    optimizeDeps:{noDiscovery:true}})
+  const {renderDaily}=await server.ssrLoadModule('/src/modules/daily-preview.ts').finally(()=>server.close())
+  const date='2026-05-31'
+  const batches=[{start:date,end:date,collectedAt:'2026-06-01T05:00:00Z',source:'trade_shop_trade_overview',
+    shops:shopNames.map(shop=>({shop,indicators,current:values,previous:values,segments:segments(values)}))}]
+  const report=renderDaily({kind:'douyin',date,batches})
+  const html=report.images[0].html
+  assert.equal(parsePreview(report).layout,'phone')
+  assert.throws(()=>parsePreview({...report,layout:'bad'}),/版式/)
+  for (const key of ['allLive','allCard','allVideo']) {
+    const wrong=html.replace('data-segment="'+key+'"','data-segment="live"')
+    assert.throws(()=>parsePreview({...report,bytes:new TextEncoder().encode(wrong),images:[{kind:'douyin',html:wrong}]}),/报告内容/)
+  }
+  const seen:string[]=[]
+  const capture:LocalConfig['capture']=async(source,layout)=>{
+    assert.equal(source,html)
+    seen.push(layout??'phone')
+    return Buffer.from('模拟图片')
+  }
+  const contact={nickname:'小林',realName:'林测试',role:'运营',department:'示例公司-运营组'}
+  for(const layout of ['desktop','phone'] as const) {
+    const folder=await mkdtemp(join(dir,'output-'))
+    const preview={...report,layout}
+    await savePictures(folder,'elsewhere',preview,capture)
+    await prepareAttachment(folder,{...preview,contact,format:'douyin'},async()=>{},capture)
+    await sendPictures(folder,{...preview,batchId:randomUUID(),contacts:[contact],groups:[group],formats:['douyin']},
+      {begin:()=>{},contacts:[contact],groups:[group],capture,submit:async()=>{},submitGroup:async()=>{}})
+  }
+  assert.deepEqual(seen,['desktop','desktop','desktop','phone','phone','phone'])
+})
 
 test('连续日采集后周一恰逢月初，三份日周月报共用自然日数据，分周期防重且不请求当月累计',async t=>{
   const dir=await mkdtemp(join(tmpdir(),'pc-calendar-'))
@@ -28,14 +65,14 @@ test('连续日采集后周一恰逢月初，三份日周月报共用自然日�
   const videoRequests:string[]=[]
   const config:LocalConfig={
     appDir:dir,appData:dir,temp:dir,native:'',scheduleDir:dir,openFolder:invalid,renderDaily,
-    capture:async html=>{
+    capture:async (html,layout)=>{
+      assert.notEqual(layout,'desktop','定时任务固定生成手机长图')
       if (html.includes('id="douyin-page"')) {
         const groups=html.split('<section ').slice(1)
-        assert.equal(groups.length,2)
-        assert.match(groups[0],/<h2>自营<\/h2>/)
-        assert.match(groups[1],/<h2>合作<\/h2>/)
+        assert.equal(groups.length,3)
+        assert.deepEqual(groups.map(g=>g.match(/<h2>([^<]+)<\/h2>/)?.[1]),['全店','自营','合作'])
         assert.deepEqual(groups.map(g=>Array.from(g.matchAll(/data-segment="(\w+)"/g),m=>m[1])),
-          [['live','video','card'],['partnerLive','partnerVideo','partnerCard']])
+          [['allLive','allVideo','allCard'],['live','video','card'],['partnerLive','partnerVideo','partnerCard']])
         for (const section of groups) assert.deepEqual(Array.from(section.matchAll(/<thead><tr><th scope="col">([^<]+)/g),m=>m[1]),
           ['直播','短视频','商品卡'])
       }

@@ -252,11 +252,12 @@ static partial class ReadRoster {
             bool verify = blocked || scenario == "group" || scenario == "ocr";
             bool copyOnly = scenario == "copy-contact";
             bool send = scenario == "send" || scenario == "stale-control" || scenario == "late-editor" || (contact && !copyOnly);
-            string id = Guid.NewGuid().ToString("N"), name = copyOnly ? "日报.html" : "直播间-日报.png";
+            bool wide = args.Length == 2, html = copyOnly && !wide;
+            string id = Guid.NewGuid().ToString("N"), name = wide ? args[1] : html ? "日报.html" : "直播间-日报.png";
             var path = Path.Combine(Path.GetTempPath(),"PushCenter","reports",id,name);
             Directory.CreateDirectory(Path.GetDirectoryName(path));
-            if (copyOnly) File.WriteAllText(path,"<p>合成测试</p>");
-            else using (var image = new Bitmap(1320,2)) image.Save(path,System.Drawing.Imaging.ImageFormat.Png);
+            if (html) File.WriteAllText(path,"<p>合成测试</p>");
+            else using (var image = new Bitmap(wide ? 2960 : 1320,2)) image.Save(path,System.Drawing.Imaging.ImageFormat.Png);
             Exception failed = null;
             try {
                 if (contact) PrepareContact(id,name,!copyOnly);
@@ -277,7 +278,8 @@ static partial class ReadRoster {
             Must(lines.Contains("PICTURE_SUBMITTED") == send);
             Must(lines.Count(line => line == "SUBMITTING") == submitted);
             Must(lines.Contains("ATTACHMENT_READY") == copyOnly);
-            Must((System.Windows.Forms.Clipboard.file == path) == copyOnly);
+            Must((System.Windows.Forms.Clipboard.file == path) == html);
+            if (wide) Must(System.Windows.Forms.Clipboard.image.Width == 2960);
             Must(searches == (scenario == "direct-contact" || copyOnly ? 0 : 1));
             Must(selected == (scenario == "conflict" ? 0 : searches));
             Must(steps.Contains("ocr") == scenario.StartsWith("ocr"));
@@ -287,7 +289,7 @@ static partial class ReadRoster {
                 Must(steps.Skip(steps.IndexOf("prepare")).SequenceEqual(new[]{"prepare","paste","submit"}));
                 Must(AutomationElement.Scans <= 6);
             }
-            Must((System.Windows.Forms.Clipboard.image != null) == (!copyOnly && !verify && !scenario.StartsWith("prepare-")));
+            Must((System.Windows.Forms.Clipboard.image != null) == (!html && !verify && !scenario.StartsWith("prepare-")));
             Must(pasted == (send || scenario.StartsWith("submit-") || scenario.StartsWith("post-") ? 1 : 0));
             Must(submitted == (send || scenario.StartsWith("post-click-") ? 1 : 0));
             if (scenario.EndsWith("-cancel")) Must(failed is OperationCanceledException);

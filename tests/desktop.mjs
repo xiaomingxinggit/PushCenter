@@ -497,7 +497,7 @@ async function checkBrowser({runtime,page}) {
   await page.waitForFunction(async()=>(await window.desktopRuntime.preferences.read()).maximizeOnAutomation)
   await link('推送中心').click()
   // 用暂停在第二个请求的模拟罗盘验证中途进入、进度条与可见原生视图。
-  await runtime.evaluate(({session},{sessions,config,card})=>{
+  await runtime.evaluate(({session},{sessions,config,cards})=>{
     let finish
     const pending=new Promise(resolve=>{finish=resolve})
     globalThis.releaseCard=finish
@@ -513,12 +513,16 @@ async function checkBrowser({runtime,page}) {
         if(pathname==='/compass_api/config_center/shop/index_config')return Response.json(config)
         if(pathname==='/compass_api/shop/common/trade/core_index_v3'){
           await pending
-          return Response.json({...card,data:{...card.data,shop_id:store.compassId}})
+          const params=new URL(request.url).searchParams
+          const card=cards[params.get('operate_type')+'/'+params.get('content_type')]
+          if(!card)return new Response(null,{status:400})
+          return Response.json({...card,data:{...card.data,...Object.fromEntries(params),shop_id:store.compassId}})
         }
         return new Response(null,{status:404})
       })
     }
-  },{sessions:shops.map(shop=>({...shop,dir:join(root,'shop-sessions',shop.compassId)})),config:trade.config(),card:trade.card()})
+  },{sessions:shops.map(shop=>({...shop,dir:join(root,'shop-sessions',shop.compassId)})),config:trade.config(),
+    cards:Object.fromEntries(['0/0','0/1','0/2','0/3','1/1','1/2','1/3','2/1','2/2','2/3'].map((pair,i)=>[pair,trade.card(i*100)]))})
   const started=await page.evaluate(()=>window.desktopRuntime.modules.operations.collect({date:'2026-02-02',period:'day'}))
   assert.equal(started.state,'running')
   await page.waitForFunction(async()=>(await window.desktopRuntime.browser.state()).tabs.some(t=>t.activity?.completed===1))
@@ -526,7 +530,7 @@ async function checkBrowser({runtime,page}) {
   await link('内置浏览器').click()
   const panel=page.getByLabel('当前采集进度')
   await panel.getByText('HTTP 请求').waitFor()
-  await panel.locator('progress[max="8"][value="1"]').waitFor()
+  await panel.locator('progress[max="11"][value="1"]').waitFor()
   assert.doesNotMatch(await page.getByLabel('采集状态',{exact:true}).innerText(),/已停止/)
   await page.waitForFunction(()=>document.querySelector('.store-viewport')?.clientHeight>100)
   assert.equal((await embedded())[0].host,'compass.jinritemai.com')
@@ -540,9 +544,11 @@ async function checkBrowser({runtime,page}) {
   await link('抖音每日数据').click()
   await page.getByLabel('抖音数据日期').fill('2026-02-02')
   await page.locator('.douyin-summary table').last().waitFor()
-  assert.deepEqual(await page.locator('.douyin-summary h2').allTextContents(),['自营','合作'])
+  assert.deepEqual(await page.locator('.douyin-summary h2').allTextContents(),['全店','自营','合作'])
   await shot('douyin-overview')
-  await page.getByText('查看七组原始指标').click()
+  await page.getByText('查看十组原始指标').click()
+  await button('全店商品卡').click()
+  await page.getByRole('heading',{name:/全店商品卡.*本期全部指标/}).waitFor()
   await button('合作商品卡').click()
   await page.getByRole('heading',{name:/合作商品卡.*本期全部指标/}).waitFor()
   assert.equal(await page.locator('.daily-indicators tbody tr').count(),58)
@@ -559,19 +565,33 @@ async function checkBrowser({runtime,page}) {
   await page.getByRole('region',{name:'推送预览'}).waitFor()
   await report.waitFor()
   assert.equal(await report.evaluate(()=>performance.timeOrigin),originalPreview,'桌面返回同一份报告不重新加载预览')
-  assert.deepEqual(await report.locator('h2').allTextContents(),['自营','合作'])
-  assert.deepEqual(await report.locator('thead th:first-child').allTextContents(),['直播','短视频','商品卡','直播','短视频','商品卡'])
-  assert.equal(await report.locator('[data-metric]').count(),30)
+  assert.deepEqual(await report.locator('h2').allTextContents(),['全店','自营','合作'])
+  assert.deepEqual(await report.locator('thead th:first-child').allTextContents(),Array(3).fill(['直播','短视频','商品卡']).flat())
+  assert.equal(await report.locator('[data-metric]').count(),45)
+  assert.deepEqual(await report.locator('[data-sale="all"] [data-metric="ad"] td:first-of-type').allTextContents(),
+    ['4.00','5.00','6.00'])
+  await shot('douyin-preview')
+  await runtime.evaluate(({dialog},path)=>{
+    if (process.env.PUSHCENTER_TEST_OFFLINE!=='1') throw new Error('需要隔离环境')
+    dialog.showOpenDialog=async()=>({filePaths:[path],canceled:false})
+  },root)
+  await button('导出图片').click()
+  await page.getByText(/已导出 抖音数据-日报.png/).waitFor()
+  const wide=await readFile(join(root,'抖音数据-日报.png'))
+  assert.equal(wide.readUInt32BE(16),2960)
+  assert.ok(wide.readUInt32BE(20)>1600 && wide.readUInt32BE(20)<wide.readUInt32BE(16))
+  if(inspectDir) await writeFile(join(inspectDir,'douyin-wide.png'),wide)
+  await button('手机').click()
   await runtime.evaluate(({dialog},path)=>{
     if (process.env.PUSHCENTER_TEST_OFFLINE!=='1') throw new Error('需要隔离环境')
     dialog.showOpenDialog=async()=>({filePaths:[path],canceled:false})
   },home)
   await button('导出图片').click()
-  await page.getByText(/已导出 抖音数据-日报.png/).waitFor()
+  await page.waitForFunction(()=>!document.querySelector('.center-actions button')?.disabled)
   const picture=await readFile(join(home,'抖音数据-日报.png'))
   assert.deepEqual([...picture.subarray(0,8)],[137,80,78,71,13,10,26,10])
   assert.equal(picture.readUInt32BE(16),1320)
-  assert.ok(picture.readUInt32BE(20)>picture.readUInt32BE(16))
+  assert.ok(picture.readUInt32BE(20)>6000)
   if (inspectDir) await writeFile(join(inspectDir,'douyin-report.png'),picture)
   await link('运营汇总').click()
   await page.locator('.ops-shop').first().waitFor()

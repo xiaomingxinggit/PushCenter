@@ -23,8 +23,9 @@ test('多日区间查询全店成交概览，忽略展示勾选并请求全部�
   })
 })
 
-test('单日按所选自然日请求七组完整指标，核对每组筛选与日期回显', () => {
-  const scopes={all:['0','0'],live:['1','1'],video:['1','2'],card:['1','3'],
+test('单日按所选自然日请求十组完整指标，核对每组筛选与日期回显', () => {
+  const scopes={all:['0','0'],allLive:['0','1'],allVideo:['0','2'],allCard:['0','3'],
+    live:['1','1'],video:['1','2'],card:['1','3'],
     partnerLive:['2','1'],partnerVideo:['2','2'],partnerCard:['2','3']}
   for (const date of ['2024-02-29','2026-12-19']) {
     const range={start:date,end:date}

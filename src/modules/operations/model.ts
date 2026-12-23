@@ -74,11 +74,14 @@ export function parseBatch(value: unknown, expected?: Range): Batch {
   if (!Array.isArray(shops) || shops.length !== shopNames.length) throw new Error('运营归档必须包含完整三店数据。')
   const detailed = shops.some(row => row?.segments !== undefined)
   if (detailed && start !== end) throw new Error('成交概览明细仅支持单个自然日。')
-  // 旧版三店均只有合作合计。保留全店数据供运营查看，分载体报告需补采当天。
-  const legacy = detailed && shops.every(row => {
+  // 仅识别三店结构一致的旧归档。运营可读全店不限，抖音明细必须补采，不能由其他分组推算。
+  const legacy = detailed && [
+    ['live','video','card','partner'],
+    ['live','video','card','partnerLive','partnerVideo','partnerCard'],
+  ].some(schema => shops.every(row => {
     const keys = Object.keys(row?.segments ?? {})
-    return keys.length===4 && ['live','video','card','partner'].every(key=>keys.includes(key))
-  })
+    return keys.length===schema.length && schema.every(key=>keys.includes(key))
+  }))
   return { source, start, end, collectedAt, shops: shopNames.map(shop => {
     const row = shops.find(item => item?.shop === shop)
     if (!row) throw new Error('运营归档店铺缺失或重复。')
@@ -95,11 +98,11 @@ export function parseBatch(value: unknown, expected?: Range): Batch {
   }) }
 }
 
-// 日采集入库和定时日报都必须拿到同一次完整的三店七组数据。
+// 日采集入库和定时日报都必须拿到同一次完整的三店十组数据。
 export function parseCollection(value: unknown, expected?: Range): Batch {
   const batch=parseBatch(value,expected)
   if (batch.start===batch.end && batch.shops.some(row=>!row.segments)) {
-    throw new Error('日采集缺少自营或合作明细，请重新采集三店七组数据。')
+    throw new Error('日采集缺少全店、自营或合作的载体明细，请重新采集三店十组数据。')
   }
   return batch
 }

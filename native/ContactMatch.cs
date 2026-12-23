@@ -53,6 +53,11 @@ static class ContactMatch {
         return Regex.IsMatch(name, @"\A(?:直播间|抖店|抖音数据|视频组)-[日周月]报\.png\z");
     }
 
+    public static bool ReportPictureWidth(string name, int width) {
+        return ReportPicture(name) && (width == 1320 ||
+            (width == 2960 && name.StartsWith("抖音数据-", StringComparison.Ordinal)));
+    }
+
     public static bool ReportGroupName(string name) {
         return name == name.Trim() && Regex.IsMatch(name, @"\A[\u3400-\u9fffA-Za-z0-9（）() _-]{2,48}\z");
     }

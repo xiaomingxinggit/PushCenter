@@ -85,7 +85,7 @@ export function DailyIndicators({shops}: Pick<Batch,'shops'>) {
           </tr>)}</tbody>
         </table>
       </div>
-      <p>选择分组查看下方明细。全店含图文和其他载体，按罗盘全店数据展示。</p>
+      <p>选择分组查看下方明细。全店不限含图文等其他载体，全店各载体分别取自罗盘。</p>
     </section>
     <section id="daily-details" className="ops-fields ops-overview daily-indicators">
       <h2 aria-live="polite">{tradeScopes[scope].label}　{side==='current'?'本期':'上期'}全部指标（{fields.size} 项）</h2>
