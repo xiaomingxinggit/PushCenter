@@ -219,4 +219,8 @@ test('迁移只录入联系人，重启不覆盖计划，导出多计划时只�
   const exported=JSON.parse(await readFile(out,'utf8'))
   assert.deepEqual(exported,{...profile,time:'09:30',contacts:[person,second]})
   await assert.rejects(exportProfile(dir,out),/已有|EEXIST/)
+  db.saveDaily({...task,id:'second',kind:'pdd',enabled:false,contacts:[second]},1236)
+  const withPdd=join(dir,'pdd.private.json')
+  assert.equal(await exportProfile(dir,withPdd),2)
+  assert.deepEqual(JSON.parse(await readFile(withPdd,'utf8')),exported)
 })

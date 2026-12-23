@@ -37,14 +37,14 @@ async function setup(t:TestContext, prepare:Prepare, busy=()=>false) {
   }
 }
 
-test('四类任务均从 10 点起，跨年、闰月和周一月初重合时按自然周期独立发送',async t=>{
+test('五类任务均从 10 点起，跨年、闰月和周一月初重合时按自然周期独立发送',async t=>{
   const events:string[]=[]
   const c=await setup(t,async (date,_signal,kind,period)=>{
     events.push([date,kind,period].join(' '))
     return async ()=>({submitted:1})
   })
   c.time('09:30','2026-02-27')
-  for(const kind of ['studio','shop','douyin','video'] as const) {
+  for(const kind of ['studio','shop','douyin','video','pdd'] as const) {
     assert.throws(()=>c.task.save({...settings,kind,time:'09:59'}),/10:00/)
     for(const period of ['day','week','month'] as const) {
       const task=c.task.save({...settings,kind,time:'10:05',period})
@@ -58,14 +58,14 @@ test('四类任务均从 10 点起，跨年、闰月和周一月初重合时按�
   assert.equal(events.length,0)
   c.time('10:00','2026-06-01')
   await c.task.tick()
-  assert.equal(new Set(events).size,12)
+  assert.equal(new Set(events).size,15)
   assert.ok(events.every(event=>event.startsWith('2026-05-31 ')))
   assert.ok(c.task.view().every(t=>t.last?.phase==='ready'))
   c.time('10:05','2026-06-01')
   await c.task.tick()
   await c.restart()
   await c.task.tick()
-  assert.equal(events.length,12)
+  assert.equal(events.length,15)
   for (const {settings:s,last,next} of c.task.view()) {
     assert.equal(last?.phase,'submitted')
     assert.equal(next?.day,{day:'2026-06-02',week:'2026-06-08',month:'2026-07-01'}[s.period!])

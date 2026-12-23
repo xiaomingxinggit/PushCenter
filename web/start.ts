@@ -1,5 +1,5 @@
 import { tmpdir } from 'node:os'
-import { join, resolve } from 'node:path'
+import { dirname, join, resolve } from 'node:path'
 import { mkdir, mkdtemp, rmdir } from 'node:fs/promises'
 import { spawn } from 'node:child_process'
 import { createServer, preview } from 'vite'
@@ -28,7 +28,7 @@ async function openFolder(path: string) {
 const {renderDaily} = await import(new URL('../dist/report/daily-preview.js',import.meta.url).href)
 if (typeof renderDaily !== 'function') throw new Error('定时日报渲染组件加载失败，请重新构建 Web 服务。')
 const service = await createLocalService({
-  renderDaily,
+  renderDaily,desktopDir:legacyScheduleDir ? dirname(legacyScheduleDir) : undefined,
   appDir, appData, local, scheduleDir, legacyScheduleDir, native, temp: tmpdir(), openFolder, capture: renderWebPicture,
 })
 const exportsByFolder = new Map<string, string>()
@@ -62,7 +62,7 @@ const listen = { host:'127.0.0.1', port, strictPort:true, cors:false }
 const config = { root:appDir, plugins:[plugin] }
 const server = dev
   ? await (await createServer({ ...config, html:{ cspNonce:nonce }, server:{ ...listen,
-    fs:{ deny:['.env','.env.*','**/*.{local,private}.json','**/*.{crt,pem,dpapi,sqlite,sqlite-wal,sqlite-shm,xlsx,csv,log}', '**/.git/**','**/release/**','**/dist/check/**'] },
+    fs:{ deny:['.env','.env.*','**/*.{local,private}.json','**/pdd_up.json','**/*.{crt,pem,dpapi,sqlite,sqlite-wal,sqlite-shm,xlsx,csv,log}', '**/.git/**','**/release/**','**/dist/check/**'] },
   } })).listen()
   : await preview({ ...config, preview:listen })
 server.printUrls()

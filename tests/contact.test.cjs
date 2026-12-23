@@ -20,6 +20,7 @@ test('钉钉搜索和会话匹配严格核验个人身份、群名称、企业�
     await reportGroup(out,internal)
     await reportGroup(out,internal,{id,filename:'抖店-日报.png'})
     await reportGroup(out,internal,{id,filename:'视频组-周报.png'})
+    await reportGroup(out,internal,{id,filename:'拼多多-月报.png'})
     await reportGroup(out,legacy,{id,filename:'直播间-日报.png'})
     await studioGroup(out,legacy,{id,filename:'直播间-日报.png'})
   })

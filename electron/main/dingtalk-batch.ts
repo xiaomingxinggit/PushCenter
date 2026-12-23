@@ -21,7 +21,7 @@ function fields(target:Recipient) {
 export function openDingTalkBatch(executable:string,id:string,filename:string,
   stage:(value:DingTalkStage)=>void,guard:()=>void,timeout=45000) {
   if (process.platform!=='win32') throw new Error('钉钉推送需要 Windows 桌面端。')
-  if (!/^[0-9a-f]{32}$/.test(id) || !/^(?:直播间|抖店|抖音数据|视频组)-[日周月]报\.png$/.test(filename))
+  if (!/^[0-9a-f]{32}$/.test(id) || !/^(?:直播间|抖店|抖音数据|视频组|拼多多)-[日周月]报\.png$/.test(filename))
     throw new Error('推送图片名称无效。')
   const child=spawn(executable,['send-batch',id,filename],{
     windowsHide:true,stdio:['pipe','pipe','ignore'],

@@ -29,7 +29,7 @@ export type OverlaySample = {
   sampleId:number
   created:number
   site:string
-  source:'manual'|'live'|'video'|'compass'
+  source:'manual'|'live'|'video'|'compass'|'pdd'
   kind:'dialog'|'floating'|'mask'
   guard:'none'|'auth'|'form'|'business'|'loading'|'unknown'
   text:string

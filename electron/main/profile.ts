@@ -128,8 +128,11 @@ export async function exportProfile(directory:string,out:string) {
   if (!profile) throw new Error('尚未配置本机店铺。')
   const db=new DatabaseSync(join(directory,'pushcenter.sqlite'),{readOnly:true})
   try {
-    const plans:Pick<DailySettings,'time'|'contacts'>[]=db.prepare("SELECT 1 FROM sqlite_master WHERE type='table' AND name='daily_tasks'").get()
-      ? db.prepare('SELECT payload FROM daily_tasks ORDER BY rowid').all().map(row=>JSON.parse(String(row.payload))) : []
+    const plans:Pick<DailySettings,'time'|'contacts'>[]=[]
+    for (const table of ['daily_tasks','pdd_tasks']) {
+      if (!db.prepare("SELECT 1 FROM sqlite_master WHERE type='table' AND name=?").get(table)) continue
+      for (const row of db.prepare('SELECT payload FROM '+table+' ORDER BY rowid').all()) plans.push(JSON.parse(String(row.payload)))
+    }
     if (!plans.length) {
       const row=db.prepare("SELECT value FROM state WHERE key IN ('daily','dailyDefaults') LIMIT 1").get()
       plans.push(row ? JSON.parse(String(row.value)) : {time:profile.time,contacts:[]})

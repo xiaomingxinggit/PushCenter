@@ -8,6 +8,7 @@ import type { UpdateState } from '../../src/center/updates.ts'
 const center = caller('center')
 const operations = caller('operations')
 const video = caller('video')
+const pdd = caller('pdd')
 const browser = caller('browser')
 const assistant = caller('assistant')
 const updates = caller('updates')
@@ -82,6 +83,13 @@ const runtime: DesktopRuntime = {
   electron: process.versions.electron,
   modules: {
     hostPerformance,
+    pdd: {
+      list:()=>pdd('list'),
+      status:()=>pdd('status'),
+      collect:request=>pdd('collect',request),
+      stop:id=>pdd('stop',id),
+      importBatch:raw=>pdd('import',raw),
+    },
     video: {
       list: () => video('list'),
       status: () => video('status'),

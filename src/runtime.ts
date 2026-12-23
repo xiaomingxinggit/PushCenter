@@ -6,6 +6,7 @@ import type { UpdateRuntime } from './center/updates.ts'
 import type { DingTalkStatus } from './center/dingtalk-status.ts'
 import type { Format, Picture, PictureLayout, PictureSource } from './center/attachments.ts'
 import type { OperationsRuntime } from './modules/operations/runtime.ts'
+import type { PddRuntime } from './modules/pdd/runtime.ts'
 import type { VideoRuntime } from './modules/video/runtime.ts'
 import type { HostRuntime } from './modules/host-performance/runtime.ts'
 
@@ -28,7 +29,7 @@ export interface DesktopRuntime {
   readonly localWeb?: boolean
   readonly platform: string
   readonly electron: string
-  readonly modules: { hostPerformance: HostRuntime; operations?: OperationsRuntime; video?:VideoRuntime }
+  readonly modules: { hostPerformance: HostRuntime; operations?: OperationsRuntime; video?:VideoRuntime; pdd?:PddRuntime }
   openPictures?(folder: string): Promise<void>
   dailyTasks?(): Promise<DailyStatus[]>
   deleteDailyTask?(task:Pick<DailySettings,'id'|'revision'>): Promise<void>

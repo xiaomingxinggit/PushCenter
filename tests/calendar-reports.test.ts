@@ -8,7 +8,7 @@ import { randomUUID } from 'node:crypto'
 import { createServer } from 'vite'
 import { createLocalService, type LocalConfig } from '../electron/main/local-service.ts'
 import { parsePreview, prepareAttachment, renderPreviewPicture, savePictures, sendPictures, sharePreviewCapture } from '../electron/main/delivery.ts'
-import { addDays, calendarDays, type Period } from '../src/center/common.ts'
+import { addDays, calendarDays, periodRange, periods, titles, type Period, type Range } from '../src/center/common.ts'
 import { shopNames } from '../src/modules/operations/model.ts'
 import { reportTitles } from '../src/center/attachments.ts'
 import { videoBatch } from './video-fixture.ts'
@@ -17,6 +17,119 @@ const {indicators,segments}=createRequire(import.meta.url)('./trade-fixture.cjs'
 const values=Object.fromEntries(indicators.map(({key}:{key:string})=>[key,1]))
 const group={name:'示例日报群',organization:'测试公司',members:7,confidential:false}
 const invalid=async()=>{throw new Error('不能使用真实服务')}
+const pddBatch=(range:Range)=>({...range,source:'pdd-overview-v1' as const,collectedAt:addDays(range.end,1)+'T01:00:00.000Z',
+  shops:[{shop:'测试店',trade:[{label:'支付金额',value:'1,032.25'}],afterSale:[{label:'退款率',value:'3.4%'}]}]})
+
+test('拼多多日报仅比较同店前一自然日，手动原稿与定时渲染一致，周月不取前日',async t=>{
+  const dir=await mkdtemp(join(tmpdir(),'pc-pdd-previous-'))
+  const server=await createServer({configFile:false,cacheDir:join(dir,'vite'),server:{middlewareMode:true,watch:null,hmr:false,ws:false},
+    optimizeDeps:{noDiscovery:true}})
+  t.after(async()=>{await server.close();await rm(dir,{recursive:true,force:true,maxRetries:5})})
+  const {renderDaily}=await server.ssrLoadModule('/src/modules/daily-preview.ts')
+  const {pddDocument}=await server.ssrLoadModule('/src/modules/pdd/PddMessage.tsx')
+  const date='2026-05-31'
+  function trade(range:Range,refund:string) {
+    const batch=pddBatch(range)
+    batch.shops[0].trade=[
+      {label:'成交金额',value:'1000'},{label:'成交订单数',value:'10'},{label:'客单价',value:'100'},
+      {label:'退款金额',value:refund},{label:'退款单数',value:'1'},
+    ]
+    batch.shops[0].afterSale=[{label:'成功退款率',value:'3.4%'}]
+    return batch
+  }
+  const previous=trade(periodRange(addDays(date,-1),'day'),'50')
+  const batch=trade(periodRange(date,'day'),'100')
+  const source={kind:'pdd',date,period:'day',batch,shops:['测试店']}
+  assert.throws(()=>renderDaily({...source,previous:batch}),/周期/)
+  assert.throws(()=>renderDaily({...source,previous:{...previous,shops:[{...previous.shops[0],shop:'其他店'}]}}),/店铺/)
+  const report=renderDaily({...source,previous})
+  const original=pddDocument(batch,'day',previous).html
+  assert.equal(parsePreview(report,()=>original).images[0].html,original)
+  assert.match(original,/10\.00%/)
+  assert.match(original,/↑\s*5\.00\s*个百分点/)
+  const without=renderDaily(source).images[0].html
+  assert.equal(without,pddDocument(batch,'day').html)
+  assert.doesNotMatch(without,/5\.00\s*个百分点/)
+  assert.throws(()=>parsePreview(report,()=>without),/归档/)
+  for (const period of ['week','month'] as const) {
+    const batch=trade(periodRange(date,period),'100')
+    assert.equal(renderDaily({...source,period,batch,previous}).images[0].html,pddDocument(batch,period).html)
+  }
+})
+
+test('拼多多日周月报仅使用本期本店的交易和售后归档，预览、导出和定时共用原稿',async t=>{
+  const dir=await mkdtemp(join(tmpdir(),'pc-pdd-preview-'))
+  const server=await createServer({configFile:false,cacheDir:join(dir,'vite'),server:{middlewareMode:true,watch:null,hmr:false,ws:false},
+    optimizeDeps:{noDiscovery:true}})
+  t.after(async()=>{await server.close();await rm(dir,{recursive:true,force:true,maxRetries:5})})
+  const {renderDaily}=await server.ssrLoadModule('/src/modules/daily-preview.ts')
+  const {pddDocument}=await server.ssrLoadModule('/src/modules/pdd/PddMessage.tsx')
+  const date='2026-05-31'
+  for (const period of periods) {
+    const range=periodRange(date,period)
+    const batch=pddBatch(range)
+    const source={kind:'pdd',date,period,batch,shops:['测试店']}
+    const report=renderDaily(source)
+    const {html}=pddDocument(batch,period)
+    assert.equal(report.name,'拼多多'+titles[period]+'_'+range.start+'.html')
+    assert.throws(()=>renderDaily({...source,shops:['其他店']}))
+    assert.throws(()=>renderDaily({...source,batch:{...batch,start:'2026-04-01'}}))
+    assert.throws(()=>parsePreview(report),/归档/)
+    assert.throws(()=>parsePreview({...report,layout:'desktop'},()=>html),/版式/)
+    const original=()=>html
+    const capture=async (source:string)=>{assert.equal(source,html);return Buffer.from('模拟图片')}
+    const image=await renderPreviewPicture(report,capture,(r,p,k)=>{
+      assert.deepEqual([r,p,k],[range,period,'pdd'])
+      return html
+    })
+    assert.equal(image.filename,'拼多多-'+titles[period]+'.png')
+    assert.deepEqual(await savePictures(dir,join(dir,'schedule'),report,capture,original),[image.filename])
+    for (const wrong of [html.replace('测试店','其他店'),html.replace('3.4%','4.2%'),html.replace('1,032.25','0.00'),
+      html.replace('data-group="trade"','data-group="afterSale"'),html.replace('pdd-overview-v1','other')]) {
+      const changed={...report,images:[{kind:'pdd',html:wrong}],bytes:Buffer.from(wrong)}
+      assert.throws(()=>parsePreview(changed,original),/报告/)
+    }
+  }
+})
+
+test('拼多多定时独立于抖店配置，同群同日手动防重，缺售后时不提交',async t=>{
+  const dir=await mkdtemp(join(tmpdir(),'pc-pdd-daily-'))
+  const server=await createServer({configFile:false,cacheDir:join(dir,'vite'),server:{middlewareMode:true,watch:null,hmr:false,ws:false},
+    optimizeDeps:{noDiscovery:true}})
+  const {renderDaily}=await server.ssrLoadModule('/src/modules/daily-preview.ts').finally(()=>server.close())
+  let now=Date.parse('2026-06-01T09:30:00+08:00')
+  const submitted:string[]=[]
+  const service=await createLocalService({
+    appDir:process.cwd(),appData:dir,local:dir,temp:dir,scheduleDir:dir,native:'',openFolder:invalid,renderDaily,
+    capture:async ()=>Buffer.from('模拟图片'),
+    adapters:{now:()=>now,contact:invalid,shop:invalid,download:invalid,pddShops:['测试店'],
+      group:async (_exe,_group,file)=>{if(file) submitted.push(file.filename)},
+      pdd:async range=>{
+        const batch=pddBatch(range)
+        if (range.end!=='2026-05-31') batch.shops[0].afterSale=[]
+        return batch
+      }},
+  })
+  t.after(async()=>{await service.close();await rm(dir,{recursive:true,force:true,maxRetries:5})})
+  await service.actions.get('center:save-group')!(group)
+  const save=service.actions.get('center:save-daily-task')!
+  const task={id:'',name:'经营日报',revision:0,time:'10:05',enabled:true,period:'day',groups:[group],contacts:[]}
+  await assert.rejects(save({...task,kind:'douyin'}),/三店/)
+  await save({...task,kind:'pdd'})
+  now=Date.parse('2026-06-01T10:05:00+08:00')
+  await service.daily!.tick()
+  assert.deepEqual(submitted,['拼多多-日报.png'])
+  const date='2026-05-31'
+  const report=renderDaily({kind:'pdd',date,batch:pddBatch(periodRange(date,'day')),shops:['测试店']})
+  const duplicate=await service.actions.get('center:send-dingtalk')!({...report,
+    batchId:randomUUID(),contacts:[],groups:[group],formats:['pdd']}) as {submitted:number;error:string}
+  assert.equal(duplicate.submitted,0)
+  assert.match(duplicate.error,/重复/)
+  now+=86400000
+  await service.daily!.tick()
+  assert.equal(service.daily!.view()[0].last?.phase,'failed')
+  assert.deepEqual(submitted,['拼多多-日报.png'])
+})
 
 test('仅复用内容、版式相同的最后一张手动预览图，失败可重试',async()=>{
   let count=0
@@ -82,7 +195,7 @@ test('连续日采集后周一恰逢月初，三份日周月报共用自然日�
   let now=at('2026-05-01','22:00')
   let pending:Promise<void>|undefined
   const requests:string[]=[],hours:string[]=[],sent:string[]=[],reports:string[]=[]
-  const videoRequests:string[]=[]
+  const videoRequests:string[]=[],pddRequests:string[]=[]
   const config:LocalConfig={
     appDir:dir,appData:dir,temp:dir,native:'',scheduleDir:dir,openFolder:invalid,renderDaily,
     capture:async (html,layout)=>{
@@ -117,6 +230,11 @@ test('连续日采集后周一恰逢月初，三份日周月报共用自然日�
       video:async range=>{
         videoRequests.push(range.start+'_'+range.end)
         return videoBatch(range)
+      },
+      pddShops:['测试店'],
+      pdd:async range=>{
+        pddRequests.push(range.start+'_'+range.end)
+        return pddBatch(range)
       },
       shop:async range=>{
         requests.push(range.start+'_'+range.end)
@@ -153,25 +271,27 @@ test('连续日采集后周一恰逢月初，三份日周月报共用自然日�
   assert.equal(requests.length,30)
   assert.equal(hours.length,30)
   assert.equal(videoRequests.length,30)
+  assert.equal(pddRequests.length,30)
   for (const {settings} of service.daily!.view()) service.daily!.remove(settings)
   add('week')
   add('month')
   add('day')
   await service.close()
   service=await createLocalService(config)
-  sent.length=reports.length=requests.length=hours.length=videoRequests.length=0
+  sent.length=reports.length=requests.length=hours.length=videoRequests.length=pddRequests.length=0
   await run('2026-06-01')
   assert.deepEqual(hours,['2026-05-31_2026-05-31'])
   assert.deepEqual(requests.sort(),['2026-05-01_2026-05-31','2026-05-25_2026-05-31','2026-05-31_2026-05-31'])
   assert.deepEqual(videoRequests.sort(),['2026-05-01_2026-05-31','2026-05-25_2026-05-31','2026-05-31_2026-05-31'])
-  assert.equal(new Set(sent).size,12)
+  assert.deepEqual(pddRequests.sort(),['2026-05-01_2026-05-31','2026-05-25_2026-05-31','2026-05-31_2026-05-31'])
+  assert.equal(new Set(sent).size,15)
   for(const title of Object.values(reportTitles)) {
     assert.ok(reports.includes(title+'日报 2026-05-31'))
     assert.ok(reports.includes(title+'周报 2026-05-25 至 2026-05-31'))
     assert.ok(reports.includes(title+'月报 2026-05-01 至 2026-05-31'))
   }
   await service.daily!.tick()
-  assert.equal(sent.length,12)
+  assert.equal(sent.length,15)
   // 另一周期等待人工认证时，已有数据的计划不等待采集器。
   const plan=service.daily!.save({id:'',revision:0,kind:'douyin',period:'day',name:'第二次预览',time:'10:15',
     enabled:true,contacts:[],groups:[group]})
@@ -182,6 +302,6 @@ test('连续日采集后周一恰逢月初，三份日周月报共用自然日�
     now=at('2026-06-01','10:10')
     await service.daily!.tick()
     assert.equal(service.daily!.view().find(task=>task.settings.id===plan.settings.id)?.last?.phase,'ready')
-    assert.equal(sent.length,12)
+    assert.equal(sent.length,15)
   } finally {release()}
 })

@@ -14,7 +14,7 @@ export const defaultPreferences:Preferences = {
   assistantModel:'deepseek-flash',
 }
 
-export type AutomationKind = 'live' | 'compass' | 'video' | 'roster' | 'dingtalk'
+export type AutomationKind = 'live' | 'compass' | 'video' | 'pdd' | 'roster' | 'dingtalk'
 
 export type ScheduleLocation = { directory:string; isDefault:boolean; warning?:string }
 

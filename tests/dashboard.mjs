@@ -6,6 +6,7 @@ import ExcelJS from 'exceljs'
 import { checkLocalWeb } from './web-flow.mjs'
 import { checkDingTalkProgress } from './dingtalk-progress.mjs'
 import { checkVideoReports } from './video-ui.mjs'
+import { checkPddReports } from './pdd-ui.mjs'
 import trade from './trade-fixture.cjs'
 import { rangeFor } from '../src/center/common.ts'
 import { mkdir, readFile } from 'node:fs/promises'
@@ -376,7 +377,7 @@ try {
   await verifyNet()
   assert.equal(await preview.locator('.op-rate td small').count(),9)
   assert.equal(await preview.locator('.pc-people').isVisible(),false)
-  assert.equal(await page.locator('#message-template option').count(),12)
+  assert.equal(await page.locator('#message-template option').count(),15)
   assert.equal(await page.locator('[data-scope=bundle]').count(),0)
   assert.equal(await preview.locator('.edition-tabs').count(),0)
   await page.emulateMedia({media:'print'})
@@ -447,6 +448,7 @@ try {
     assert.doesNotMatch(content,/9,999\.00|<script|\u00b7|undefined|NaN|Infinity/)
   }
   await checkVideoReports(page,link,click)
+  await checkPddReports(page)
   await page.getByLabel('推送模板').selectOption('host-performance/daily')
   await input.fill(today)
   await page.clock.setFixedTime(new Date(today + 'T12:00:00Z'))

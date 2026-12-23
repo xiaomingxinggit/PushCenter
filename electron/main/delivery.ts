@@ -16,7 +16,7 @@ export class DeliveryStopped extends Error {}
 
 const policy = '<meta http-equiv="Content-Security-Policy" content="default-src \'none\'; img-src data:; style-src \'unsafe-inline\'; base-uri \'none\'; form-action \'none\'"/>'
 
-export type VideoOriginal=(range:Range,period:Period)=>string|undefined
+export type ReportOriginal=(range:Range,period:Period,kind:'video'|'pdd')=>string|undefined
 
 function checkDocument(html: string, title: string, interval: string, kind: Scope) {
   const bad = new Error('报告内容与预览周期或模板不符，请重新生成。')
@@ -31,9 +31,10 @@ function checkDocument(html: string, title: string, interval: string, kind: Scop
   const ops = body.includes('<article id="op-page"')
   const douyin = body.includes('<article id="douyin-page"')
   const video = body.includes('<article id="video-page"')
+  const pdd = body.includes('<article id="pdd-page"')
   const hosts = body.includes('class="pc-section pc-people"') && body.includes('class="pc-person"')
   if (ops !== (kind === 'shop') || douyin !== (kind==='douyin') || hosts !== (kind === 'studio') ||
-      video !== (kind==='video')) throw bad
+      video !== (kind==='video') || pdd !== (kind==='pdd')) throw bad
   if (douyin) {
     if (!body.includes('<article id="douyin-page" data-source="'+tradeSource+'"') ||
         !body.includes(interval.replaceAll('-','.')) || body.split('<table ').length!==segmentKeys.length+1) throw bad
@@ -54,7 +55,7 @@ function checkDocument(html: string, title: string, interval: string, kind: Scop
     (kind === 'studio' && (!body.includes('class="pc-ratio"') || !body.includes('class="pc-bars"')))) throw bad
 }
 
-export function parsePreview(raw: unknown, original?:VideoOriginal) {
+export function parsePreview(raw: unknown, original?:ReportOriginal) {
   const { name, bytes, date, period, kind, images, layout='phone' } = (raw ?? {}) as Preview & Selection
   if (layout!=='phone' && !(kind==='douyin' && layout==='desktop')) throw new Error('报告图片版式无效。')
   const range = typeof date === 'string' && validDay(date) && (kind === 'studio' && period === 'day'
@@ -66,9 +67,10 @@ export function parsePreview(raw: unknown, original?:VideoOriginal) {
   if (name !== title + '_' + range.start + '.html') throw new Error('报告名称与周期不符。')
   const html = new TextDecoder('utf-8', { fatal:true }).decode(bytes)
   checkDocument(html,title,interval,kind)
-  // 按本机配置及本期归档重新渲染，逐字比对全部账户、素材、金额和日期。
-  if (kind==='video' && original?.(range,period)!==html) {
-    throw new Error('视频组报告与本期千川归档不符，请重新读取后再预览。')
+  // 按本机配置及本期归档重新渲染，逐字比对店铺、指标及日期。
+  if ((kind==='video' || kind==='pdd') && original?.(range,period,kind)!==html) {
+    const source=kind==='video' ? '视频组报告与本期千川归档' : '拼多多报告与本期经营归档'
+    throw new Error(source+'不符，请重新读取后再预览。')
   }
   if (images.length !== 1 || images[0]?.kind !== kind || images[0].html !== html) {
     throw new Error('图片与原始报告不符。')
@@ -76,7 +78,7 @@ export function parsePreview(raw: unknown, original?:VideoOriginal) {
   return { name, bytes, date, period, kind, images, range, ...(kind==='douyin' ? {layout} : {}) }
 }
 
-export function parseDelivery(raw: unknown, original?:VideoOriginal) {
+export function parseDelivery(raw: unknown, original?:ReportOriginal) {
   const {range:_range,...preview} = parsePreview(raw,original)
   const { contact, format } = raw as Delivery
   if (format !== 'html' && !preview.images.some(img => img.kind === format)) throw new Error('请选择附件类型。')
@@ -188,12 +190,12 @@ export function sharePreviewCapture(capture: Capture): Capture {
 }
 
 // parsePreview 只接受与报告原稿相符的一张图。导出和剪贴板共用相同的模板核验及完整 PNG。
-export async function renderPreviewPicture(raw: unknown, capture: Capture, original?:VideoOriginal) {
+export async function renderPreviewPicture(raw: unknown, capture: Capture, original?:ReportOriginal) {
   const {name, images:[{kind,html}], layout} = parsePreview(raw,original)
   return {filename:attachmentName(name,kind), data:await capture(html,layout)}
 }
 
-export async function savePictures(directory: string, schedule: string, raw: unknown, capture: Capture, original?:VideoOriginal) {
+export async function savePictures(directory: string, schedule: string, raw: unknown, capture: Capture, original?:ReportOriginal) {
   if (resolve(directory).toLowerCase() === resolve(schedule).toLowerCase()) throw new Error('排班文件夹仅存放排班表，请选择其他图片目录。')
   const {filename,data}=await renderPreviewPicture(raw,capture,original)
   try {
@@ -205,7 +207,7 @@ export async function savePictures(directory: string, schedule: string, raw: unk
   }
 }
 
-export async function prepareAttachment(root: string, raw: unknown, locate: Locate, capture?: Capture, original?:VideoOriginal) {
+export async function prepareAttachment(root: string, raw: unknown, locate: Locate, capture?: Capture, original?:ReportOriginal) {
   const { name, bytes, contact, format, images, layout } = parseDelivery(raw,original)
   const filename = attachmentName(name, format)
   let data = bytes
@@ -246,7 +248,7 @@ export function registeredContacts(contacts: unknown, saved: Contact[]) {
 }
 
 type BatchHandlers = {
-  videoOriginal?:VideoOriginal
+  reportOriginal?:ReportOriginal
   contacts: Contact[]
   begin: (batchId:string,total:number) => void
   capture: Capture
@@ -258,7 +260,7 @@ type BatchHandlers = {
 
 // 先核对全部目标，生成一份图片，再按界面的确认顺序逐一提交。状态不明时停止。
 export async function sendPictures(root: string, raw: unknown, handlers: BatchHandlers): Promise<BatchResult> {
-  const report = parsePreview(raw,handlers.videoOriginal)
+  const report = parsePreview(raw,handlers.reportOriginal)
   const { batchId, contacts, groups = [], formats } = raw as PictureBatch
   if (typeof batchId !== 'string' || !/^[\da-f]{8}-[\da-f]{4}-4[\da-f]{3}-[89ab][\da-f]{3}-[\da-f]{12}$/.test(batchId)) {
     throw new Error('推送批次无效。')

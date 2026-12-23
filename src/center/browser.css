@@ -58,6 +58,8 @@
 .store-identity button { margin-left:auto; font-size:12px; gap:0; padding:0 2px; }
 .store-identity button.requires-attention { color:var(--amber); background:var(--peach); }
 .store-open { margin-top:10px; }
+.store-open.pdd-stores { flex-direction:column; align-items:stretch; }
+.pdd-stores button { white-space:normal; overflow-wrap:anywhere; }
 .store-open button { flex:1; min-height:34px; }
 .store-open button:first-child { color:var(--accent); background:var(--tint); border:1px solid transparent; }
 .store-list-wrap > p { margin:14px 0; font-size:12px; }

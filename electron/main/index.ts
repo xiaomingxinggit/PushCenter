@@ -40,11 +40,11 @@ function automationStarted(kind:AutomationKind) {
   const win=[...windows][0]
   // 启动即到点的定时任务可能早于界面订阅。
   if (!ready || !win || win.isDestroyed()) {
-    if (queued!=='live' && queued!=='compass' && queued!=='video') queued=kind
+    if (queued!=='live' && queued!=='compass' && queued!=='video' && queued!=='pdd') queued=kind
     return
   }
   const {maximizeOnAutomation,followAutomation}=preferences.value
-  const collecting=kind==='live'||kind==='compass'||kind==='video'
+  const collecting=kind==='live'||kind==='compass'||kind==='video'||kind==='pdd'
   if (maximizeOnAutomation || (collecting && followAutomation)) {
     if (win.isMinimized()) win.restore()
     if (!win.isVisible()) win.showInactive()
@@ -167,11 +167,11 @@ async function registerHandlers() {
   let assistant!:BrowserAssistant
   service = await createLocalService({
     appDir: app.getAppPath(), appData: paths.appData, local:paths.local, temp: app.getPath('temp'),
-    native, scheduleDir:paths.scheduleDir,
+    native, scheduleDir:paths.scheduleDir, desktopDir:paths.legacyScheduleDir ? app.getPath('desktop') : undefined,
     legacyScheduleDir:paths.legacyScheduleDir && join(app.getPath('desktop'),'pushcenter'),
     capture: renderPicture, renderDaily, onAutomation:automationStarted,
-    createBrowser:shops=>{
-      browser=new ShopBrowser(join(paths.local,'PushCenter','shop-sessions'),shops,browserChanged,app.getAppPath())
+    createBrowser:(shops,pddShops)=>{
+      browser=new ShopBrowser(join(paths.local,'PushCenter','shop-sessions'),shops,browserChanged,app.getAppPath(),pddShops)
       assistant=new BrowserAssistant(browser,userData,fetch,{model:()=>preferences.value.assistantModel,actions:()=>service?.actions})
       return browser
     },

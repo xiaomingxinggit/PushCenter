@@ -1,7 +1,7 @@
 import type { Preview } from '../runtime.ts'
 import type { Picture } from '../center/attachments.ts'
 import type { Draft } from '../center/catalog.ts'
-import { calendarDays, periodRange, type Period } from '../center/common.ts'
+import { addDays, calendarDays, periodRange, type Period } from '../center/common.ts'
 import { setShopLabels, type ShopLabel } from '../center/shops.ts'
 import { dailyReport, requireRosterDate } from './host-performance/daily.ts'
 import { dailyDraft } from './host-performance/DailyMessage.tsx'
@@ -13,10 +13,13 @@ import { douyinDocument } from './operations/DouyinMessage.tsx'
 import { shopDocument } from './operations/ShopMessage.tsx'
 import { parseVideoBatch, type VideoBatch, type VideoTarget } from './video/model.ts'
 import { videoDocument } from './video/VideoMessage.tsx'
+import { parsePddBatch, type PddBatch } from './pdd/model.ts'
+import { pddDocument } from './pdd/PddMessage.tsx'
 
 type Source = {date:string; period?:Period; labels?:ShopLabel[]} & (
   {kind:'studio'; shifts:Slot[]; hours:Hour[]; restDays?:string[]} | {kind:'shop'; batch:Batch} | {kind:'douyin'; batches:Batch[]}
   | {kind:'video';batch:VideoBatch;targets?:VideoTarget[]}
+  | {kind:'pdd';batch:PddBatch;shops:string[];previous?:PddBatch}
 )
 export type DailyPreview = Preview & {kind:Picture; period:Period; date:string}
 
@@ -34,6 +37,14 @@ export function renderDaily(input:Source):DailyPreview {
     draft=douyinDocument(douyinReport(input.batches,range),period)
   } else if (kind==='video') {
     draft=videoDocument(parseVideoBatch(input.batch,range,input.targets),period)
+  } else if (kind==='pdd') {
+    const batch=parsePddBatch(input.batch,range,input.shops)
+    let previous:PddBatch|undefined
+    if (period==='day' && input.previous) {
+      const day=addDays(range.start,-1)
+      previous=parsePddBatch(input.previous,{start:day,end:day},batch.shops.map(item=>item.shop))
+    }
+    draft=pddDocument(batch,period,previous)
   } else if (kind==='studio') {
     for (const day of calendarDays(range)) requireRosterDate(day,input.shifts,input.restDays)
     if (input.hours.some(hour=>hour.date<range.start || hour.date>range.end)) throw new Error('千川数据与定时周期不符。')

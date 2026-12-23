@@ -4,6 +4,7 @@ import type { AssistantTask } from './assistant.ts'
 import { useHostData } from '../modules/host-performance/session.tsx'
 import { useOperations } from '../modules/operations/session.tsx'
 import { useVideo } from '../modules/video/session.tsx'
+import { usePdd } from '../modules/pdd/session.tsx'
 import { shopLabels, shortStore } from './shops.ts'
 import { AssistantPanel } from './AssistantPanel.tsx'
 import { clean } from './common.ts'
@@ -13,6 +14,7 @@ import './browser.css'
 type Command=(request:BrowserCommand)=>void
 const describe=(reason:unknown)=>reason instanceof Error ? clean(reason.message) : '内置浏览器操作未完成，请重试。'
 function tabName(tab:ShopTab) {
+  if (tab.pdd) return '拼多多'+(tab.shop?' '+clean(tab.shop):'')+(tab.waiting?' 待验证':tab.source==='manual'?'':' 采集中')
   if (tab.general) return (tab.waiting?'待验证 ':'')+clean(tab.title||tab.host||'新网页')
   const site=tab.host.startsWith('compass.')?'罗盘':tab.host.startsWith('qianchuan.')?'千川':'抖店'
   return clean(shortStore(tab.shop))+' '+site+(tab.waiting?' 待验证':tab.source==='manual'?'':' 采集中')
@@ -22,11 +24,14 @@ function CollectionStatus({tabs=[]}:{tabs?:ShopTab[]}) {
   const host=useHostData()
   const ops=useOperations()
   const video=useVideo()
+  const pdd=usePdd()
   const jobs=[
     video.busy || tabs.some(t=>t.source==='video')
       ? {key:'video',name:'视频组',source:'video',busy:video.busy,job:video.job,error:video.error}
       : {key:'host-performance',name:'千川',source:'live',busy:host.pending||host.syncing,job:host.state,error:host.error},
     {key:'operations',name:'罗盘',source:'compass',busy:ops.busy,job:ops.job,error:ops.error},
+    ...(pdd.busy || pdd.job?.range || tabs.some(t=>t.pdd) ?
+      [{key:'pdd',name:'拼多多',source:'pdd',busy:pdd.busy,job:pdd.job,error:pdd.error}]:[]),
   ]
   return <section className="browser-jobs" aria-label="采集状态">
     {jobs.map(({key,name,source,busy,job,error})=>{
@@ -83,7 +88,7 @@ function StoreList({api,state,command}:{
     {state.configured ? <>
       <ul className="store-list" aria-label="店铺登录">
         {shopLabels().map(({name,label})=>{
-          const pages=state.tabs.filter(t=>t.shop===name)
+          const pages=state.tabs.filter(t=>!t.pdd && t.shop===name)
           const waiting=pages.find(t=>t.waiting&&t.source!=='manual')??pages.find(t=>t.waiting)
           const task=pages.find(t=>t.activity)??pages.find(t=>t.source!=='manual')
           const current=waiting??task??pages.at(-1)
@@ -108,6 +113,12 @@ function StoreList({api,state,command}:{
       <h2>还没有店铺配置</h2>
       <p>导入三店配置后，重启软件并分别登录。也可以直接输入网址，使用独立浏览。</p>
     </div>}
+    <div className="store-open pdd-stores">
+      {(state.pddShops?.length?state.pddShops:['']).map(shop=>
+        <button key={shop} onClick={()=>command({type:'open',shop,site:'pdd'})}>
+          打开拼多多{shop?' '+clean(shop):''}
+        </button>)}
+    </div>
     <ProfileTransfer api={api} configured={state.configured}/>
   </div>
 }
@@ -357,7 +368,7 @@ export function ShopBrowserPanel({api,docked,active,onAssistantActive}:{
           </div> : <div className="empty">
             <Icon name="globe"/>
             <h2>打开一个网页</h2>
-            <p>输入网址独立浏览，或从店铺列表进入抖店和罗盘。<br/>网页会在这里显示。</p>
+            <p>输入网址独立浏览，或从店铺列表进入抖店、罗盘和拼多多。<br/>网页会在这里显示。</p>
             <div>
               <button className="primary" onClick={focusAddress}>输入网址<Icon name="right"/></button>
               {!showRail && <button onClick={()=>{toggleRail();setAi(false)}}><Icon name="shop"/>店铺列表</button>}
@@ -369,7 +380,7 @@ export function ShopBrowserPanel({api,docked,active,onAssistantActive}:{
         {tab?<>
           <span className={tab.loading?'loading':''}/><strong>{clean(tab.host||'正在连接')}</strong>
           <span>{tab.waiting?'请完成登录或验证':tab.loading?'正在加载':tab.general?'独立浏览':tabName(tab)}</span>
-          {!manual && <a href={tab.source==='live'?'#/modules/host-performance':tab.source==='video'?'#/modules/video':'#/modules/operations'}>查看采集进度</a>}
+          {!manual && <a href={tab.source==='live'?'#/modules/host-performance':tab.source==='video'?'#/modules/video':tab.source==='pdd'?'#/modules/pdd':'#/modules/operations'}>查看采集进度</a>}
           {!tab.activity && !tab.waiting && state?.tabs.some(t=>t.activity) &&
             <button type="button" className="plain" onClick={()=>command({type:'follow'})}>跟随采集</button>}
           <button className="plain" onClick={()=>action('focus')} title="按 F6 在工具栏和网页之间切换">进入网页</button>

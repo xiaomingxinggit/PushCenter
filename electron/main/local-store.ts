@@ -6,6 +6,7 @@ import { join } from 'node:path'
 import { Archive, summarizeSnapshots } from './archive.ts'
 import { OperationsArchive } from './operations-archive.ts'
 import { VideoArchive } from './video-archive.ts'
+import { PddArchive } from './pdd.ts'
 import { videoTargets } from '../../src/modules/video/model.ts'
 import { earliestTime, validTime, type DailyRun, type DailySettings } from '../../src/center/schedule.ts'
 import { reportTitles } from '../../src/center/attachments.ts'
@@ -59,6 +60,8 @@ export class LocalStore {
   private badShops: string[] = []
 
   readonly video: VideoArchive
+  pddArchive(shops:string[]) {return new PddArchive(this.db,shops)}
+
   private constructor(db: DatabaseSync, dir:string, shops?:Profile['shops']) {
     this.db = db
     this.profileFile=join(dir,'profile.local.json')
@@ -89,6 +92,10 @@ export class LocalStore {
           UNIQUE(nickname,realName,role)
         ) STRICT;
         CREATE TABLE IF NOT EXISTS daily_tasks (
+          id TEXT PRIMARY KEY, payload TEXT NOT NULL CHECK(json_valid(payload))
+        ) STRICT;
+        -- v0.2.9 启动时会拒绝任何未知任务类型，包括暂停的任务。
+        CREATE TABLE IF NOT EXISTS pdd_tasks (
           id TEXT PRIMARY KEY, payload TEXT NOT NULL CHECK(json_valid(payload))
         ) STRICT;
         CREATE TABLE IF NOT EXISTS daily_rosters (
@@ -321,21 +328,37 @@ export class LocalStore {
   }
 
   dailyTasks() {
-    return this.db.prepare('SELECT id,payload FROM daily_tasks ORDER BY rowid').all().map(readTask)
+    return [
+      ...this.db.prepare('SELECT id,payload FROM daily_tasks ORDER BY rowid').all(),
+      ...this.db.prepare('SELECT id,payload FROM pdd_tasks ORDER BY rowid').all(),
+    ].map(readTask)
   }
 
   dailySettings(id:string) {
     const row=this.db.prepare('SELECT id,payload FROM daily_tasks WHERE id=?').get(id)
+      ?? this.db.prepare('SELECT id,payload FROM pdd_tasks WHERE id=?').get(id)
     return row && readTask(row)
   }
 
   saveDaily(settings:DailySettings, savedAt:number) {
-    this.db.prepare('INSERT INTO daily_tasks(id,payload) VALUES(?,?) ON CONFLICT(id) DO UPDATE SET payload=excluded.payload')
-      .run(settings.id,JSON.stringify({...settings,savedAt}))
+    // 在编辑窗口切换报表类型时，同一任务只保留一条记录。
+    const [table,other]=settings.kind==='pdd'?['pdd_tasks','daily_tasks']:['daily_tasks','pdd_tasks']
+    this.db.exec('BEGIN IMMEDIATE')
+    try {
+      this.db.prepare('DELETE FROM '+other+' WHERE id=?').run(settings.id)
+      this.db.prepare('INSERT INTO '+table+'(id,payload) VALUES(?,?) ON CONFLICT(id) DO UPDATE SET payload=excluded.payload')
+        .run(settings.id,JSON.stringify({...settings,savedAt}))
+      this.db.exec('COMMIT')
+    } catch (error) {
+      this.db.exec('ROLLBACK')
+      throw error
+    }
   }
 
   deleteDaily(id:string) {
-    this.db.prepare('DELETE FROM daily_tasks WHERE id=?').run(id)
+    if (!this.db.prepare('DELETE FROM daily_tasks WHERE id=?').run(id).changes) {
+      this.db.prepare('DELETE FROM pdd_tasks WHERE id=?').run(id)
+    }
   }
 
   lastDaily(id:string,through='9999-12-31'): DailyRun | null {
@@ -365,7 +388,7 @@ export class LocalStore {
   }
 
   cancelGroupCheck(batchId:string,started:number) {
-    if (!/^(studio|shop|douyin|video)-group:/.test(batchId)) throw new Error('群任务编号无效。')
+    if (!/^(studio|shop|douyin|video|pdd)-group:/.test(batchId)) throw new Error('群任务编号无效。')
     this.db.prepare('DELETE FROM dispatches WHERE batchId=? AND started=?').run(batchId,started)
   }
 

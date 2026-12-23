@@ -48,13 +48,43 @@ export function isLocalBridge(href:string) {
     host==='0.0.0.0' || host==='[::]' || host==='[::1]' || /^\[::ffff:7f[\da-f]{2}:/.test(host)
 }
 
-// URL 层检查无法拦截解析到内网的域名。用当前临时会话的解析器逐个检查跳转、嵌入资源和连接。
-export async function allowRequest(store:Session,href:string,main:boolean) {
-  if (href==='about:blank' || (!main && /^(?:data|blob):/.test(href))) return true
+export const pddHome='https://mms.pinduoduo.com/home/'
+export function merchantPage(url:URL) {
+  return url.origin==='https://mms.pinduoduo.com' || url.origin==='https://passport.pinduoduo.com'
+}
+
+// 代理的虚拟地址仅在隔离的拼多多会话、指定域名及 HTTPS 校验均成立时可用。
+// 普通浏览仍拒绝该网段。混有本机或内网解析结果时整次拒绝。
+const virtualAddresses=new BlockList()
+virtualAddresses.addSubnet('198.18.0.0',15)
+virtualAddresses.addSubnet('2001:2::',48,'ipv6')
+// 仅返回固定原因，避免把原网址、解析结果或会话信息带到错误提示里。
+export async function requestBlockReason(store:Session,href:string,main:boolean,site?:'pdd') {
+  if (href==='about:blank' || (!main && /^(?:data|blob):/.test(href))) return
   const url=publicUrl(main ? href : href.replace(/^wss:/,'https:'))
-  if (!url) return false
+  if (!url) return '网址不符合 HTTPS 要求'
+  if (site==='pdd' && main && !merchantPage(url)) return '目标不在商家后台域名范围内'
+  const virtual=site==='pdd' && (merchantPage(url) || (!main &&
+    /(^|\.)(pinduoduo\.com|pddpic\.com|pddstatic\.com|yangkeduo\.com)$/.test(url.hostname)))
   try {
     const {endpoints}=await store.resolveHost(url.hostname)
-    return endpoints.length>0 && endpoints.every(endpoint=>publicAddress(endpoint.address))
-  } catch {return false}
+    if (!endpoints.length) return '域名解析没有返回地址'
+    let proxy4=false,proxy6=false
+    for (const {address} of endpoints) {
+      if (publicAddress(address)) continue
+      const family=isIP(address)
+      if (virtual && family===4 && virtualAddresses.check(address)) proxy4=true
+      else if (virtual && family===6 && /^2001:/i.test(address) && !address.includes('%') &&
+        virtualAddresses.check(address,'ipv6')) proxy6=true
+      else if (family===4) return '解析结果包含受限的 IPv4 地址'
+      else if (family===6) return '解析结果包含受限的 IPv6 地址'
+      else return '域名解析返回了无效地址'
+    }
+    // 同次解析的地址顺序不固定。仅在代理 IPv4 也存在时接受配套的 IPv6。
+    if (proxy6 && !proxy4) return '代理 IPv6 地址缺少对应的代理 IPv4 地址'
+  } catch {return '域名解析失败'}
+}
+
+export async function allowRequest(store:Session,href:string,main:boolean,site?:'pdd') {
+  return (await requestBlockReason(store,href,main,site))===undefined
 }

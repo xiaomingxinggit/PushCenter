@@ -70,6 +70,14 @@ function localRuntime(token: string): DesktopRuntime {
     openPictures: folder => call('center/open-pictures',folder),
     saveExport: downloadFile,
     modules: {
+      pdd: {
+        list:()=>call('pdd/list'),
+        status:()=>call('pdd/status'),
+        open:shop=>call('pdd/open',shop),
+        collect:request=>call('pdd/collect',request),
+        stop:id=>call('pdd/stop',id),
+        importBatch:raw=>call('pdd/import',raw),
+      },
       video: {
         list: () => call('video/list'),
         status: () => call('video/status'),

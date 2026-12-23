@@ -42,7 +42,7 @@ static class ContactMatch {
     }
 
     public static bool Attachment(string name) {
-        return ReportPicture(name) || Regex.IsMatch(name, @"\A(?:(?:主播业绩|抖店运营|抖音数据|视频组)[日周月]报_[0-9]{4}-[0-9]{2}-[0-9]{2}\.html|[日周月]报\.html)\z");
+        return ReportPicture(name) || Regex.IsMatch(name, @"\A(?:(?:主播业绩|抖店运营|抖音数据|视频组|拼多多)[日周月]报_[0-9]{4}-[0-9]{2}-[0-9]{2}\.html|[日周月]报\.html)\z");
     }
 
     public static bool StudioPicture(string name) {
@@ -50,7 +50,7 @@ static class ContactMatch {
     }
 
     public static bool ReportPicture(string name) {
-        return Regex.IsMatch(name, @"\A(?:直播间|抖店|抖音数据|视频组)-[日周月]报\.png\z");
+        return Regex.IsMatch(name, @"\A(?:直播间|抖店|抖音数据|视频组|拼多多)-[日周月]报\.png\z");
     }
 
     public static bool ReportPictureWidth(string name, int width) {

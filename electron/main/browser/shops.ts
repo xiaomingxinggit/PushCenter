@@ -1,24 +1,26 @@
 import { app, BaseWindow, session, WebContentsView, type BrowserWindow, type BrowserWindowConstructorOptions, type Session } from 'electron'
 import { join } from 'node:path'
+import { createHash } from 'node:crypto'
 import { once } from 'node:events'
 import { chromium, type Browser, type Page } from 'playwright-core'
 import type { BrowserCommand, BrowserState, ShopSite, TaskActivity, TaskSource, ViewBounds } from '../../../src/center/browser.ts'
 import type { PageSnapshot } from '../../../src/center/assistant.ts'
 import type { Profile } from '../profile.ts'
 import { PageTransport } from './transport.ts'
-import { allowRequest, displayUrl, isLocalBridge, publicUrl } from './navigation.ts'
+import { allowRequest, displayUrl, isLocalBridge, merchantPage, pddHome, publicUrl, requestBlockReason } from './navigation.ts'
 import { readSnapshot } from './mcp.ts'
 import { OverlayMonitor } from './overlays.ts'
 import trade from '../../collector/trade-schema.json' with { type:'json' }
 
 const entries = {
+  pdd:pddHome,
   shop:'https://fxg.jinritemai.com/ffa/mshop/homepage/index',
   compass:'https://compass.jinritemai.com'+trade.page,
 }
 const background = {x:0,y:0,width:1360,height:900}
 type Group = {shop:string; source:TaskSource|'manual'; site?:ShopSite; general?:boolean; transport?:PageTransport
   current?:number; activity?:TaskActivity; step?:number; ending?:boolean}
-type Tab = {view:WebContentsView; group:Group; readonly waiting:boolean; captcha:boolean; reported:boolean; blocked:boolean; error:string; revision:number}
+type Tab = {view:WebContentsView; group:Group; readonly waiting:boolean; captcha:boolean; reported:boolean; blocked:boolean; error:string; revision:number; requestBlock?:string}
 
 async function closeTab({view}:Tab) {
   if (view.webContents.isDestroyed()) return
@@ -46,6 +48,7 @@ export class ShopBrowser {
   readonly overlays:OverlayMonitor
   private directory:string
   private shops:Profile['shops']
+  private pddShops:string[]
   private notify:(reveal:boolean)=>void
   private sessions = new Map<string,Session>()
   private general?:Session
@@ -60,10 +63,11 @@ export class ShopBrowser {
   private closed=false
   private reading?:AbortController
 
-  constructor(directory:string,shops:Profile['shops'],notify:(reveal:boolean)=>void,root=process.cwd()) {
+  constructor(directory:string,shops:Profile['shops'],notify:(reveal:boolean)=>void,root=process.cwd(),pddShops:string[]=[]) {
     this.overlays=new OverlayMonitor(app.getPath('userData'),root)
     this.directory=directory
     this.shops=shops
+    this.pddShops=pddShops
     this.notify=notify
   }
 
@@ -81,6 +85,28 @@ export class ShopBrowser {
     return store
   }
 
+  // 地址栏手输进入临时会话。已选店的手动入口和采集页共享该店的登录状态。
+  pddSession(shop:string) {
+    if (this.closed || (shop!=='' && !this.pddShops.includes(shop))) throw new Error('请核对已启用的拼多多店铺。')
+    const key='pdd-'+createHash('sha256').update(shop).digest('hex')
+    const existing=this.sessions.get(key)
+    if (existing) return existing
+    const store=shop ? session.fromPath(join(this.directory,key)) : session.fromPartition('pushcenter-pdd',{cache:false})
+    protect(store)
+    store.webRequest.onBeforeRequest((details,done)=>{
+      const main=details.resourceType==='mainFrame'
+      const tab=main && details.webContentsId!==undefined ? this.tabs.get(details.webContentsId) : undefined
+      const revision=tab?.revision
+      void requestBlockReason(store,details.url,main,'pdd').then(reason=>{
+        // 后台资源失败或上一页的迟到结果不能覆盖当前主文档的原因。
+        if (tab && tab.revision===revision) tab.requestBlock=reason
+        done({cancel:reason!==undefined})
+      })
+    })
+    this.sessions.set(key,store)
+    return store
+  }
+
   private browsingSession() {
     if (this.general) return this.general
     const store=session.fromPartition('pushcenter-browsing',{cache:false})
@@ -93,9 +119,14 @@ export class ShopBrowser {
   }
 
   private create(group:Group,opener?:Tab,options?:BrowserWindowConstructorOptions) {
-    const accepts=(url:string)=>allowed(url,group.general)
+    const pdd=group.site==='pdd'
+    const accepts=(href:string)=>{
+      if (!pdd) return allowed(href,group.general)
+      const url=publicUrl(href)
+      return href==='about:blank' || !!url && merchantPage(url)
+    }
     const webPreferences = {
-      session:group.general ? this.browsingSession() : this.session(group.shop),
+      session:pdd ? this.pddSession(group.shop) : group.general ? this.browsingSession() : this.session(group.shop),
       sandbox:true, contextIsolation:true, nodeIntegration:false,
       preload:this.overlays.preload,
       webSecurity:true, webviewTag:false, backgroundThrottling:false, devTools:false,
@@ -125,7 +156,13 @@ export class ShopBrowser {
     wc.on('will-navigate',(event,url)=>{if (!accepts(url)) event.preventDefault()})
     const frameAllowed=(url:string)=>/^(https:|about:|data:|blob:)/.test(url) && !isLocalBridge(url)
     wc.on('will-redirect',(event,url,_inPlace,main)=>{
-      if (main ? !accepts(url) : !frameAllowed(url)) event.preventDefault()
+      if (main ? !accepts(url) : !frameAllowed(url)) {
+        event.preventDefault()
+        if (main && pdd) {
+          tab.error='拼多多页面跳转已拦截，目标不在允许的商家后台网址范围内。'
+          changed()
+        }
+      }
     })
     wc.on('will-frame-navigate',event=>{
       if (!frameAllowed(event.url)) event.preventDefault()
@@ -134,6 +171,7 @@ export class ShopBrowser {
       if (!main) return
       if (this.active===id) this.reading?.abort()
       tab.revision++
+      tab.requestBlock=undefined
       changed()
     })
     wc.on('page-title-updated',changed)
@@ -143,7 +181,9 @@ export class ShopBrowser {
     wc.on('did-navigate-in-page',changed)
     wc.on('did-fail-load',(_event,code,_description,_url,main)=>{
       if (main && code!==-3) {
-        tab.error=group.general ? '无法加载网页，请检查网络和公网 HTTPS 网址。' : '页面加载失败，请检查网络或重新打开店铺。'
+        tab.error=pdd && code===-20 && tab.requestBlock ? '拼多多页面已拦截（-20），'+tab.requestBlock+'。' :
+          pdd ? '拼多多页面加载失败（'+code+'），请检查网络、代理及域名解析。' :
+          group.general ? '无法加载网页，请检查网络和公网 HTTPS 网址。' : '页面加载失败，请检查网络或重新打开店铺。'
         changed()
       }
     })
@@ -328,11 +368,11 @@ export class ShopBrowser {
   }
 
   state():BrowserState {
-    return { configured:!!this.shops.length,active:this.active,tabs:[...this.tabs].map(([id,tab])=>{
+    return { configured:!!this.shops.length,pddShops:[...this.pddShops],active:this.active,tabs:[...this.tabs].map(([id,tab])=>{
       const wc=tab.view.webContents
       return {id,shop:tab.group.shop,source:tab.group.source,waiting:tab.waiting,error:tab.error,
         activity:tab.group.current===id ? tab.group.activity : undefined,
-        general:!!tab.group.general,revision:tab.revision,zoom:wc.getZoomFactor(),url:displayUrl(wc.getURL()),
+        general:!!tab.group.general,pdd:tab.group.site==='pdd',revision:tab.revision,zoom:wc.getZoomFactor(),url:displayUrl(wc.getURL()),
         title:wc.getTitle().replace(/\u00b7/g,' ').replace(/(https?:\/\/[^?#\s]+)[?#]\S*/gi,'$1').slice(0,140),
         host:URL.parse(wc.getURL())?.hostname ?? '',loading:wc.isLoadingMainFrame(),
         back:wc.navigationHistory.canGoBack(),forward:wc.navigationHistory.canGoForward()}
@@ -357,10 +397,10 @@ export class ShopBrowser {
       this.notify(false)
     } else if (request?.type==='open') {
       const {shop,site}=request
-      if (site!=='shop' && site!=='compass') throw new Error('请选择抖店或罗盘入口。')
-      let tab=[...this.tabs.values()].find(t=>t.group.shop===shop && t.group.site===site)
-      if (!tab) {
-        tab=this.create({shop,site,source:'manual'})
+      if (site!=='shop' && site!=='compass' && site!=='pdd') throw new Error('请选择有效店铺入口。')
+      let tab=[...this.tabs.values()].find(t=>t.group.source==='manual' && t.group.shop===shop && t.group.site===site)
+      if (!tab || (site==='pdd' && tab.error && !tab.view.webContents.isLoadingMainFrame())) {
+        tab??=this.create({shop,site,source:'manual'})
         void tab.view.webContents.loadURL(entries[site]).catch(()=>{})
       }
       this.following=false
@@ -370,7 +410,9 @@ export class ShopBrowser {
       if (!url) throw new Error('请输入公网 HTTPS 网址，不支持本机地址、账号或自定义端口。')
       const current=request.id===undefined ? undefined : this.tabs.get(request.id)
       if (request.id!==undefined && !current) throw new Error('此页面已关闭。')
-      const tab=current?.group.general ? current : this.create({shop:'独立浏览',source:'manual',general:true})
+      const pdd=merchantPage(url)
+      const tab=current?.group.general && (current.group.site==='pdd')===pdd ? current :
+        this.create(pdd ? {shop:'',site:'pdd',source:'manual',general:true} : {shop:'独立浏览',source:'manual',general:true})
       this.following=false
       void tab.view.webContents.loadURL(url.href).catch(()=>{})
       this.select(tab)
@@ -402,7 +444,7 @@ export class ShopBrowser {
   // 只复用店铺会话及千川账户编号，保留用户手动打开的页面和原有查询条件。
   videoEntry() {
     const manual=[...this.tabs.values()].reverse().filter(t=>t.group.source==='manual' &&
-      !t.group.general && !t.view.webContents.isDestroyed())
+      !t.group.general && t.group.site!=='pdd' && !t.view.webContents.isDestroyed())
     const active=manual.find(t=>t.view.webContents.id===this.active)
     for (const tab of [active,...manual]) {
       if (!tab) continue
@@ -418,11 +460,11 @@ export class ShopBrowser {
   // 手动页和采集页共用同店 Session，采集只持有并关闭自己这组页面。
   async open(shop:string,source:TaskSource,signal:AbortSignal) {
     signal.throwIfAborted()
-    const group:Group={shop,source}
+    const group:Group={shop,source,...(source==='pdd'?{site:'pdd' as const}:{})}
     const root=this.create(group)
     const wc=root.view.webContents
     group.current=wc.id
-    group.activity={message:source==='video'?'正在打开千川':source==='compass'?'正在打开罗盘':'正在打开抖店'}
+    group.activity={message:source==='pdd'?'正在打开拼多多':source==='video'?'正在打开千川':source==='compass'?'正在打开罗盘':'正在打开抖店'}
     this.followTask()
     let browser:Browser|undefined
     let closing:Promise<void>|undefined

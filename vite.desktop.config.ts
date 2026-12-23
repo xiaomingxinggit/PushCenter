@@ -17,8 +17,8 @@ export default defineConfig({
           build: {
             outDir: 'dist-electron/main',
             rolldownOptions: {
-              // Playwright 通过自己的 CommonJS 包路径解析驱动资源，保持为打包时的运行依赖。
-              external: ['playwright-core', '@playwright/mcp', /^@modelcontextprotocol\//,
+              // Playwright 按包路径查找驱动，opentype.js 的默认导出由 Node 加载 CommonJS 入口提供。
+              external: ['playwright-core', '@playwright/mcp', 'opentype.js', /^@modelcontextprotocol\//,
                 'react', 'react/jsx-runtime', 'react-dom/server'],
               output: { format: 'es', entryFileNames: 'index.js' },
             },

@@ -5,7 +5,7 @@ import {clean} from './common.ts'
 import './overlay-samples.css'
 
 const kinds={dialog:'弹窗',floating:'悬浮层',mask:'遮罩'}
-const sources={manual:'手动浏览',live:'主播业绩',video:'千川视频',compass:'罗盘采集'}
+const sources={manual:'手动浏览',live:'主播业绩',video:'千川视频',compass:'罗盘采集',pdd:'拼多多采集'}
 const guards={none:'普通提示',auth:'登录验证',form:'输入表单',business:'业务操作',loading:'正在加载',unknown:'待识别'}
 const analyses={pending:'分析中',ai:'AI 分析',offline:'本机规则',timeout:'AI 超时',error:'分析异常',interrupted:'已中断',limited:'请求频繁'}
 const outcomes={pending:'处理中',closed:'已关闭',removed:'已移除',kept:'已保留',gone:'已消失',changed:'内容已变',blocked:'操作被拦截',failed:'处理失败',interrupted:'已中断'}

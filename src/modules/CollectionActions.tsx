@@ -7,35 +7,42 @@ import { useOperations } from './operations/session.tsx'
 import { sameCollection } from './operations/runtime.ts'
 import { useVideo } from './video/session.tsx'
 import { sameVideo } from './video/runtime.ts'
+import { usePdd } from './pdd/session.tsx'
+import { samePdd } from './pdd/runtime.ts'
 
 const hints = {
   studio: '刷新钉钉排班并采集三店千川数据',
   shop: '使用三家店各自的登录信息采集抖店数据',
   douyin: '与运营汇总共享三店自然日数据',
   video: '按千川账户分别采集推商品卡和推直播间视频素材消耗 TOP5',
+  pdd: '交易按周期统计，售后取期末快照',
 }
 
 export function CollectionActions({ scope, date, period }: CollectionProps) {
   const host = useHostData()
   const ops = useOperations()
   const video = useVideo()
+  const pdd = usePdd()
   const [starting, setStarting] = useState(false)
   const studio = scope === 'studio'
   const shop = scope==='shop' || scope==='douyin'
   const materials = scope==='video'
-  if ((studio && !host.api) || (shop && !ops.desktop) || (materials && !video.desktop)) return null
+  const overview = scope==='pdd'
+  if ((studio && !host.api) || (shop && !ops.desktop) || (materials && !video.desktop) || (overview && !pdd.desktop)) return null
 
   const range = scope === 'studio' && period === 'day' && date === todayShanghai()
     ? { start: date, end: date } : rangeFor(date, period)
   const manual = studio && (host.roster.manual || Object.keys(host.files).length > 0)
   const conflict = (studio && (host.pending || !!host.busy || ops.busy || video.busy)) ||
     (shop && (ops.busy || ops.loading || !!host.state?.syncing || !!host.busy)) ||
-    (materials && (video.busy || video.loading || host.running || host.syncing))
-  const active = (studio && host.pending) || (shop && ops.busy) || (materials && video.busy)
+    (materials && (video.busy || video.loading || host.running || host.syncing)) ||
+    (overview && (pdd.busy || pdd.loading))
+  const active = (studio && host.pending) || (shop && ops.busy) || (materials && video.busy) || (overview && pdd.busy)
   const status = host.state
   const job = ops.job
   const sameRange = shop && range && job && sameCollection(job,range,scope)
   const currentVideo = materials && range && sameVideo(video.job,range)
+  const currentPdd = overview && range && samePdd(pdd.job,range)
   const reason = manual ? '请在主播业绩的数据来源中还原手动导入的文件。'
     : studio && video.busy ? '视频组正在使用千川，请稍后再采集。'
     : materials && (host.running || host.syncing) ? '主播业绩正在使用千川，请稍后再采集。'
@@ -46,6 +53,7 @@ export function CollectionActions({ scope, date, period }: CollectionProps) {
     try {
       if (studio) await host.update(range, true)
       else if (materials) await video.control({date,period})
+      else if (overview) await pdd.control({date,period})
       else await ops.control({date,period,source:scope})
     } finally { setStarting(false) }
   }
@@ -53,7 +61,8 @@ export function CollectionActions({ scope, date, period }: CollectionProps) {
     {!active && <button className="collect-start" onClick={start} disabled={starting || conflict || !!reason}
       aria-describedby="collect-info"><Icon name="refresh" />{starting ? '正在启动' : scope==='douyin' && period!=='day' ? '补采缺失日期' : '启动采集'}</button>}
     <div id="collect-info" role="status">
-      {reason || (!active && range && <span>{period !== 'day' && intervalLabel(range) + '  '}{hints[scope]}</span>)}
+      {reason || (!active && range && <span>{period !== 'day' && intervalLabel(range) + '  '}
+        {overview && period==='day'?'退款率按当天退款金额占成交金额的比例计算':hints[scope]}</span>)}
       {studio && (host.error || host.busy || host.pending || status?.state === 'completed' || status?.state === 'stopped') &&
         <span>{host.pending && status ? (status.syncing ? '排班  ' : '千川 ' + status.completed + '/3  ') : ''}
           {clean(host.busy || host.error || status?.message || '')}</span>}
@@ -65,6 +74,10 @@ export function CollectionActions({ scope, date, period }: CollectionProps) {
         {video.busy && video.job?.range && !currentVideo && intervalLabel(video.job.range)+'  '}
         {video.busy && video.job ? '千川 '+video.job.completed+'/'+video.job.total+'  ' : ''}
         {clean(video.error || video.job?.message || '')}</span>}
+      {overview && (pdd.error || pdd.busy || currentPdd) && <span>
+        {pdd.busy && pdd.job?.range && !currentPdd && intervalLabel(pdd.job.range)+'  '}
+        {pdd.busy && pdd.job?.range ? '拼多多 '+pdd.job.completed+'/'+pdd.job.total+'  ' : ''}
+        {clean(pdd.error || pdd.job?.message || '')}</span>}
     </div>
     {studio && host.pending && <>
       {status?.state === 'paused' && <button disabled={!!host.busy} onClick={() => host.control('resume')}>继续采集千川</button>}
@@ -72,5 +85,6 @@ export function CollectionActions({ scope, date, period }: CollectionProps) {
     </>}
     {shop && ops.busy && <button disabled={job?.state !== 'running'} onClick={() => ops.control()}>停止抖店采集</button>}
     {materials && video.busy && <button disabled={video.job?.state!=='running'} onClick={()=>video.control()}>停止素材采集</button>}
+    {overview && pdd.busy && <button disabled={pdd.job?.state!=='running'} onClick={()=>pdd.control()}>{pdd.job?.range?'停止拼多多采集':'关闭后台'}</button>}
   </section>
 }

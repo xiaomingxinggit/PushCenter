@@ -14,6 +14,8 @@ import { DingTalkRun } from './dingtalk-run.ts'
 import { registerHostPerformance, type Collector } from './host-performance.ts'
 import { registerOperations } from './operations.ts'
 import { VideoJobs, type VideoDriver } from './video-jobs.ts'
+import { PddJobs, readPddSettings, type PddDriver } from './pdd.ts'
+import { pddCollector } from './pdd-collector.ts'
 import { DailyTask } from './daily-task.ts'
 import { prepareDaily } from './daily-prepare.ts'
 import { installProfile, loadProfile, type Profile } from './profile.ts'
@@ -24,7 +26,7 @@ import type { renderDaily } from '../../src/modules/daily-preview.ts'
 type CollectorBrowser=Pick<ShopBrowser,'open'> & Partial<Pick<ShopBrowser,'videoEntry'>>
 export type LocalConfig = {
   onAutomation?: (kind:AutomationKind)=>void
-  createBrowser?: (shops:Profile['shops'])=>CollectorBrowser
+  createBrowser?: (shops:Profile['shops'],pddShops:string[])=>CollectorBrowser
   adapters?: {
     now?: () => number
     download: typeof downloadRoster
@@ -34,7 +36,10 @@ export type LocalConfig = {
     host?: Collector
     shop?: ConstructorParameters<typeof OperationJobs>[1]
     video?: VideoDriver
+    pdd?: PddDriver
+    pddShops?:string[]
   }
+  desktopDir?:string
   appDir: string
   appData: string
   local?: string
@@ -97,11 +102,27 @@ export async function createLocalService(config: LocalConfig) {
     }
     const schedule=await openScheduleLocation(join(config.local ?? config.appData,'PushCenter'),
       config.scheduleDir,config.legacyScheduleDir)
-    const collectors={...config,onAutomation,browser:config.createBrowser?.(profile?.shops ?? []),
+    const settings=await readPddSettings(directory,config.desktopDir)
+    const pddShops=config.adapters?.pddShops ?? settings.shops
+    const collectors={...config,onAutomation,browser:config.createBrowser?.(profile?.shops ?? [],pddShops),
       get scheduleDir(){return schedule.value.directory}}
     const operations = registerOperations(register('operations'), collectors, db, activity)
     const videos=new VideoJobs(db.video,collectors)
-    const videoOriginal=(range:Range,period:Period)=>{
+    const driver=pddCollector(collectors,settings)
+    const pdd=new PddJobs(db.pddArchive(pddShops),config.adapters?.pdd ?? driver.collect,driver.open)
+    const overview=register('pdd')
+    overview('list',async()=>pdd.archive.list(),'拼多多归档读取失败。')
+    overview('status',async()=>pdd.view())
+    overview('collect',async input=>pdd.start(input))
+    if (!collectors.browser) overview('open',async shop=>pdd.open(shop))
+    overview('stop',async id=>pdd.stop(id))
+    overview('import',async input=>pdd.importBatch(input),'导入拼多多归档失败。')
+    const reportOriginal=(range:Range,period:Period,kind:'video'|'pdd')=>{
+      if (kind==='pdd') {
+        const batch=pdd.usable(range)
+        if (!batch || !config.renderDaily) return
+        return config.renderDaily({kind,date:range.end,period,...pdd.archive.reportData(batch,period)}).images[0]?.html
+      }
       const batch=videos.usable(range)
       if (!batch || !config.renderDaily) return
       return config.renderDaily({kind:'video',date:range.end,period,batch,targets:db.video.targets}).images[0]?.html
@@ -120,10 +141,10 @@ export async function createLocalService(config: LocalConfig) {
     const center = register('center')
     const previewCapture=sharePreviewCapture(config.capture)
     const exportPictures=(directory:string,request:unknown)=>
-      savePictures(directory,schedule.value.directory,request,previewCapture,videoOriginal)
+      savePictures(directory,schedule.value.directory,request,previewCapture,reportOriginal)
     center('preview-picture',async request=>{
       if (activity.locating) throw new Error('钉钉正在使用剪贴板，请稍后再复制。')
-      const image=await renderPreviewPicture(request,previewCapture,videoOriginal)
+      const image=await renderPreviewPicture(request,previewCapture,reportOriginal)
       if (activity.locating) throw new Error('钉钉正在使用剪贴板，请稍后再复制。')
       return image.data
     },'生成报表图片失败，请重试。')
@@ -161,7 +182,7 @@ export async function createLocalService(config: LocalConfig) {
       prepareAttachment(root, request, (id,name,person) => {
         start()
         return locate(config.native, id, name, person, 'contact')
-      }, config.capture,videoOriginal)))
+      }, config.capture,reportOriginal)))
     const deliverGroup=config.adapters?.group ?? reportGroup
     const deliverStudio=config.adapters?.group ?? studioGroup
     center('groups',async()=>db.groups())
@@ -206,7 +227,7 @@ export async function createLocalService(config: LocalConfig) {
         }
         try {
           result=await sendPictures(root,request,{
-            contacts:db.contacts(),groups:db.groups(),capture,videoOriginal,
+            contacts:db.contacts(),groups:db.groups(),capture,reportOriginal,
             begin:(id,total)=>{
               db.beginDispatch(id)
               latest=run=new DingTalkRun(id,total,beforeSubmit?'scheduled':'manual')
@@ -254,11 +275,12 @@ export async function createLocalService(config: LocalConfig) {
     // Web 和桌面共用同一份计时和防重记录。只有接入后台渲染的服务才能启动计划。
     let daily:DailyTask | undefined
     if (config.renderDaily) {
-      const renderer = {capture:config.capture, renderDaily:config.renderDaily,videoOriginal}
-      const prepare = prepareDaily(renderer,db,{collection:host,syncDaily},operations,videos,send)
+      const renderer = {capture:config.capture, renderDaily:config.renderDaily,reportOriginal}
+      const prepare = prepareDaily(renderer,db,{collection:host,syncDaily},operations,videos,pdd,send)
       const busy = (kind:Picture,sending:boolean,date:string,period:Period) => {
         if (updating || (changingSchedule && kind==='studio')) return true
         if (sending) return activity.locating || !!activity.sync
+        if (kind==='pdd') return pdd.busy && !pdd.usable(periodRange(date,period))
         if (kind==='video') return (videos.busy || usingHost()) && !videos.usable(periodRange(date,period))
         const occupied=kind==='studio' ?
           activity.locating || videos.busy || usingHost() || host.view().state==='paused' :
@@ -270,13 +292,15 @@ export async function createLocalService(config: LocalConfig) {
         return calendarDays(range).some(day=>kind==='studio' ? !db.studioDay(day) : !db.tradeBatch({start:day,end:day}))
       }
       const task = new DailyTask(db, (date,signal,kind,period)=>{
-        activity.requireShops()
+        if (kind!=='pdd') activity.requireShops()
         return prepare(date,signal,kind,period)
       },config.adapters?.now,busy)
       center('daily-tasks', async () => task.view())
       center('delete-daily-task', async settings => task.remove(settings))
       center('save-daily-task', async settings => {
-        if ((settings as {enabled?:boolean})?.enabled) activity.requireShops()
+        const taskInput=settings as {enabled?:boolean;kind?:Picture}
+        if (taskInput?.enabled && taskInput.kind!=='pdd') activity.requireShops()
+        if (taskInput?.enabled && taskInput.kind==='pdd' && !pdd.archive.shops.length) throw new Error('请先配置要使用的拼多多店铺。')
         return task.save(settings)
       })
       if (!config.adapters?.now) task.start()
@@ -301,15 +325,17 @@ export async function createLocalService(config: LocalConfig) {
       if (job.state === 'running') operations.stop(job.id)
       const materials=videos.view()
       if (materials.state==='running') videos.stop(materials.id)
+      const overviewJob=pdd.view()
+      if (overviewJob.state==='running') pdd.stop(overviewJob.id)
       host.interrupt()
-      await Promise.allSettled([activity.sync?.finished, operations.settled(), videos.finished, host.finished, dispatch, dailyFinished, changingSchedule])
+      await Promise.allSettled([activity.sync?.finished, operations.settled(), videos.finished, pdd.finished, host.finished, dispatch, dailyFinished, changingSchedule])
       db.close()
       unlock()
     }
     // 最后确认和助手握手之间不允许新采集或提交，失败后恢复服务。
     function reserveUpdate() {
       if (activity.closing || updating || changingSchedule || activity.locating || activity.sync || daily?.busyForUpdate ||
-          inProgress(operations.view()) || videos.busy || usingHost()) {
+          inProgress(operations.view()) || videos.busy || pdd.busy || usingHost()) {
         throw new Error('正在处理排班、采集或推送，请在任务结束后重试更新。')
       }
       updating=true

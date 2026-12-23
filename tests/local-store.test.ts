@@ -227,6 +227,35 @@ test('定时日报只使用本轮三店同一天数据，排除旧归档和跨�
   assert.equal(db.dailyBatch(day,Date.parse(next)).collectedAt,next)
 })
 
+test('暂停的拼多多任务重启后保留绑定，旧客户端只看到支持的任务，切换类型不会重复',async t=>{
+  const dir=await mkdtemp(join(tmpdir(),'pc-pdd-binding-'))
+  t.after(()=>rm(dir,{recursive:true,force:true,maxRetries:5}))
+  const person={nickname:'小林',realName:'林测试',role:'运营经理',department:'测试公司-运营部'}
+  const plan={id:'one',name:'日报',enabled:false,time:'10:05',period:'day' as const,revision:1,contacts:[person],groups:[]}
+  const db=await LocalStore.open(dir)
+  try {
+    db.saveContact(person)
+    db.saveDaily({...plan,kind:'pdd'},10)
+    db.saveDaily({...plan,id:'two',kind:'studio',contacts:[]},11)
+  } finally {db.close()}
+  const legacy=new DatabaseSync(join(dir,'pushcenter.sqlite'),{readOnly:true})
+  try {
+    assert.deepEqual(legacy.prepare('SELECT id FROM daily_tasks').all().map(row=>row.id),['two'])
+  } finally {legacy.close()}
+  const fresh=await LocalStore.open(dir)
+  try {
+    assert.deepEqual(fresh.dailySettings(plan.id),{...plan,kind:'pdd',savedAt:10})
+    assert.deepEqual(fresh.deleteRecipient(person),{inUse:[{id:'one',name:'日报',enabled:false}]})
+    for (const kind of ['shop','pdd'] as const) {
+      fresh.saveDaily({...plan,kind},12)
+      assert.equal(fresh.dailySettings(plan.id)?.kind,kind)
+      assert.equal(fresh.dailyTasks().length,2)
+    }
+    fresh.deleteDaily(plan.id)
+    assert.deepEqual(fresh.dailyTasks().map(row=>row.id),['two'])
+  } finally {fresh.close()}
+})
+
 test('删除前列出所有引用的任务，确认时复查新增绑定，手动解绑后才能删除',async t=>{
   const dir=await mkdtemp(join(tmpdir(),'pc-recipient-tasks-'))
   t.after(()=>rm(dir,{recursive:true,force:true,maxRetries:5}))

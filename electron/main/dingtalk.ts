@@ -88,7 +88,7 @@ export async function reportGroup(executable:string, group:StudioGroup, file?:Gr
 function runGroup(executable:string, mode:'studio-group'|'report-group', group:StudioGroup, file?:GroupFile) {
   const {name,organization,members,confidential}=parseStudioGroup(group)
   if (file && (!/^[0-9a-f]{32}$/.test(file.id) || (file.filename!=='直播间-日报.png' &&
-    !(mode==='report-group' && /^(?:直播间|抖店|抖音数据|视频组)-[日周月]报\.png$/.test(file.filename))))) {
+    !(mode==='report-group' && /^(?:直播间|抖店|抖音数据|视频组|拼多多)-[日周月]报\.png$/.test(file.filename))))) {
     throw new Error('群聊仅支持指定的日报、周报或月报图片。')
   }
   const args=file ? ['send-'+mode,file.id,file.filename] : ['check-'+mode]

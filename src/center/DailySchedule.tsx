@@ -82,6 +82,7 @@ function TaskDialog({model,busy,error,close,save,remove}:{
           <option value="shop">抖店运营</option>
           <option value="douyin">抖音每日数据</option>
           <option value="video">视频组</option>
+          <option value="pdd">拼多多</option>
         </select></label>
         <label>报告周期<select value={period} disabled={busy}
           onChange={e=>setDraft({...draft,period:e.target.value as DailySettings['period']})}>
@@ -245,7 +246,7 @@ export function DailySchedule() {
           : <div className="empty"><h2>没有匹配的任务</h2><button onClick={clearFilters}>清除筛选</button></div>}
       </> : <div className="empty">
         <Icon name="clock"/><h2>还没有定时任务</h2>
-        <p>为主播业绩、抖店运营、抖音每日数据或视频组选择周期、发送时间和钉钉收件人。</p>
+        <p>为主播业绩、抖店运营、抖音每日数据、视频组或拼多多选择周期、发送时间和钉钉收件人。</p>
       </div>}
     </section>}
     <section className="daily-runtime">

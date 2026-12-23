@@ -7,6 +7,7 @@ import { DatabaseSync } from 'node:sqlite'
 import { join, resolve } from 'node:path'
 import trade from './trade-fixture.cjs'
 import { mockDesktopVideo } from './video-ui.mjs'
+import { checkPddCollection, checkPddReports } from './pdd-ui.mjs'
 import { checkAssistantCollection, checkAssistantDefault, checkAssistantTasks, mockAssistant } from './assistant-ui.mjs'
 import { checkOverlaySamples } from './overlay-ui.mjs'
 import { checkPreviewCopy } from './preview-copy.mjs'
@@ -123,7 +124,7 @@ async function checkBrowser({runtime,page}) {
   const fits=async()=>assert.ok(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth+1))
   assert.equal(await page.getByLabel('推送模板').inputValue(),'host-performance/daily')
   assert.equal(await button('定时设置').count(),0)
-  assert.equal(await page.locator('#message-template option').count(),12)
+  assert.equal(await page.locator('#message-template option').count(),15)
   assert.equal(await page.getByRole('option',{name:/组合/}).count(),0)
   await shot('dashboard')
   const settings=page.getByRole('link',{name:'设置',exact:true})
@@ -229,6 +230,7 @@ async function checkBrowser({runtime,page}) {
   await page.getByRole('dialog',{name:'编辑定时任务'}).getByText('小林（林测试）',{exact:false}).first().waitFor()
   assert.ok(await page.getByRole('checkbox',{name:/小林/}).isChecked())
   const editor=page.getByRole('dialog',{name:'编辑定时任务'})
+  await editor.getByLabel('推送内容').selectOption('pdd')
   await editor.getByLabel('推送内容').selectOption('video')
   await editor.getByLabel('推送内容').selectOption('douyin')
   assert.equal(await editor.getByLabel('发送时间').getAttribute('min'),'10:00')
@@ -733,6 +735,13 @@ async function checkBrowser({runtime,page}) {
   assert.ok(videoPicture.readUInt32BE(20)>2000)
   if (inspectDir) await writeFile(join(inspectDir,'video-report.png'),videoPicture)
   await checkPreviewCopy(page,videoPicture)
+  await checkPddReports(page,home)
+  // 该用例先模拟回环解析，首次请求必须被客户端取消，第二次在原标签重试。
+  const beforeBlock=errors.length
+  await checkPddCollection(runtime,page,root)
+  const blocked=errors.splice(beforeBlock)
+  assert.ok(blocked.length<=1,JSON.stringify(blocked))
+  if (blocked.length) assert.match(blocked[0],/^\(node:\d+\) electron: Failed to load URL: https:\/\/mms\.pinduoduo\.com\/home\/ with error: ERR_BLOCKED_BY_CLIENT(?:\r?\n\(Use .+ to show where the warning was created\))?$/)
   // 仅在离线测试进程替换排班下载，验证尚未打开千川时的等待提示和失败收尾。
   await runtime.evaluate(({ipcMain})=>{
     if (process.env.PUSHCENTER_TEST_OFFLINE!=='1') throw new Error('需要隔离环境')
@@ -776,6 +785,8 @@ async function start(background=false) {
 let session
 try {
   await mkdir(root)
+  await mkdir(join(root,'settings'))
+  await writeFile(join(root,'settings','pdd_up.json'),JSON.stringify({'测试店':{username:'demo',password:'fake'}}))
   const source=join(home,'导入.private.json')
   await writeFile(source,JSON.stringify(data))
   session=await start()
@@ -813,6 +824,10 @@ try {
   await checkBrowser(session)
   await runtime.close()
   session=await start(true)
+  const pdd=await session.page.evaluate(()=>window.desktopRuntime.modules.pdd.list())
+  assert.deepEqual(pdd.batches.map(batch=>[batch.start,batch.end,batch.shops[0].shop,batch.shops[0].trade[0].value]),
+    [['2026-05-30','2026-05-30','测试店','1,200.39'],['2026-05-01','2026-05-31','测试店','27,105.55']])
+  assert.doesNotMatch(JSON.stringify(pdd),/username|password|demo|fake/)
   const preferences=await session.page.evaluate(()=>window.desktopRuntime.preferences.read())
   assert.deepEqual(preferences,{followAutomation:false,maximizeOnAutomation:true,autoCheckUpdates:false,assistantModel:'deepseek-v4-pro'})
   assert.equal(await session.runtime.evaluate(({BrowserWindow})=>BrowserWindow.getAllWindows()[0].isVisible()),false)

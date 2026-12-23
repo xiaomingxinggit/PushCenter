@@ -7,6 +7,7 @@ type ArchiveApi<Batch,Request,Job> = {
   status():Promise<Job>
   collect(request:Request):Promise<Job>
   stop(id:string):Promise<Job>
+  importBatch?(batch:Batch):Promise<void>
 }
 
 function describe(error: unknown, fallback:string) {
@@ -24,10 +25,11 @@ export function useArchiveSession<Batch extends Range & {collectedAt:string}, Re
   const [controlError, setControlError] = useState('')
   const [reload, setReload] = useState(0)
   const [starting, setStarting] = useState(false)
+  const [importing, setImporting] = useState(false)
   const busy = starting || inProgress(job)
 
   useEffect(() => {
-    if (!api) return
+    if (!api || importing) return
     let active = true
     let loaded: string | undefined
     let timer: ReturnType<typeof setTimeout>
@@ -63,7 +65,7 @@ export function useArchiveSession<Batch extends Range & {collectedAt:string}, Re
     }
     void poll()
     return () => { active = false; clearTimeout(timer) }
-  }, [api, fallback, reload])
+  }, [api, fallback, reload, importing])
 
   async function control(request?: Request) {
     if (!api || starting) return
@@ -81,22 +83,32 @@ export function useArchiveSession<Batch extends Range & {collectedAt:string}, Re
   }
 
   async function openFile(file: File) {
-    if (api) return
-    setLoading(true)
+    if (api && (!api.importBatch || loading || busy || importing)) return
+    setImporting(true)
+    setControlError('')
     try {
       if (file.size > 2 * 1024 * 1024) throw new Error(label+'归档超过 2 MB。')
-      const batch = parseBatch(JSON.parse(await file.text()))
+      const batch = parseBatch(JSON.parse((await file.text()).replace(/^\uFEFF/,'')))
       if (batches.some(b => b.start === batch.start && b.end === batch.end && Date.parse(b.collectedAt) > Date.parse(batch.collectedAt))) {
         throw new Error('已导入较新的'+label+'数据。')
       }
-      setBatches(items => [batch, ...items.filter(b => b.start !== batch.start || b.end !== batch.end)])
+      if (api?.importBatch) {
+        await api.importBatch(batch)
+        // 主进程按本机店铺清单核验和排序，重新读取归档后才允许预览。
+        setLoading(true)
+        setReload(n => n + 1)
+      } else setBatches(items => [batch, ...items.filter(b => b.start !== batch.start || b.end !== batch.end)])
       setError('')
-    } catch (e) { setError(describe(e,fallback)) }
-    finally { setLoading(false) }
+      return batch
+    } catch (e) {
+      const message=e instanceof SyntaxError ? '请选择有效的'+label+' JSON 归档。' : describe(e,fallback)
+      if (api) setControlError(message)
+      else setError(message)
+    } finally { setImporting(false) }
   }
 
   return {
-    desktop: !!api, batches, job, loading, busy, error: error || controlError, unreadable, control, openFile,
+    desktop: !!api, batches, job, loading:loading || importing, busy, error: error || controlError, unreadable, control, openFile,
     refresh: () => { setControlError(''); setReload(n => n + 1) },
     find: (range: Range | null) => batches.find(b => b.start === range?.start && b.end === range.end),
   }

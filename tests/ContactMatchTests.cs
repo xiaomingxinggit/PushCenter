@@ -24,7 +24,7 @@ class VerifyContacts {
             Must(input == "直播测试群\n测试公司\n18\n" && args[2] == "直播间-日报.png");
         } else {
             Must(args[0] == "send-report-group");
-            if (args[2] == "抖店-日报.png" || args[2] == "视频组-周报.png") Must(input == "日报 A组（上海）\n测试公司\n18\ninternal\n");
+            if (args[2] == "抖店-日报.png" || args[2] == "视频组-周报.png" || args[2] == "拼多多-月报.png") Must(input == "日报 A组（上海）\n测试公司\n18\ninternal\n");
             else Must(input == "直播测试群\n测试公司\n18\nconfidential\n" && args[2] == "直播间-日报.png");
         }
         Console.WriteLine("STUDIO_GROUP_VERIFIED");
@@ -94,6 +94,10 @@ class VerifyContacts {
         Must(ContactMatch.Attachment("抖音数据-日报.png"));
         Must(ContactMatch.Attachment("视频组月报_2026-12-01.html"));
         Must(ContactMatch.Attachment("视频组-日报.png"));
+        Must(ContactMatch.Attachment("拼多多周报_2026-12-14.html"));
+        Must(ContactMatch.ReportPictureWidth("拼多多-月报.png",1320));
+        Must(!ContactMatch.ReportPictureWidth("拼多多-月报.png",2960));
+        Must(!ContactMatch.StudioPicture("拼多多-日报.png"));
         Must(!ContactMatch.StudioPicture("视频组-日报.png"));
         Must(!ContactMatch.Attachment("../月报.html"));
         Must(!ContactMatch.Attachment("日报.png"));

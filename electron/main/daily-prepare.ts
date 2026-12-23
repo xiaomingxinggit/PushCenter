@@ -6,8 +6,9 @@ import type { LocalConfig } from './local-service.ts'
 import type { registerHostPerformance } from './host-performance.ts'
 import type { OperationJobs } from './operations-jobs.ts'
 import type { VideoJobs } from './video-jobs.ts'
+import type { PddJobs } from './pdd.ts'
 import type { Prepare } from './daily-task.ts'
-import { parsePreview, type VideoOriginal } from './delivery.ts'
+import { parsePreview, type ReportOriginal } from './delivery.ts'
 import { shopLabels } from '../../src/center/shops.ts'
 import { calendarDays, periodRange, type Period, type Range } from '../../src/center/common.ts'
 import type { Hour } from '../../src/modules/host-performance/roi.ts'
@@ -96,29 +97,39 @@ async function collectShop(operations:OperationJobs,range:Range,period:Period,so
   } finally {signal.removeEventListener('abort',cancel)}
 }
 
-async function videoData(videos:VideoJobs,range:Range,period:Period,signal:AbortSignal) {
-  const saved=videos.usable(range)
+// 视频组和拼多多都按完整区间采集，不能累加每天的排名、人数或比率。
+type PeriodJobs<Batch> = {
+  usable(range:Range):Batch|undefined
+  start(input:{date:string;period:Period}):{id:string}
+  view():{id:string;state:string;message:string}
+  stop(id:string):unknown
+  finished:Promise<void>
+  accountRestoreError?:Error
+}
+
+async function periodData<Batch>(jobs:PeriodJobs<Batch>,range:Range,period:Period,signal:AbortSignal,label:string) {
+  const saved=jobs.usable(range)
   if (saved) return saved
-  const {id}=videos.start({date:range.end,period})
+  const {id}=jobs.start({date:range.end,period})
   const cancel=()=>{
-    const job=videos.view()
-    if (job.id===id && job.state==='running') videos.stop(id)
+    const job=jobs.view()
+    if (job.id===id && job.state==='running') jobs.stop(id)
   }
   signal.addEventListener('abort',cancel,{once:true})
   try {
-    await videos.finished
-    if (videos.view().id===id && videos.accountRestoreError) throw videos.accountRestoreError
+    await jobs.finished
+    if (jobs.view().id===id && jobs.accountRestoreError) throw jobs.accountRestoreError
     signal.throwIfAborted()
-    const job=videos.view()
-    if (job.id!==id || job.state!=='done') throw new Error('千川视频素材采集未完成。'+job.message)
-    const batch=videos.usable(range)
-    if (!batch) throw new Error('本轮千川素材榜单不完整，未生成视频组报告。')
+    const job=jobs.view()
+    if (job.id!==id || job.state!=='done') throw new Error(label+'采集未完成。'+job.message)
+    const batch=jobs.usable(range)
+    if (!batch) throw new Error('本轮'+label+'不完整，未生成报告。')
     return batch
   } finally { signal.removeEventListener('abort',cancel) }
 }
 
-export function prepareDaily(config:Required<Pick<LocalConfig,'capture'|'renderDaily'>> & {videoOriginal:VideoOriginal}, db:LocalStore, host:Host,
-  operations:OperationJobs, videos:VideoJobs, send:Sender):Prepare {
+export function prepareDaily(config:Required<Pick<LocalConfig,'capture'|'renderDaily'>> & {reportOriginal:ReportOriginal}, db:LocalStore, host:Host,
+  operations:OperationJobs, videos:VideoJobs, pdd:PddJobs, send:Sender):Prepare {
   return async (date,signal,kind,period) => {
     signal.throwIfAborted()
     const range=periodRange(date,period)
@@ -130,8 +141,11 @@ export function prepareDaily(config:Required<Pick<LocalConfig,'capture'|'renderD
       const data=await studioData(db,host,range,signal)
       report=config.renderDaily({kind,date,period,labels,...data})
     } else if (kind==='video') {
-      const batch=await videoData(videos,range,period,signal)
+      const batch=await periodData(videos,range,period,signal,'千川视频素材')
       report=config.renderDaily({kind,date,period,labels,batch,targets:db.video.targets})
+    } else if (kind==='pdd') {
+      const batch=await periodData(pdd,range,period,signal,'拼多多经营数据')
+      report=config.renderDaily({kind,date,period,...pdd.archive.reportData(batch,period)})
     } else if (kind==='douyin') {
       const dates=calendarDays(range)
       if (dates.some(day=>!db.tradeBatch({start:day,end:day}))) await collectShop(operations,range,period,kind,signal)
@@ -145,7 +159,7 @@ export function prepareDaily(config:Required<Pick<LocalConfig,'capture'|'renderD
       report=config.renderDaily({kind,date,period,labels,batch})
     }
     if (report.date!==date || report.period!==period || report.kind!==kind) throw new Error('生成的报告日期或类型有误。')
-    const {html}=parsePreview(report,config.videoOriginal).images[0]
+    const {html}=parsePreview(report,config.reportOriginal).images[0]
     signal.throwIfAborted()
     const picture=await config.capture(html)
     return (targets,progress,beforeSubmit)=>send({...report,...targets,batchId:randomUUID(),formats:[kind]},async source=>{

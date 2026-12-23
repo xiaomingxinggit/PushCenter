@@ -1,0 +1,71 @@
+.pdd-shop {
+  --pdd-sub:var(--sub,var(--brand-muted)); --pdd-tint:var(--raised,#f4f7fc);
+  --pdd-up:#b13533; --pdd-down:#00745d; --pdd-accent:var(--accent,var(--brand-blue));
+  min-width:0; overflow-wrap:anywhere; font-variant-numeric:tabular-nums;
+}
+.pdd-shop-head,.pdd-group-heading {display:flex; align-items:center; justify-content:space-between; gap:8px 14px; flex-wrap:wrap}
+.pdd-shop h2,.pdd-group h3 {display:flex; align-items:center; gap:8px; margin:0; line-height:1.45; font-weight:650; break-after:avoid}
+.pdd-shop h2 {font-size:18px}
+.pdd-group h3 {font-size:16px; color:var(--pdd-accent)}
+.pdd-group-heading {margin-bottom:12px}
+.pdd-group-heading>span {font-size:12px; color:var(--pdd-sub); white-space:pre-wrap}
+.pdd-shop [data-direction=up] {color:var(--pdd-up)}
+.pdd-shop [data-direction=down] {color:var(--pdd-down)}
+.pdd-daily {container-type:inline-size; break-inside:avoid}
+.pdd-daily dl {
+  display:grid; grid-template-columns:1.2fr 1fr 1fr; margin:0; border-radius:12px;
+  overflow:hidden; background:var(--pdd-tint);
+}
+.pdd-daily [data-metric] {padding:16px 8px 16px clamp(12px,3cqi,22px); min-width:0}
+.pdd-daily [data-metric]:nth-child(-n+3) {background:var(--tint,var(--brand-soft))}
+.pdd-daily dt {font-size:14px; color:var(--pdd-sub); font-weight:500}
+.pdd-daily dd {display:flex; flex-direction:column; align-items:flex-start; gap:6px; margin:4px 0 0}
+.pdd-daily strong {max-width:100%; font-size:clamp(21px,4.3cqi,27px); letter-spacing:-.025em; line-height:1.25; font-weight:670}
+.pdd-daily [data-metric]:first-child strong {color:var(--pdd-accent)}
+.pdd-daily dd span {
+  max-width:100%; font-size:13px; line-height:1.45; font-weight:600; border-radius:6px;
+  padding:2px 7px; background:color-mix(in srgb,currentColor 8%,transparent);
+}
+.pdd-basis {
+  display:flex; align-items:center; justify-content:space-between; flex-wrap:wrap; gap:4px 12px;
+  margin-top:10px; color:var(--pdd-sub); font-size:12px;
+}
+@container (min-width:970px) {
+  .pdd-daily dl {grid-template-columns:1.3fr 1fr 1fr 1.1fr 1fr 1.1fr}
+  .pdd-daily strong {font-size:clamp(22px,2.25cqi,28px)}
+}
+@container (max-width:500px) {
+  .pdd-daily dl {grid-template-columns:1.08fr 1fr; grid-template-rows:repeat(3,auto); grid-auto-flow:column}
+  .pdd-daily [data-metric] {padding:12px 8px 12px 3.5cqi}
+  .pdd-daily dt {font-size:13px}
+  .pdd-daily strong {font-size:clamp(16px,5.3cqi,22px)}
+  .pdd-daily dd span {font-size:12px; padding-inline:5px}
+}
+.pdd-groups {display:grid; grid-template-columns:minmax(0,1fr); gap:22px; align-items:start}
+.pdd-group {min-width:0; container-type:inline-size}
+.pdd-groups table {width:100%; table-layout:fixed; border-collapse:separate; border-spacing:0}
+.pdd-groups .pdd-delta {width:25%}
+.pdd-groups thead tr th {
+  color:var(--pdd-sub); background:var(--pdd-tint); font-weight:550; font-size:13px;
+  text-align:right; padding:7px 10px; line-height:1.4;
+}
+.pdd-groups thead tr th:first-child {border-radius:7px 0 0 7px; text-align:left}
+.pdd-groups thead tr th:last-child {border-radius:0 7px 7px 0}
+.pdd-groups tbody tr>* {padding:8px 10px; border-bottom:1px solid var(--line); white-space:normal; line-height:1.4}
+.pdd-groups tbody tr:last-child>* {border:0}
+.pdd-groups tbody tr th {text-align:left; font-size:14px; color:var(--pdd-sub); font-weight:500}
+.pdd-groups tbody tr td:nth-child(2) {text-align:right; font-size:15px; color:var(--ink); font-weight:620}
+.pdd-groups tbody tr td.pdd-change {text-align:right; font-size:13px; color:var(--pdd-sub); font-weight:550}
+.pdd-note {display:inline-block; font-size:12px; font-weight:450; color:var(--pdd-sub); margin-right:10px}
+#pdd-page .pdd-shop {padding:18px var(--pad) 0}
+#pdd-page .pdd-shop+.pdd-shop {margin-top:16px; border-top:2px solid var(--line)}
+#pdd-page .pdd-shop-head {margin-bottom:14px}
+#pdd-page .pdd-group-heading {margin-bottom:8px}
+@container (max-width:535px) {
+  .pdd-note {display:block; margin:0 0 2px}
+}
+@container (max-width:390px) {
+  .pdd-groups thead tr th,.pdd-groups tbody tr>* {padding-inline:5px}
+  .pdd-groups tbody tr th,.pdd-groups tbody tr td.pdd-change {font-size:13px}
+  .pdd-groups tbody tr td:nth-child(2) {font-size:14px}
+}

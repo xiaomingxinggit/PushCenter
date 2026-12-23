@@ -50,7 +50,7 @@ export function webApi(actions: Actions) {
     const screenshot = key === 'center:recognize-screenshot'
     let input: unknown
     try {
-      input = await readBody(req,preview ? 16 * 1024 * 1024 : screenshot ? 12 * 1024 * 1024 : 64 * 1024)
+      input = await readBody(req,preview ? 16 * 1024 * 1024 : screenshot ? 12 * 1024 * 1024 : key==='pdd:import' ? 2 * 1024 * 1024 : 64 * 1024)
       if (input === undefined) return reply(res,413,{error:'请求过大。'})
       if (screenshot) {
         if (typeof input !== 'string' || !input) throw new Error()
