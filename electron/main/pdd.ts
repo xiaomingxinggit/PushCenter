@@ -205,7 +205,7 @@ export class PddJobs {
         const raw=await this.collect(target,signal,progress)
         signal.throwIfAborted()
         this.archive.save(raw,target)
-        job.message='已更新拼多多交易数据和售后数据。'
+        job.message='已更新拼多多经营数据。'
       }
       job.completed=job.total
       job.state='done'

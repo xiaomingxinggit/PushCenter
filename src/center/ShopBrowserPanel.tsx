@@ -5,7 +5,7 @@ import { useHostData } from '../modules/host-performance/session.tsx'
 import { useOperations } from '../modules/operations/session.tsx'
 import { useVideo } from '../modules/video/session.tsx'
 import { usePdd } from '../modules/pdd/session.tsx'
-import { shopLabels, shortStore } from './shops.ts'
+import { shopLabels, shortStore, type ShopLabel } from './shops.ts'
 import { AssistantPanel } from './AssistantPanel.tsx'
 import { clean } from './common.ts'
 import { Icon } from './Icon.tsx'
@@ -14,7 +14,7 @@ import './browser.css'
 type Command=(request:BrowserCommand)=>void
 const describe=(reason:unknown)=>reason instanceof Error ? clean(reason.message) : '内置浏览器操作未完成，请重试。'
 function tabName(tab:ShopTab) {
-  if (tab.pdd) return '拼多多'+(tab.shop?' '+clean(tab.shop):'')+(tab.waiting?' 待验证':tab.source==='manual'?'':' 采集中')
+  if (tab.pdd) return (tab.entry==='pdd-promotion'||tab.host==='yingxiao.pinduoduo.com'?'拼多多推广':'拼多多')+(tab.shop?' '+clean(tab.shop):'')+(tab.waiting?' 待验证':tab.source==='manual'?'':' 采集中')
   if (tab.general) return (tab.waiting?'待验证 ':'')+clean(tab.title||tab.host||'新网页')
   const site=tab.host.startsWith('compass.')?'罗盘':tab.host.startsWith('qianchuan.')?'千川':'抖店'
   return clean(shortStore(tab.shop))+' '+site+(tab.waiting?' 待验证':tab.source==='manual'?'':' 采集中')
@@ -30,8 +30,7 @@ function CollectionStatus({tabs=[]}:{tabs?:ShopTab[]}) {
       ? {key:'video',name:'视频组',source:'video',busy:video.busy,job:video.job,error:video.error}
       : {key:'host-performance',name:'千川',source:'live',busy:host.pending||host.syncing,job:host.state,error:host.error},
     {key:'operations',name:'罗盘',source:'compass',busy:ops.busy,job:ops.job,error:ops.error},
-    ...(pdd.busy || pdd.job?.range || tabs.some(t=>t.pdd) ?
-      [{key:'pdd',name:'拼多多',source:'pdd',busy:pdd.busy,job:pdd.job,error:pdd.error}]:[]),
+    {key:'pdd',name:'拼多多',source:'pdd',busy:pdd.busy,job:pdd.job,error:pdd.error},
   ]
   return <section className="browser-jobs" aria-label="采集状态">
     {jobs.map(({key,name,source,busy,job,error})=>{
@@ -42,8 +41,9 @@ function CollectionStatus({tabs=[]}:{tabs?:ShopTab[]}) {
       const total=job && 'total' in job ? job.total : 3
       const status=roster?'同步排班':pages.some(t=>t.waiting)?'待验证':active&&!busy?'采集中':problem?'需检查':busy?(job?.completed??0)+'/'+total:job?.state==='done'||job?.state==='completed'?'已完成':
         job?.state==='stopped'?'已停止':'空闲'
-      return <a key={key} className={problem?'issue':busy||active?'active':''} href={'#/modules/'+key}
-        title={clean(pages.find(t=>t.activity)?.activity?.message||error||job?.message||name+'采集')}><span/>{name}<b>{status}</b></a>
+      const tone=problem||status==='待验证'?'issue':busy||active?'active':status==='已完成'?'done':''
+      return <a key={key} className={tone} href={'#/modules/'+key}
+        title={clean(pages.find(t=>t.activity)?.activity?.message||error||job?.message||name+'采集')}><span>{name}</span><b>{status}</b></a>
     })}
     {jobs.filter(j=>j.busy).map(j=><p key={j.key} role="status">{clean((j.source==='live' && host.syncing && host.busy)||j.error||j.job?.message||'正在采集')}</p>)}
   </section>
@@ -80,45 +80,60 @@ export function ProfileTransfer({api,configured,compact=false}:{api:ShopBrowserR
   </>
 }
 
+function StorePlatform({platform,stores,state,command}:{
+  platform:'douyin'|'pdd';stores:ShopLabel[];state:BrowserState;command:Command
+}) {
+  const pdd=platform==='pdd'
+  const title=pdd?'拼多多':'抖音电商'
+  const entries=pdd ? [['pdd','后台','打开拼多多后台'],['pdd-promotion','推广','打开推广']] as const :
+    [['shop','抖店','打开抖店'],['compass','罗盘','打开罗盘']] as const
+  const tabs=state.tabs.filter(t=>!t.general && !!t.pdd===pdd)
+  return <details className="store-platform" data-platform={platform} open>
+    <summary>
+      <span className="platform-mark"><Icon name={pdd?'bag':'music'}/></span>
+      <strong>{title}</strong><small>{stores.length} 家</small>
+      {tabs.some(t=>t.waiting) && <span className="platform-waiting">待验证</span>}
+      <Icon name="right"/>
+    </summary>
+    {stores.length>0 ? <ul className="store-list" aria-label={title+'店铺'}>
+      {stores.map(({name,label})=>{
+        const pages=tabs.filter(t=>t.shop===name)
+        const waiting=pages.find(t=>t.waiting&&t.source!=='manual')??pages.find(t=>t.waiting)
+        const task=pages.find(t=>t.activity)??pages.find(t=>t.source!=='manual')
+        const current=waiting??task??pages.at(-1)
+        const active=pages.find(t=>t.id===state.active)?.entry
+        return <li key={name}>
+          <div className="store-identity">
+            <h3>{clean(label)}</h3>
+            {current && <button className={'plain'+(waiting?' requires-attention':'')}
+              onClick={()=>command({type:task&&!waiting?'follow':'select',id:current.id})}>
+              {waiting?'继续验证':task?'查看采集':pages.length+' 页'}<Icon name="right"/>
+            </button>}
+            {label!==name && <p>{clean(name)}</p>}
+          </div>
+          <div className="store-open" role="group" aria-label={title+' '+clean(name)}>
+            {entries.map(([site,text,action])=><button key={site} aria-label={action} aria-current={active===site?'page':undefined}
+              onClick={()=>command({type:'open',shop:name,site})}>{text}</button>)}
+          </div>
+        </li>
+      })}
+    </ul> : pdd ?
+      <button className="store-guest" onClick={()=>command({type:'open',shop:'',site:'pdd'})}>打开拼多多后台</button> :
+      <p>导入抖店配置并重启软件后，分别登录各店。</p>}
+  </details>
+}
+
 function StoreList({api,state,command}:{
   api:ShopBrowserRuntime;state?:BrowserState;command:Command
 }) {
   if (!state) return <p role="status">正在读取店铺配置…</p>
   return <div className="store-list-wrap">
-    {state.configured ? <>
-      <ul className="store-list" aria-label="店铺登录">
-        {shopLabels().map(({name,label})=>{
-          const pages=state.tabs.filter(t=>!t.pdd && t.shop===name)
-          const waiting=pages.find(t=>t.waiting&&t.source!=='manual')??pages.find(t=>t.waiting)
-          const task=pages.find(t=>t.activity)??pages.find(t=>t.source!=='manual')
-          const current=waiting??task??pages.at(-1)
-          return <li key={name}>
-            <div className="store-identity">
-              <span><Icon name="shop"/></span>
-              <div><h2>{clean(label)}</h2><p>{clean(name)}</p></div>
-              {current && <button className={'plain'+(waiting?' requires-attention':'')}
-                onClick={()=>command({type:task&&!waiting?'follow':'select',id:current.id})}>
-                {waiting?'继续验证':task?'查看采集':pages.length+' 页'}<Icon name="right"/>
-              </button>}
-            </div>
-            <div className="store-open">
-              <button onClick={()=>command({type:'open',shop:name,site:'shop'})}>打开抖店</button>
-              <button onClick={()=>command({type:'open',shop:name,site:'compass'})}>打开罗盘</button>
-            </div>
-          </li>
-        })}
-      </ul>
-      <p>各店登录状态独立保存。在抖店首页进入「巨量千川」核对账户，打开罗盘核对店名。</p>
-    </> : <div className="store-setup">
-      <h2>还没有店铺配置</h2>
-      <p>导入三店配置后，重启软件并分别登录。也可以直接输入网址，使用独立浏览。</p>
-    </div>}
-    <div className="store-open pdd-stores">
-      {(state.pddShops?.length?state.pddShops:['']).map(shop=>
-        <button key={shop} onClick={()=>command({type:'open',shop,site:'pdd'})}>
-          打开拼多多{shop?' '+clean(shop):''}
-        </button>)}
-    </div>
+    <StorePlatform platform="douyin" stores={state.configured?shopLabels():[]} state={state} command={command}/>
+    <StorePlatform platform="pdd" stores={(state.pddShops??[]).map(name=>({name,label:name}))} state={state} command={command}/>
+    <details className="store-help">
+      <summary><Icon name="info"/>店铺登录说明<Icon name="right"/></summary>
+      <p>各店登录状态独立保存。请从抖店首页进入「巨量千川」核对账户，打开罗盘核对店名。拼多多后台和推广共用同一家店的登录状态。</p>
+    </details>
     <ProfileTransfer api={api} configured={state.configured}/>
   </div>
 }
@@ -256,7 +271,7 @@ export function ShopBrowserPanel({api,docked,active,onAssistantActive}:{
   async function command(request:BrowserCommand) {
     setError('')
     const key=++sequence.current
-    if(['navigate','select','open'].includes(request.type)) setMobileRail(false)
+    if(['navigate','select','open'].includes(request.type) || (request.type==='follow' && request.id!==undefined)) setMobileRail(false)
     try {
       const next=await api.command(request)
       if (key===sequence.current) setState(next)

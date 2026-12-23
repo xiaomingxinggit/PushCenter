@@ -8,6 +8,19 @@ function resolver(...addresses:string[]) {
   return {resolveHost:async()=>({endpoints:addresses.map(address=>({address}))})} as unknown as Session
 }
 
+test('推广概览可在拼多多会话打开，仍限定 HTTPS 域名并拒绝内网解析',async()=>{
+  const overview='https://yingxiao.pinduoduo.com/mains/promotionOverview'
+  const proxy=resolver('198.18.0.41','2001:2::41')
+  assert.equal(await allowRequest(proxy,overview,true,'pdd'),true)
+  assert.equal(await allowRequest(resolver('8.8.8.8'),overview+'?from=home',true,'pdd'),true)
+  assert.equal(await allowRequest(proxy,overview,true),false)
+  assert.equal(await allowRequest(resolver('198.18.0.41','127.0.0.1'),overview,true,'pdd'),false)
+  for (const url of ['http://yingxiao.pinduoduo.com/', 'https://yingxiao.pinduoduo.com:8080/',
+    'https://yingxiao.pinduoduo.com.example.org/', 'https://other.pinduoduo.com/']) {
+    assert.equal(await allowRequest(resolver('8.8.8.8'),url,true,'pdd'),false)
+  }
+})
+
 test('首页区分网址、跳转、解析失败与地址拦截，错误原因不泄露网址参数或地址',async()=>{
   const dns=resolver()
   const failed={resolveHost:async()=>{throw new Error('private')}} as unknown as Session

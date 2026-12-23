@@ -1,4 +1,5 @@
 export type ShopSite = 'shop' | 'compass' | 'pdd'
+export type ShopEntry = ShopSite | 'pdd-promotion'
 export type TaskSource = 'compass' | 'live' | 'video' | 'pdd'
 export type TaskActivity = {message:string; completed?:number; total?:number; unit?:string; http?:boolean}
 export type ShopTab = {
@@ -8,6 +9,7 @@ export type ShopTab = {
   source:TaskSource | 'manual'
   general:boolean
   pdd?:boolean
+  entry?:ShopEntry
   title:string
   url:string
   revision:number
@@ -23,7 +25,7 @@ export type BrowserState = { configured:boolean; active?:number; tabs:ShopTab[];
 export type BrowserCommand =
   | {type:'overview'}
   | {type:'follow';id?:number}
-  | {type:'open'; shop:string; site:ShopSite}
+  | {type:'open'; shop:string; site:ShopEntry}
   | {type:'navigate'; url:string; id?:number}
   | {type:'zoom'; id:number; factor:number}
   | {type:'select'|'close'|'reload'|'back'|'forward'|'focus'; id:number}

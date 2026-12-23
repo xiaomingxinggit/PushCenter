@@ -3,7 +3,7 @@ import { join } from 'node:path'
 import { createHash } from 'node:crypto'
 import { once } from 'node:events'
 import { chromium, type Browser, type Page } from 'playwright-core'
-import type { BrowserCommand, BrowserState, ShopSite, TaskActivity, TaskSource, ViewBounds } from '../../../src/center/browser.ts'
+import type { BrowserCommand, BrowserState, ShopEntry, ShopSite, TaskActivity, TaskSource, ViewBounds } from '../../../src/center/browser.ts'
 import type { PageSnapshot } from '../../../src/center/assistant.ts'
 import type { Profile } from '../profile.ts'
 import { PageTransport } from './transport.ts'
@@ -12,15 +12,16 @@ import { readSnapshot } from './mcp.ts'
 import { OverlayMonitor } from './overlays.ts'
 import trade from '../../collector/trade-schema.json' with { type:'json' }
 
-const entries = {
+const entries:Record<ShopEntry,string> = {
   pdd:pddHome,
+  'pdd-promotion':'https://yingxiao.pinduoduo.com/mains/promotionOverview',
   shop:'https://fxg.jinritemai.com/ffa/mshop/homepage/index',
   compass:'https://compass.jinritemai.com'+trade.page,
 }
 const background = {x:0,y:0,width:1360,height:900}
 type Group = {shop:string; source:TaskSource|'manual'; site?:ShopSite; general?:boolean; transport?:PageTransport
   current?:number; activity?:TaskActivity; step?:number; ending?:boolean}
-type Tab = {view:WebContentsView; group:Group; readonly waiting:boolean; captcha:boolean; reported:boolean; blocked:boolean; error:string; revision:number; requestBlock?:string}
+type Tab = {view:WebContentsView; group:Group; entry?:ShopEntry; readonly waiting:boolean; captcha:boolean; reported:boolean; blocked:boolean; error:string; revision:number; requestBlock?:string}
 
 async function closeTab({view}:Tab) {
   if (view.webContents.isDestroyed()) return
@@ -370,7 +371,7 @@ export class ShopBrowser {
   state():BrowserState {
     return { configured:!!this.shops.length,pddShops:[...this.pddShops],active:this.active,tabs:[...this.tabs].map(([id,tab])=>{
       const wc=tab.view.webContents
-      return {id,shop:tab.group.shop,source:tab.group.source,waiting:tab.waiting,error:tab.error,
+      return {id,shop:tab.group.shop,entry:tab.entry,source:tab.group.source,waiting:tab.waiting,error:tab.error,
         activity:tab.group.current===id ? tab.group.activity : undefined,
         general:!!tab.group.general,pdd:tab.group.site==='pdd',revision:tab.revision,zoom:wc.getZoomFactor(),url:displayUrl(wc.getURL()),
         title:wc.getTitle().replace(/\u00b7/g,' ').replace(/(https?:\/\/[^?#\s]+)[?#]\S*/gi,'$1').slice(0,140),
@@ -396,12 +397,16 @@ export class ShopBrowser {
       this.present()
       this.notify(false)
     } else if (request?.type==='open') {
-      const {shop,site}=request
-      if (site!=='shop' && site!=='compass' && site!=='pdd') throw new Error('请选择有效店铺入口。')
-      let tab=[...this.tabs.values()].find(t=>t.group.source==='manual' && t.group.shop===shop && t.group.site===site)
+      const {shop,site:entry}=request
+      if (typeof entry!=='string' || !Object.hasOwn(entries,entry)) throw new Error('请选择有效店铺入口。')
+      if (entry==='pdd-promotion' && !this.pddShops.includes(shop)) throw new Error('请选择已启用的拼多多店铺打开推广。')
+      const site=entry==='pdd-promotion'?'pdd':entry
+      // 入口标记只属于手动打开的根标签，页面弹出的子标签共享会话，不继承入口。
+      let tab=[...this.tabs.values()].find(t=>t.group.shop===shop && t.entry===entry)
       if (!tab || (site==='pdd' && tab.error && !tab.view.webContents.isLoadingMainFrame())) {
         tab??=this.create({shop,site,source:'manual'})
-        void tab.view.webContents.loadURL(entries[site]).catch(()=>{})
+        tab.entry=entry
+        void tab.view.webContents.loadURL(entries[entry]).catch(()=>{})
       }
       this.following=false
       this.select(tab)

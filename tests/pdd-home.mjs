@@ -1,4 +1,4 @@
-// 先构建桌面开发入口，再用 node tests/pdd-home.mjs 仅验收离线商家首页。
+// 先构建桌面开发入口，再用 node tests/pdd-home.mjs 验收离线商家首页和推广入口。
 import assert from 'node:assert/strict'
 import { createHash } from 'node:crypto'
 import { mkdtemp, mkdir, rm, writeFile } from 'node:fs/promises'
@@ -46,6 +46,7 @@ export async function checkPddHome(page) {
 }
 
 if (import.meta.main) {
+  const promotionUrl='https://yingxiao.pinduoduo.com/mains/promotionOverview'
   const home=await mkdtemp(join(tmpdir(),'pc-pdd-home-'))
   const root=join(home,'PushCenter')
   const desktop=join(root,'desktop')
@@ -59,7 +60,7 @@ if (import.meta.main) {
       env:{...process.env,PUSHCENTER_HOME:home,PUSHCENTER_TEST_OFFLINE:'1',VITE_DEV_SERVER_URL:''},
       timeout:25000,
     })
-    const ready=await runtime.evaluate(async({app,session},{home,desktop,dir,homeUrl})=>{
+    const ready=await runtime.evaluate(async({app,session},{home,desktop,dir,homeUrl,promotionUrl})=>{
       await app.whenReady()
       if (process.env.PUSHCENTER_TEST_OFFLINE!=='1' || process.env.PUSHCENTER_HOME!==home ||
           app.getPath('userData')!==desktop || app.getPath('sessionData')!==desktop) throw new Error('需要隔离环境')
@@ -77,24 +78,70 @@ if (import.meta.main) {
           return {endpoints:[{address:'198.18.0.41',family:'ipv4'},{address:'2001:2::41',family:'ipv6'}]}
         }
         current.protocol.handle('https',request=>{
-          if (request.url!==homeUrl || (current!==store && current!==address)) return new Response(null,{status:404})
-          const title=current===store?'离线经营数据':'Offline address'
+          if (![homeUrl,promotionUrl].includes(request.url) || (current!==store && current!==address)) return new Response(null,{status:404})
+          const homePage=request.url===homeUrl
+          const title=homePage ? (current===store?'离线经营数据':'Offline address') : (current===store?'店铺推广':'独立推广')
+          const body=homePage ? '<h1>离线商家首页</h1><a target="_blank" href="'+promotionUrl+'">推广</a>' : '<h1>离线推广</h1>'
           globalThis.pddHomeVisits.push(title)
-          return new Response('<!doctype html><meta charset="utf-8"><title>'+title+'</title><h1>离线商家首页</h1>',
+          return new Response('<!doctype html><meta charset="utf-8"><title>'+title+'</title>'+body,
             {headers:{'Content-Type':'text/html;charset=utf-8'}})
         })
         if (!await current.protocol.isProtocolHandled('https')) return false
       }
       return true
-    },{home,desktop,dir,homeUrl})
+    },{home,desktop,dir,homeUrl,promotionUrl})
     assert.equal(ready,true)
     const page=await runtime.firstWindow()
     page.setDefaultTimeout(10000)
     await page.getByRole('navigation',{name:'主导航'}).waitFor()
     assert.deepEqual(await page.evaluate(async()=>(await window.desktopRuntime.browser.state()).pddShops),['测试店'])
-    await checkPddHome(page)
+    const manual=await checkPddHome(page)
     assert.deepEqual(await runtime.evaluate(()=>globalThis.pddHomeVisits),['离线经营数据','Offline address'])
-    console.log('拼多多首页离线验收通过，已验证首次拦截、原标签重试和地址栏独立会话。')
+    const waitForPromotion=general=>page.waitForFunction(async({manual,promotionUrl,general})=>{
+      const {active,tabs}=await window.desktopRuntime.browser.state()
+      const tab=tabs.find(t=>t.id===active)
+      return tab && tab.id!==manual && !tab.loading && !tab.error && tab.pdd && tab.url===promotionUrl &&
+        tab.general===general && tab.shop===(general?'':'测试店') && tab.title===(general?'独立推广':'店铺推广')
+    },{manual,promotionUrl,general})
+    await runtime.evaluate(({webContents},id)=>webContents.fromId(id).executeJavaScript('document.querySelector("a").click()',true),manual)
+    await waitForPromotion(false)
+    const input=page.getByLabel('网页地址',{exact:true})
+    await input.fill(promotionUrl)
+    await input.press('Enter')
+    await waitForPromotion(true)
+    assert.deepEqual(await runtime.evaluate(()=>globalThis.pddHomeVisits),['离线经营数据','Offline address','店铺推广','独立推广'])
+    const state=()=>page.evaluate(()=>window.desktopRuntime.browser.state())
+    const command=request=>page.evaluate(request=>window.desktopRuntime.browser.command(request),request)
+    const before=await state()
+    const platform=page.locator('.store-platform[data-platform="pdd"]')
+    const promotion=platform.getByRole('button',{name:'打开推广',exact:true})
+    const current=platform.locator('button[aria-current="page"]')
+    assert.equal(await current.count(),0)
+    await promotion.click()
+    await waitForPromotion(false)
+    await current.filter({hasText:'推广'}).waitFor()
+    const first=await state()
+    assert.equal(first.tabs.length,before.tabs.length+1)
+    assert.ok(!before.tabs.some(t=>t.id===first.active))
+    assert.ok(first.tabs.some(t=>t.id===first.active && t.source==='manual'))
+    assert.ok(first.tabs.some(t=>t.id===before.active && t.general && t.url===promotionUrl))
+    assert.ok(first.tabs.some(t=>t.id===manual && t.url===homeUrl))
+    await platform.getByRole('button',{name:'打开拼多多后台',exact:true}).click()
+    await current.filter({hasText:'后台'}).waitFor()
+    assert.equal((await state()).active,manual)
+    await promotion.click()
+    await waitForPromotion(false)
+    const second=await state()
+    assert.equal(second.active,first.active)
+    assert.equal(second.tabs.length,first.tabs.length)
+    assert.deepEqual(await runtime.evaluate(()=>globalThis.pddHomeVisits),['离线经营数据','Offline address','店铺推广','独立推广','店铺推广'])
+    for (const shop of ['','未启用店']) {
+      await assert.rejects(command({type:'open',site:'pdd-promotion',shop}),/拼多多店铺打开推广/)
+    }
+    for (const site of [promotionUrl,'constructor']) {
+      await assert.rejects(command({type:'open',site,shop:'测试店'}),/有效店铺入口/)
+    }
+    console.log('拼多多离线验收通过，已验证首页拦截与重试、推广入口复用、店铺会话和地址栏独立会话。')
   } finally {
     await runtime?.close()
     await rm(home,{recursive:true,force:true,maxRetries:8})

@@ -6,8 +6,45 @@ import { setTimeout as delay } from 'node:timers/promises'
 import opentype from 'opentype.js'
 import { periodRange, titles } from '../src/center/common.ts'
 import { pddApi } from '../electron/main/pdd-api.ts'
+import { buildPddGoods, buildPddPromotionMetrics } from '../electron/main/pdd-insights.ts'
 import { checkPreviewCopy } from './preview-copy.mjs'
 import { checkPddHome } from './pdd-home.mjs'
+
+const goodsPage='/sycm/goods_effect?msfrom=mms_sidenav'
+const goodsApi='/sydney/api/goodsDataShow/queryGoodsDetailVOListV2ForMMS'
+const promotionPage='/mains/promotionOverview?msfrom=mms_sidenav'
+const promotionApi='/poseidon/api/report/queryRangeReport'
+const goods=[
+  ['云杉休闲鞋','1,000.00'],['山野徒步鞋','90.00'],['春雨帆布鞋','50.00'],
+  ['晴空运动鞋','35.00'],['白桦凉鞋','20.00'],['第六名样品','5.39'],
+].map(([goodsName,payOrdrAmt],i)=>({
+  goodsId:String(10001+i),goodsName,payOrdrAmt,goodsUv:100,goodsPv:150,payOrdrGoodsQty:2,
+  payOrdrCnt:2,payOrdrUsrCnt:2,goodsVcr:'2.00%',goodsFavCnt:7,ordrVstrRto:'4.00%',payOrdrRto:'50.00%',imprUsrCnt:0,
+}))
+const sumReport={
+  spend:{value:'100.00',unit:'YUAN'},netGmv:{value:'657.00',unit:'YUAN'},
+  orderSpendNetRoi:{value:'6.57',unit:'PER_ONE'},netOrderNum:8,gmv:{value:'741.00',unit:'YUAN'},
+  orderSpendRoiUnified:{value:'7.41',unit:'PER_ONE'},impression:12345,
+}
+async function checkDaily(root) {
+  for (const [section,labels,values] of [
+    ['.pdd-daily',['成交金额','成交订单数','客单价','退款金额','退款单数','退款率'],
+      ['1,200.39','12','120.04','60.02','2','5.00%']],
+    ['.pdd-promotion',['花费','净交易额','净实际投产比','净成交笔数','实际投产比'],
+      ['100.00','657.00','6.57','8','7.41']],
+  ]) {
+    const cards=root.locator(section+' [data-metric]')
+    assert.deepEqual(await cards.evaluateAll(rows=>rows.map(row=>row.dataset.metric)),labels)
+    assert.deepEqual(await cards.locator('strong').allTextContents(),values)
+  }
+  assert.match(await root.innerText(),/商品推广/)
+  assert.match(await root.innerText(),/商品\s*TOP\s*5/)
+  const rows=root.locator('.pdd-goods tbody tr')
+  assert.equal(await rows.count(),5)
+  assert.deepEqual(await rows.locator('th').allTextContents(),goods.slice(0,5).map((item,i)=>(i+1)+item.goodsName))
+  assert.deepEqual(await rows.locator('td strong').allTextContents(),
+    goods.slice(0,5).flatMap(item=>[item.payOrdrAmt,String(item.payOrdrCnt)]))
+}
 
 // 只生成一个示例数字，验证主进程读取字体并把测试金额还原成 1,200.39。
 function sampleFont() {
@@ -42,7 +79,8 @@ export async function checkPddCollection(runtime,page,root) {
     assert.fail('拼多多模拟任务超时 '+job.state+' '+job.message)
   }
   assert.deepEqual((await state()).pddShops,['测试店'])
-  const intercepted=await runtime.evaluate(async({session},{dir,date,trade,api,rule,fontUrl,font})=>{
+  const intercepted=await runtime.evaluate(async({session},{dir,date,trade,api,rule,fontUrl,font,
+    goodsPage,goodsApi,goods,promotionPage,promotionApi,sumReport})=>{
     if (process.env.PUSHCENTER_TEST_OFFLINE!=='1' || !process.env.PUSHCENTER_HOME ||
         !dir.startsWith(process.env.PUSHCENTER_HOME+'\\')) throw new Error('需要隔离环境')
     const store=session.fromPath(dir)
@@ -70,23 +108,47 @@ export async function checkPddCollection(runtime,page,root) {
         avgSlfSucRfProcTime1mMr:0.125,
       }],
       [api.afterSaleList,[{statDate:date}]],
+      [goodsApi,{goodsDetailList:goods,totalNum:goods.length}],
     ])
+    const html=body=>new Response('<!doctype html><meta charset="utf-8"><title>离线经营数据</title>'+body,
+      {headers:{'Content-Type':'text/html;charset=utf-8'}})
     store.protocol.handle('https',async request=>{
       const url=new URL(request.url)
       const path=url.pathname+url.search
+      if (url.origin==='https://yingxiao.pinduoduo.com') {
+        if (path===promotionApi && request.method==='POST') {
+          globalThis.pddVisits.push([path,await request.json()])
+          return Response.json({result:{sumReport,dailyReportList:[{date}]}})
+        }
+        if (path!==promotionPage) return new Response(null,{status:404})
+        globalThis.pddVisits.push(path)
+        return html('<p>花费(元)</p><input placeholder="开始日期"><input placeholder="结束日期">'+
+          '<table><tr><td title="'+date+'">'+date+'</td></tr></table><script>'+
+          'localStorage.setItem("pms_userinfo",JSON.stringify({mall_id:"10001"}));'+
+          'const [start,end]=document.querySelectorAll("input");'+
+          'document.querySelector("td").onclick=function(){'+
+          'if(!start.value){start.value=this.title;return}end.value=this.title;'+
+          'fetch("'+promotionApi+'",{method:"POST",body:JSON.stringify({startDate:start.value,endDate:end.value,blockTypes:[1]})}).then(r=>r.json())'+
+          '}</script>')
+      }
       if (url.origin!=='https://mms.pinduoduo.com') return new Response(null,{status:404})
       if (request.method==='POST' && responses.has(path)) {
-        globalThis.pddVisits.push([path,await request.json(),request.headers.get('webspiderrule')])
+        const body=await request.json()
+        if (path===goodsApi && body.initial) return Response.json({})
+        globalThis.pddVisits.push([path,body,request.headers.get('webspiderrule')])
         return Response.json(responses.get(path))
       }
-      if (path!=='/home/' && path!==trade) return new Response(null,{status:404})
+      if (!['/home/',trade,goodsPage].includes(path)) return new Response(null,{status:404})
       globalThis.pddVisits.push(path)
       if (path===trade) await globalThis.pddTrade.promise
-      const body='<!doctype html><meta charset="utf-8"><title>离线经营数据</title><header>测试店</header>'+
-        '<script>localStorage.setItem("new_userinfo",JSON.stringify({mall:{mall_name:"测试店"}}));'+
+      const body='<header>测试店</header>'+
+        '<script>localStorage.setItem("new_userinfo",JSON.stringify({mall_id:"10001",mall:{mall_name:"测试店"}}));'+
         'window.__mms={fetch:{post:async(path,body,init)=>'+
         '(await fetch(path,{...init,method:"POST",body:JSON.stringify(body)})).json()}}</script>'
-      return new Response(body,{headers:{'Content-Type':'text/html;charset=utf-8'}})
+      if (path!==goodsPage) return html(body)
+      return html(body+'<style>@font-face{font-family:spider-font;src:url("'+fontUrl+'")}</style>'+
+        '<script>window.__mms.fetch.post("'+goodsApi+'",{initial:true},'+
+        '{headers:{"Anti-Content":"offline","webspiderrule":"'+rule+'"}})</script>')
     })
     const address=session.fromPartition('pushcenter-pdd',{cache:false})
     address.resolveHost=store.resolveHost
@@ -108,7 +170,7 @@ export async function checkPddCollection(runtime,page,root) {
       throw new Error('离线测试禁止外部请求')
     }
     return true
-  },{dir,date,trade,api:pddApi,rule,fontUrl,font:sampleFont()})
+  },{dir,date,trade,api:pddApi,rule,fontUrl,font:sampleFont(),goodsPage,goodsApi,goods,promotionPage,promotionApi,sumReport})
   assert.equal(intercepted,true)
   const link=page.getByRole('navigation',{name:'主导航'}).getByRole('link',{name:'拼多多',exact:true})
   const workspace=page.locator('.pdd-workspace')
@@ -140,7 +202,13 @@ export async function checkPddCollection(runtime,page,root) {
   const query={queryType:0,queryDate:date}
   assert.deepEqual(visits,['/home/',trade,[pddApi.font,{scene:'cp_b_data_center'}],fontUrl,
     [pddApi.tradeInfo,query,rule],[pddApi.tradeList,query,rule],
-    [pddApi.afterSaleInfo,{queryDate:date},null],[pddApi.afterSaleList,{startDate:date,endDate:date},null]])
+    [pddApi.afterSaleInfo,{queryDate:date},null],[pddApi.afterSaleList,{startDate:date,endDate:date},null],
+    goodsPage,fontUrl,[goodsApi,{startDate:date,endDate:date,queryType:0,sortCol:8,sortType:1,pageSize:50,
+      pageNum:1,actVs:1,crawlerInfo:'offline'},rule],promotionPage,[promotionApi,{startDate:date,endDate:date,blockTypes:[1]}]])
+  const archive=await page.evaluate(()=>window.desktopRuntime.modules.pdd.list())
+  const saved=archive.batches.find(batch=>batch.start===date && batch.end===date).shops[0]
+  assert.deepEqual(saved.goods,buildPddGoods(goods.length,goods))
+  assert.deepEqual(saved.promotion.metrics,buildPddPromotionMetrics(sumReport))
   const {tabs}=await state()
   assert.ok(tabs.some(t=>t.id===manual && t.source==='manual' && t.url.endsWith('/home/')))
   assert.ok(!tabs.some(t=>t.source==='pdd'))
@@ -150,15 +218,18 @@ export async function checkPddCollection(runtime,page,root) {
   assert.equal(await summary.locator('[data-group="trade"] tbody tr').count(),10)
   assert.equal(await summary.locator('[data-group="afterSale"] tbody tr').count(),12)
   assert.equal(await summary.locator('[data-group="afterSale"] tr').filter({hasText:'成功退款率'}).locator('td').innerText(),'2.39%')
+  await checkDaily(summary)
   await button('预览日报').click()
   const article=page.frameLocator('iframe[title="推送预览"]').locator('#pdd-page')
   await article.waitFor()
-  assert.deepEqual(await article.locator('[data-metric]').evaluateAll(rows=>rows.map(row=>row.dataset.metric)),
-    ['成交金额','成交订单数','客单价','退款金额','退款单数','退款率'])
-  assert.deepEqual(await article.locator('[data-metric] strong').allTextContents(),
-    ['1,200.39','12','120.04','60.02','2','5.00%'])
+  await checkDaily(article)
   assert.match(await article.innerText(),/↑ 5\.12%/)
   assert.doesNotMatch(await article.innerText(),/成功退款率|2\.39%|成交买家数/)
+  await page.getByRole('button',{name:'导出图片',exact:true}).click()
+  await page.getByText(/已导出 拼多多-日报\.png/).waitFor()
+  const png=await readFile(join(root,'..','拼多多-日报.png'))
+  assert.equal(png.readUInt32BE(16),1320)
+  assert.ok(png.readUInt32BE(20)>2000)
 }
 
 // 三份归档结束于同一天，确保切换周期时按完整区间取数。
@@ -170,8 +241,13 @@ export async function checkPddReports(page,home) {
   for (const period of home?['month']:['day','week','month']) {
     const name=titles[period]
     const range=periodRange(date,period)
-    const amount={day:'1,032.25',week:'6,204.00',month:'27,105.55'}[period]
-    const shop={shop:'测试店',trade:[{label:'支付金额',value:amount,change:'+5.12%'},{label:'支付人数',value:'123'}],
+    const amount={day:'1,200.39',week:'6,204.00',month:'27,105.55'}[period]
+    const shop=period==='day'?{
+      shop:'测试店',trade:[{label:'成交金额',value:amount,change:'+5.12%'},{label:'成交订单数',value:'12'},
+        {label:'客单价',value:'120.04'},{label:'退款金额',value:'60.02'},{label:'退款单数',value:'2'}],
+      afterSale:[{label:'成功退款率',value:'2.39%'}],
+      goods:buildPddGoods(goods.length,goods.toReversed()),promotion:{metrics:buildPddPromotionMetrics(sumReport)},
+    }:{shop:'测试店',trade:[{label:'支付金额',value:amount,change:'+5.12%'},{label:'支付人数',value:'123'}],
       afterSale:[{label:'退款率',value:'3.40%'},{label:'退款笔数',value:'0'}]}
     const batch={...range,source:'pdd-overview-v1',collectedAt:'2026-06-01T02:00:00Z',shops:[shop]}
     const link=page.getByRole('navigation',{name:'主导航'}).getByRole('link',{name:'拼多多',exact:true})
@@ -195,6 +271,7 @@ export async function checkPddReports(page,home) {
     }
     await checkTables(summary)
     if (period==='day') {
+      await checkDaily(summary)
       await page.setViewportSize({width:320,height:700})
       await page.emulateMedia({colorScheme:'dark'})
       assert.ok(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth))
@@ -207,7 +284,8 @@ export async function checkPddReports(page,home) {
     await article.waitFor()
     assert.equal(await page.locator('#message-template').inputValue(),'pdd/pdd-'+period)
     assert.equal(await preview.locator('h1').innerText(),'拼多多'+name)
-    await checkTables(article)
+    if (period==='day') await checkDaily(article)
+    else await checkTables(article)
     if (home) {
       await button('导出图片').click()
       await page.getByText(/已导出 拼多多-月报\.png/).waitFor()
@@ -217,11 +295,17 @@ export async function checkPddReports(page,home) {
     } else {
       await button('复制文本').click()
       const text=await page.evaluate(()=>window.copied)
-      assert.ok(text.includes('支付金额 '+amount) && text.includes('退款率 3.40%'))
+      if (period==='day') {
+        assert.ok(text.includes('成交金额 '+amount) && text.includes('退款率 5.00%'))
+        assert.match(text,/商品推广[\s\S]*净实际投产比[\s\S]*6\.57/)
+        assert.match(text,/商品\s*TOP\s*5[\s\S]*云杉休闲鞋[\s\S]*白桦凉鞋/)
+        assert.doesNotMatch(text,/第六名样品|成功退款率/)
+      } else assert.ok(text.includes('支付金额 '+amount) && text.includes('退款率 3.40%'))
       const [file]=await Promise.all([page.waitForEvent('download'),button('导出 HTML').click()])
       assert.equal(file.suggestedFilename(),'拼多多'+name+'_'+range.start+'.html')
       const html=await readFile(await file.path(),'utf8')
       assert.equal(html,await page.locator('iframe[title="推送预览"]').getAttribute('srcdoc'))
+      if (period==='day') assert.doesNotMatch(html,/第六名样品|成功退款率/)
       assert.doesNotMatch(html+text,/罗盘|千川|NaN|undefined|\u00b7/)
     }
   }

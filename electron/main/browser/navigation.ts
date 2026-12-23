@@ -50,7 +50,8 @@ export function isLocalBridge(href:string) {
 
 export const pddHome='https://mms.pinduoduo.com/home/'
 export function merchantPage(url:URL) {
-  return url.origin==='https://mms.pinduoduo.com' || url.origin==='https://passport.pinduoduo.com'
+  return url.origin==='https://mms.pinduoduo.com' || url.origin==='https://passport.pinduoduo.com' ||
+    url.origin==='https://yingxiao.pinduoduo.com'
 }
 
 // 代理的虚拟地址仅在隔离的拼多多会话、指定域名及 HTTPS 校验均成立时可用。

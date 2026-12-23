@@ -1,9 +1,10 @@
-import { useRef, useState } from 'react'
+import { useMemo, useRef, useState } from 'react'
 import type { WorkspaceProps } from '../../center/catalog.ts'
 import { addDays, clean, intervalLabel, periodRange, periods, titles, todayShanghai, validDay } from '../../center/common.ts'
 import { Icon } from '../../center/Icon.tsx'
 import { timeStamp } from '../host-performance/display.ts'
 import { usePddReport } from './session.tsx'
+import { shopReports } from './daily.ts'
 import { PddTables } from './PddMessage.tsx'
 import './pdd.css'
 import './workspace.css'
@@ -17,6 +18,7 @@ export function PddWorkspace({date,setDate,preview,selectedTemplate,selectTempla
   const [opening,setOpening]=useState(false)
   const [openError,setOpenError]=useState('')
   const {data,range,batch,previous:previousBatch,selected,failed,report}=usePddReport(date,period)
+  const reports=useMemo(()=>batch?shopReports(batch,previousBatch):[],[batch,previousBatch])
   const {desktop,job,busy,loading,error}=data
   const today=todayShanghai()
   const latest=addDays(periodRange(today,period).start,-1)
@@ -111,13 +113,13 @@ export function PddWorkspace({date,setDate,preview,selectedTemplate,selectTempla
       {failed && batch && ' 当前展示上次归档，请重新采集或导入后预览。'}
       {desktop && error && <button className="plain" onClick={data.refresh}>重新读取</button>}
     </div>}
-    {batch ? <div className="pdd-summary"><PddTables batch={batch} previous={previousBatch} workspace/></div> :
+    {batch ? <div className="pdd-summary"><PddTables batch={batch} reports={reports} workspace/></div> :
       <section className="pdd-empty" role="status">
         <Icon name={isError?'info':loading || busy?'clock':'chart'}/>
         <h2>{loading?'正在读取归档':busy?(browserJob?'商家后台已打开':'正在采集经营数据'):
           !range?'请选择已结束的日期':isError?'暂时无法显示数据':'当前周期暂无数据'}</h2>
         <p>{loading?null:!range?'按北京时间统计，可选择昨天或更早的日期。':
-          busy?(browserJob?'登录后关闭商家窗口，返回这里采集数据。':'交易与售后数据核对完成后会自动显示。'):
+          busy?(browserJob?'登录后关闭商家窗口，返回这里采集数据。':'经营数据核对完成后会自动显示。'):
           !desktop?'请导入包含交易和售后指标的拼多多 JSON 归档。':
           '已登录店铺可直接采集数据。首次使用请先打开商家后台登录。'}</p>
         {!busy && !loading && range && period!=='day' && <small>交易按{period==='week'?'周':'月'}统计，售后取 {range.end} 的期末快照。</small>}

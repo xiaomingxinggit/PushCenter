@@ -4,25 +4,25 @@
   min-width:0; overflow-wrap:anywhere; font-variant-numeric:tabular-nums;
 }
 .pdd-shop-head,.pdd-group-heading {display:flex; align-items:center; justify-content:space-between; gap:8px 14px; flex-wrap:wrap}
-.pdd-shop h2,.pdd-group h3 {display:flex; align-items:center; gap:8px; margin:0; line-height:1.45; font-weight:650; break-after:avoid}
+.pdd-shop h2,.pdd-group-heading h3 {display:flex; align-items:center; gap:8px; margin:0; line-height:1.45; font-weight:650; break-after:avoid}
 .pdd-shop h2 {font-size:18px}
-.pdd-group h3 {font-size:16px; color:var(--pdd-accent)}
+.pdd-group-heading h3 {font-size:16px; color:var(--pdd-accent)}
 .pdd-group-heading {margin-bottom:12px}
 .pdd-group-heading>span {font-size:12px; color:var(--pdd-sub); white-space:pre-wrap}
 .pdd-shop [data-direction=up] {color:var(--pdd-up)}
 .pdd-shop [data-direction=down] {color:var(--pdd-down)}
-.pdd-daily {container-type:inline-size; break-inside:avoid}
-.pdd-daily dl {
+.pdd-daily,.pdd-promotion,.pdd-goods {container-type:inline-size; break-inside:avoid}
+.pdd-daily dl,.pdd-promotion dl {
   display:grid; grid-template-columns:1.2fr 1fr 1fr; margin:0; border-radius:12px;
   overflow:hidden; background:var(--pdd-tint);
 }
-.pdd-daily [data-metric] {padding:16px 8px 16px clamp(12px,3cqi,22px); min-width:0}
+.pdd-shop [data-metric] {padding:16px 8px 16px clamp(12px,3cqi,22px); min-width:0}
 .pdd-daily [data-metric]:nth-child(-n+3) {background:var(--tint,var(--brand-soft))}
-.pdd-daily dt {font-size:14px; color:var(--pdd-sub); font-weight:500}
-.pdd-daily dd {display:flex; flex-direction:column; align-items:flex-start; gap:6px; margin:4px 0 0}
-.pdd-daily strong {max-width:100%; font-size:clamp(21px,4.3cqi,27px); letter-spacing:-.025em; line-height:1.25; font-weight:670}
+.pdd-shop [data-metric] dt {font-size:14px; color:var(--pdd-sub); font-weight:500}
+.pdd-shop [data-metric] dd {display:flex; flex-direction:column; align-items:flex-start; gap:6px; margin:4px 0 0}
+:is(.pdd-daily,.pdd-promotion) strong {max-width:100%; font-size:clamp(21px,4.3cqi,27px); letter-spacing:-.025em; line-height:1.25; font-weight:670}
 .pdd-daily [data-metric]:first-child strong {color:var(--pdd-accent)}
-.pdd-daily dd span {
+.pdd-shop [data-metric] dd span {
   max-width:100%; font-size:13px; line-height:1.45; font-weight:600; border-radius:6px;
   padding:2px 7px; background:color-mix(in srgb,currentColor 8%,transparent);
 }
@@ -32,14 +32,67 @@
 }
 @container (min-width:970px) {
   .pdd-daily dl {grid-template-columns:1.3fr 1fr 1fr 1.1fr 1fr 1.1fr}
-  .pdd-daily strong {font-size:clamp(22px,2.25cqi,28px)}
+  .pdd-daily dd strong {font-size:clamp(22px,2.25cqi,28px)}
 }
 @container (max-width:500px) {
   .pdd-daily dl {grid-template-columns:1.08fr 1fr; grid-template-rows:repeat(3,auto); grid-auto-flow:column}
   .pdd-daily [data-metric] {padding:12px 8px 12px 3.5cqi}
-  .pdd-daily dt {font-size:13px}
-  .pdd-daily strong {font-size:clamp(16px,5.3cqi,22px)}
-  .pdd-daily dd span {font-size:12px; padding-inline:5px}
+  .pdd-shop [data-metric] dt {font-size:13px}
+  .pdd-daily dd strong {font-size:clamp(16px,5.3cqi,22px)}
+  .pdd-shop [data-metric] dd span {font-size:12px; padding-inline:5px}
+}
+.pdd-promotion dl {grid-template-columns:1.15fr 1.25fr 1fr .9fr .9fr}
+.pdd-promotion [data-metric] {padding:13px 4px 13px clamp(10px,2cqi,22px)}
+.pdd-promotion [data-metric] dt {font-size:clamp(12px,2.1cqi,14px)}
+.pdd-promotion dd strong {font-size:clamp(17px,3.2cqi,25px)}
+.pdd-promotion [data-metric] dd span {font-size:12px; padding-inline:5px}
+.pdd-goods table {width:100%; table-layout:fixed; border-collapse:separate; border-spacing:0}
+.pdd-goods .pdd-amount {width:24%}
+.pdd-goods .pdd-orders {width:21%}
+.pdd-goods thead tr th {
+  padding:8px 10px; background:var(--pdd-tint); color:var(--pdd-sub); text-align:right;
+  font-size:13px; font-weight:550; line-height:1.4; white-space:normal;
+}
+.pdd-goods thead tr th:first-child {text-align:left; border-radius:7px 0 0 7px}
+.pdd-goods thead tr th:last-child {border-radius:0 7px 7px 0}
+.pdd-goods tbody tr>* {padding:11px 10px; border-bottom:1px solid var(--line); white-space:normal}
+.pdd-goods tbody tr:last-child>* {border-bottom:0}
+.pdd-goods tbody tr th {text-align:left; font-size:14px; font-weight:500}
+.pdd-goods tbody th div {display:flex; gap:10px; align-items:flex-start; line-height:1.5}
+.pdd-goods .pdd-rank {
+  flex:none; width:22px; text-align:center; border-radius:6px; color:var(--pdd-sub);
+  background:var(--pdd-tint); font-size:13px; font-weight:650; line-height:22px;
+}
+.pdd-goods tbody tr:first-child .pdd-rank {background:var(--primary,var(--brand-blue)); color:white}
+.pdd-goods tbody tr td {text-align:right; font-size:15px; color:var(--ink); line-height:1.4}
+.pdd-goods tbody tr td:nth-child(2) {color:var(--pdd-accent)}
+.pdd-goods td span {display:block; font-size:12px; color:var(--pdd-sub); font-weight:550; margin-top:2px}
+.pdd-goods p {font-size:13px; color:var(--pdd-sub)}
+#pdd-page :is(.pdd-promotion,.pdd-goods) {margin-top:20px}
+@container (max-width:570px) {
+  .pdd-promotion dl {grid-template-columns:repeat(6,minmax(0,1fr))}
+  .pdd-promotion [data-metric] {grid-column:span 2; padding:10px 3px 10px 3cqi}
+  .pdd-promotion [data-metric]:nth-child(-n+2) {grid-column:span 3; border-bottom:1px solid var(--line)}
+  .pdd-promotion dd strong {font-size:clamp(16px,5cqi,21px)}
+  .pdd-goods .pdd-amount {width:29%}
+  .pdd-goods .pdd-orders {width:23%}
+  .pdd-goods thead tr th,.pdd-goods tbody tr>* {padding:9px 5px}
+  .pdd-goods tbody tr th {font-size:13px}
+  .pdd-goods tbody th div {gap:5px}
+  .pdd-goods tbody tr td {font-size:14px}
+}
+/* 四店手机长图须控制在导出高度内，完整名称保留在工作区、悬停提示和复制文本中。 */
+@media screen and (max-width:570px) {
+  #pdd-page:has(> .pdd-shop:nth-child(4)) {
+    & :is(.pdd-promotion,.pdd-goods) {margin-top:14px}
+    & [data-metric] {padding-block:8px}
+    & [data-metric] dd {gap:3px}
+    & .pdd-goods .pdd-amount {width:27%}
+    & .pdd-goods .pdd-orders {width:20%}
+    & .pdd-goods tbody tr>* {padding-block:7px}
+    & .pdd-goods tbody th div {line-height:1.35}
+    & .pdd-goods th [title] {display:-webkit-box; -webkit-box-orient:vertical; -webkit-line-clamp:5; overflow:hidden}
+  }
 }
 .pdd-groups {display:grid; grid-template-columns:minmax(0,1fr); gap:22px; align-items:start}
 .pdd-group {min-width:0; container-type:inline-size}

@@ -32,7 +32,7 @@
 .pdd-summary .pdd-shop-head h2 svg {color:var(--accent); width:21px; height:21px}
 .pdd-shop-head select {font-size:13px; max-width:100%; min-height:32px}
 .pdd-summary .pdd-shop {background:var(--panel); border:1px solid var(--line); border-radius:16px}
-.pdd-summary .pdd-daily {padding:18px 22px 14px; border-bottom:1px solid var(--line)}
+.pdd-summary :is(.pdd-daily,.pdd-promotion,.pdd-goods) {padding:18px 22px 14px; border-bottom:1px solid var(--line)}
 .pdd-summary .pdd-groups {gap:0; align-items:stretch}
 .pdd-summary .pdd-group {padding:18px 22px 12px}
 .pdd-summary .pdd-group+.pdd-group {border-top:1px solid var(--line)}
@@ -51,7 +51,7 @@
 .pdd-key-metrics strong {font-size:clamp(20px,4.6cqi,26px); font-weight:670; line-height:1.25; letter-spacing:-.03em}
 .pdd-key-metrics dd span {font-size:13px; font-weight:550}
 .pdd-key-metrics>div:first-child strong {color:var(--accent)}
-.pdd-summary .pdd-groups tbody tr:hover {background:var(--raised)}
+.pdd-summary tbody tr:hover {background:var(--raised)}
 .pdd-summary [data-section=trade] tbody tr>* {padding-block:11px}
 .pdd-empty {
   display:grid; justify-items:center; text-align:center; border-radius:16px;
@@ -84,7 +84,7 @@
   .pdd-interval {grid-column:1/-1; font-size:12px}
   .pdd-summary .pdd-shop-head {padding:13px 14px}
   .pdd-summary .pdd-shop h2 {font-size:16px}
-  .pdd-summary .pdd-daily {padding:12px}
+  .pdd-summary :is(.pdd-daily,.pdd-promotion,.pdd-goods) {padding:12px}
   .pdd-summary .pdd-group {padding:14px 12px 10px}
   .pdd-summary .pdd-group-heading {gap:4px 8px}
   .pdd-summary .pdd-group-heading>span {font-size:12px}

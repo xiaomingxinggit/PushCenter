@@ -28,6 +28,8 @@ const icons = {
   chart: 'M4 4v16h16M8 15l4-5 3 2 5-7',
   info: 'M21 12a9 9 0 1 1-18 0 9 9 0 1 1 18 0M12 11v5m0-9v.5',
   shop: 'M4 10v10h16V10M5 4h14l2 6q-3 4-6 0-3 4-6 0-3 4-6 0zM10 20v-5h4v5',
+  music: 'M14 15.5a4.5 4.5 0 1 1-4.5-4.5M14 15.5V3q1 5 6 5',
+  bag: 'M5 7h14l1.5 13h-17L5 7zm4 1V6a3 3 0 0 1 6 0v2m-6 5q3 4 6 0',
   search: 'M17 10a7 7 0 1 1-14 0 7 7 0 1 1 14 0m-2 5 6 6',
 }
 export function Icon({ name }: { name: keyof typeof icons }) {
