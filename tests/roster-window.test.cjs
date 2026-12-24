@@ -4,7 +4,7 @@ const {mkdtempSync, rmSync} = require('node:fs')
 const {tmpdir} = require('node:os')
 const {join} = require('node:path')
 
-test('排班另存为先关排班标签，再关同一个钉钉文档窗口，保留主窗口和未保存提示',
+test('排班另存为只识别唯一可用的保存按钮，成功后依次关闭排班标签和文档窗口，保留主窗口和未保存提示',
   {skip:process.platform!=='win32'}, t=>{
     const dir=mkdtempSync(join(tmpdir(),'pc-roster-window-'))
     t.after(()=>rmSync(dir,{recursive:true,force:true,maxRetries:3}))
@@ -100,5 +100,5 @@ test('排班另存为先关排班标签，再关同一个钉钉文档窗口，�
     execFileSync('powershell.exe',['-NoProfile','-NonInteractive','-Command',script],
       {cwd:dir,stdio:'inherit',windowsHide:true})
     execFileSync(require('electron'),[join(__dirname,'roster-window.electron.cjs'),dir],
-      {stdio:'inherit',windowsHide:true,timeout:20000})
+      {stdio:'inherit',windowsHide:true,timeout:25000})
   })

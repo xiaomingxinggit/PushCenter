@@ -1,4 +1,4 @@
-// 离线复现钉钉文档的标签栏。只读取本测试进程的窗口，不触发关闭动作。
+// 离线复现钉钉文档标签栏和另存为控件。只读取本测试进程的窗口，不执行保存或关闭动作。
 const {app,BrowserWindow}=require('electron')
 const {execFile}=require('node:child_process')
 const {promisify}=require('node:util')
@@ -16,21 +16,59 @@ app.whenReady().then(async()=>{
   win.showInactive()
   const handle=Number(win.getNativeWindowHandle().readBigInt64LE())
   // 不预先开启 Chromium 辅助功能，标签树可能在首次查询后才出现。
-  const probe=`
+  const probe=code=>promisify(execFile)('powershell.exe',['-NoProfile','-NonInteractive','-Command',`
     $ErrorActionPreference='Stop'
+    [Console]::OutputEncoding=[Text.Encoding]::UTF8
     $type=[Reflection.Assembly]::LoadFrom((Join-Path $pwd 'ReadRoster.exe')).GetType('ReadRoster')
     $flags=[Reflection.BindingFlags]'Static,NonPublic'
     $h=[IntPtr]${handle}
     $owner=$type.GetMethod('Pid',$flags).Invoke($null,@($h))
     if ($owner -ne ${process.pid}) {throw '测试窗口已切换'}
+    ${code}
+  `],{cwd:dir,windowsHide:true,timeout:10000})
+  await probe(`
     $id=[Tuple[IntPtr,int,string,string]]::new($h,$owner,'dingtalkdoc','钉钉 - 文档')
     $tabs=$type.GetMethod('DocumentTabs',$flags).Invoke($null,@($id))
     if (!$tabs -or $tabs.Item1.Count -ne 3 -or $tabs.Item2 -ne 2 -or !$tabs.Item3) {
       throw '未识别到第三个同名标签的关闭按钮'
     }
-  `
-  await promisify(execFile)('powershell.exe',['-NoProfile','-NonInteractive','-Command',probe],
-    {cwd:dir,windowsHide:true,timeout:10000})
+  `)
+  // Windows 文件列表中的分组和列表项可能与保存按钮共用 AutomationId。
+  const save='<button id="1">保存(S)</button>'
+  const dialogs={
+    grouped:'<div role="group" id="1" aria-label="本周早些时候"></div><div role="listitem" id="1">文件.xlsx</div>'+save,
+    plain:'<button id="1">保存</button>',
+    wrong:'<button id="1">取消</button><button id="2">保存</button>',
+    fake:'<div role="group" id="1" aria-label="保存"></div><button id="1">不保存</button>',
+    duplicate:save+save,
+    disabled:'<button disabled id="1">保存</button>',
+  }
+  const cases=Object.entries(dialogs).map(([name,content])=>'<div role="group" aria-label="'+name+'">'+content+'</div>')
+  await win.loadURL('data:text/html;charset=utf-8,'+encodeURIComponent(cases.join('')))
+  await probe(`
+    Add-Type -AssemblyName UIAutomationClient,UIAutomationTypes
+    $root=[System.Windows.Automation.AutomationElement]::FromHandle($h)
+    $find=$type.GetMethod('RosterSaveButton',$flags)
+    foreach ($name in @('grouped','plain','wrong','fake','duplicate','disabled')) {
+      $byName=[System.Windows.Automation.PropertyCondition]::new([System.Windows.Automation.AutomationElement]::NameProperty,$name)
+      for ($attempt=0; $attempt -lt 5; $attempt++) {
+        $dialog=$root.FindFirst([System.Windows.Automation.TreeScope]::Descendants,$byName)
+        if ($dialog) { break }
+        Start-Sleep -Milliseconds 100
+      }
+      if (!$dialog) { throw "缺少测试窗口 $name" }
+      if ($name -eq 'grouped') {
+        $byId=[System.Windows.Automation.PropertyCondition]::new([System.Windows.Automation.AutomationElement]::AutomationIdProperty,'1')
+        $items=$dialog.FindAll([System.Windows.Automation.TreeScope]::Descendants,$byId)
+        if ($items.Count -ne 3 -or $items[0].Current.Name -ne '本周早些时候') { throw '未复现文件列表编号冲突' }
+      }
+      $button=$find.Invoke($null,@($dialog))
+      if ($name -in @('grouped','plain')) {
+        if (!$button -or $button.Current.ControlType -ne [System.Windows.Automation.ControlType]::Button -or
+            $button.Current.Name -notin @('保存(S)','保存')) { throw "没有定位到正确的保存按钮 $name" }
+      } elseif ($button) { throw "不应接受无效或重复的保存控件 $name" }
+    }
+  `)
   win.destroy()
   app.quit()
 }).catch(error=>{console.error(error);app.exit(1)})

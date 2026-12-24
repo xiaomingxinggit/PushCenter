@@ -301,11 +301,22 @@ static partial class ReadRoster {
         throw new Exception("预览里没有识别到下载图标，请确认可下载并放大钉钉文档窗口。");
     }
 
+    static AutomationElement RosterSaveButton(AutomationElement dialog) {
+        // 文件分组和列表项也会使用编号 1，必须在按钮中定位唯一的保存操作。
+        var buttons = dialog.FindAll(TreeScope.Descendants, new AndCondition(
+            new PropertyCondition(AutomationElement.ControlTypeProperty, ControlType.Button),
+            new PropertyCondition(AutomationElement.AutomationIdProperty, "1")));
+        if (buttons.Count != 1) return null;
+        var button = buttons[0];
+        if (!button.Current.IsEnabled || !Regex.IsMatch(button.Current.Name, @"^保存(?:\s*(?:\(&?[Ss]\)|（&?[Ss]）))?$")) return null;
+        return button;
+    }
+
     static void SaveAs(IntPtr w, string target) {
         if (ProcessName(w) != "dingtalkdoc" || Caption(w) != "另存为") throw new Exception("未找到钉钉的另存为对话框。");
         var dialog = AutomationElement.FromHandle(w);
         var inputs = dialog.FindAll(TreeScope.Descendants, new PropertyCondition(AutomationElement.ControlTypeProperty, ControlType.Edit));
-        var save = dialog.FindFirst(TreeScope.Descendants, new PropertyCondition(AutomationElement.AutomationIdProperty, "1"));
+        var save = RosterSaveButton(dialog);
         ValuePattern field = null;
         foreach (AutomationElement input in inputs) {
             object pattern;
@@ -315,7 +326,7 @@ static partial class ReadRoster {
             if (input.Current.AutomationId == "1001" && Regex.IsMatch(name, "^" + Title + @"(?:\s*[（(]\d+[）)])?(?:\.xlsx)?$", RegexOptions.IgnoreCase))
                 field = value;
         }
-        if (field == null || save == null || !save.Current.Name.Contains("保存"))
+        if (field == null || save == null)
             throw new Exception("下载文件名与目标不符或无法确认保存按钮，已停止。");
         if (File.Exists(target)) throw new Exception("临时文件已存在，请重新同步。");
         Check(w);
