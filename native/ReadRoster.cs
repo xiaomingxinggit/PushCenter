@@ -202,16 +202,6 @@ static partial class ReadRoster {
         }
     }
 
-    static IntPtr OpenSearchPanel() {
-        Key(main, 0x11, 0x10, 0x46); // Ctrl+Shift+F
-        if (!WaitForState(() => GetForegroundWindow() != main && GetForegroundWindow() != IntPtr.Zero, 2000, 75))
-            throw new Exception("未出现钉钉搜索浮层，已停止。");
-        IntPtr panel = GetForegroundWindow();
-        if (panel == main || Pid(panel) != mainPid) throw new Exception("未识别到钉钉搜索浮层，已停止。");
-        Check(panel);
-        return panel;
-    }
-
     static void OcrSearch(IntPtr panel, string term) {
         if (engine == null) engine = OcrEngine.TryCreateFromLanguage(new Language("zh-CN"));
         if (engine == null) throw new Exception("请先安装 Windows 简体中文 OCR 语言包。");
@@ -277,7 +267,7 @@ static partial class ReadRoster {
     }
 
     // 通过箭头、底部托盘和留白核验下载图标。相邻的分享、编辑、菜单都不满足这些条件。
-    static Point DownloadPoint(IntPtr w) {
+    static Point? DownloadPoint(IntPtr w) {
         Check(w);
         Rect bounds; GetWindowRect(w, out bounds);
         int left = bounds.Right - 220;
@@ -298,7 +288,7 @@ static partial class ReadRoster {
                 }
             }
         }
-        throw new Exception("预览里没有识别到下载图标，请确认可下载并放大钉钉文档窗口。");
+        return null;
     }
 
     static AutomationElement RosterSaveButton(AutomationElement dialog) {
@@ -351,7 +341,7 @@ static partial class ReadRoster {
         for (int attempt = 0; attempt < 5; attempt++) {
             if (attempt != 0) Thread.Sleep(100);
             var tabs = ReadDocumentTabs(preview);
-            if (tabs != null) return tabs;
+            if (tabs != null && (tabs.Item3 != null || attempt == 4)) return tabs;
         }
         return null;
     }
@@ -390,6 +380,44 @@ static partial class ReadRoster {
         } catch (Exception) { return null; }
     }
 
+    // 标签区以外还可能保留旧页面的辅助功能节点。只接受实际命中点的标题文本，并与它所属的文档核对。
+    static string DocumentHeading(AutomationElement text, double x, double y) {
+        if (text == null || text.Current.ControlType != ControlType.Text || text.Current.IsOffscreen ||
+            !text.Current.BoundingRectangle.Contains(x, y)) return null;
+        string name = text.Current.Name;
+        var node = text;
+        for (int i = 0; i < 8; i++) {
+            node = TreeWalker.ControlViewWalker.GetParent(node);
+            if (node == null) break;
+            if (node.Current.ControlType != ControlType.Document) continue;
+            return !node.Current.IsOffscreen && node.Current.BoundingRectangle.Contains(x, y) &&
+                name == Title + ".xlsx" && node.Current.Name == name ? name : "";
+        }
+        return null;
+    }
+
+    static string[] RosterHeaders(IntPtr w, bool tabbed) {
+        Rect bounds;
+        if (tabbed && GetWindowRect(w, out bounds)) {
+            // 最大化的文档标题行与下载按钮同高。OCR 有时会把右侧图标识别为文件名的最后一个字符。
+            double k = GetDpiForWindow(w) / 96.0;
+            var point = new Point(bounds.Left + (int)(120 * k), bounds.Top + (int)(93 * k));
+            for (int i = 0; i < 3; i++) {
+                if (i > 0) Thread.Sleep(80);
+                Check(w);
+                if (RootAt(point) != w) return new string[0];
+                try {
+                    var text = AutomationElement.FromPoint(new System.Windows.Point(point.X, point.Y));
+                    string name = DocumentHeading(text, point.X, point.Y);
+                    if (name != null) return new[] { name };
+                } catch (ElementNotAvailableException) { }
+                catch (COMException) { }
+            }
+        }
+        // 旧预览或未提供标题控件时仍要求 OCR 唯一完整命中。
+        return Labels(w, 150).Where(l => l.Top > 40).Select(l => l.Text).ToArray();
+    }
+
     enum PreviewClose { WaitingForFile, Keep, Requested }
 
     // 保存按钮的 Invoke 会先于文件落盘返回。只在文件可读且已没有写入者时收起预览。
@@ -404,15 +432,23 @@ static partial class ReadRoster {
                 if (file.Length == 0) return PreviewClose.WaitingForFile;
             }
         } catch (IOException) { return PreviewClose.WaitingForFile; }
-        // 文档可能在同一窗口内切换。OCR 只接受完整文件名，识别后再核对前台窗口。
+        // 文档可能在同一窗口内切换，只接受完整文件名，识别后再核对前台窗口。
         if (headers().Count(text => Regex.IsMatch(text, "^" + Title + @"(?:[.。\u00b7]xlsx)?$", RegexOptions.IgnoreCase)) != 1
             || !preview.Equals(active())) return PreviewClose.Keep;
         if (before != null) {
-            var current = readTabs();
             int index = before.Item2;
-            if (current == null || current.Item3 == null || index < 0 || index >= before.Item1.Length ||
-                before.Item1[index] != Title + ".xlsx" || current.Item2 != index ||
-                !current.Item1.SequenceEqual(before.Item1) || !preview.Equals(active())) return PreviewClose.Keep;
+            if (index < 0 || index >= before.Item1.Length || before.Item1[index] != Title + ".xlsx") return PreviewClose.Keep;
+            TabStrip current = null;
+            // “另存为”刚消失时 Chromium 可能尚未恢复标签树，仅重读，已识别为其他标签则立即停止。
+            for (int i = 0; i < 5; i++) {
+                if (i > 0) Thread.Sleep(100);
+                if (!preview.Equals(active())) return PreviewClose.Keep;
+                current = readTabs();
+                if (current == null) continue;
+                if (current.Item2 != index || !current.Item1.SequenceEqual(before.Item1)) return PreviewClose.Keep;
+                if (current.Item3 != null) break;
+            }
+            if (current == null || current.Item3 == null || !preview.Equals(active())) return PreviewClose.Keep;
             var remaining = before.Item1.Where((name, i) => i != index).ToArray();
             current.Item3();
             // 等到本次标签确实消失。末页自动关闭、切换前台或出现保存提示时不再操作。
@@ -437,14 +473,21 @@ static partial class ReadRoster {
                 if (IsWindowVisible(dialog) || GetForegroundWindow() == dialog) continue;
                 var result = TryCloseRoster(preview, existing, target,
                     () => IsWindowEnabled(preview.Item1) && IsWindowVisible(preview.Item1) ? Identity(GetForegroundWindow()) : null,
-                    () => Labels(preview.Item1, 150).Where(l => l.Top > 40).Select(l => l.Text).ToArray(),
+                    () => RosterHeaders(preview.Item1, before != null),
                     w => {
                         Check(w);
                         if (!IsWindowEnabled(w) || !preview.Equals(Identity(w))) return;
                         UIntPtr response;
                         // WM_CLOSE 只发给已核验的文档窗口，不向前台发送全局快捷键。
                         SendMessageTimeout(w, 0x0010, IntPtr.Zero, IntPtr.Zero, 2, 1200, out response);
-                    }, before, () => DocumentTabs(preview));
+                    }, before, () => ReadDocumentTabs(preview));
+                if (result == PreviewClose.Requested) {
+                    // Electron 的 WM_CLOSE 异步完成。只观察，不重复关闭或操作保存提示。
+                    for (int poll = 0; poll < 15 && IsWindowVisible(preview.Item1); poll++) {
+                        if (!preview.Equals(Identity(GetForegroundWindow()))) break;
+                        Thread.Sleep(100);
+                    }
+                }
                 if (result != PreviewClose.WaitingForFile) return;
             }
         } catch (Exception) {
@@ -492,15 +535,15 @@ static partial class ReadRoster {
             var preview = Preview();
             var identity = Identity(preview);
             Console.WriteLine("OPENED");
-            DownloadPoint(preview);
-            Key(preview, 0x11, 0x52); // 仅限排班表预览的 Ctrl+R。
+            WithDownloadPoint(preview, _ => Key(preview, 0x11, 0x52)); // 仅限排班表预览的 Ctrl+R。
             Console.WriteLine("REFRESH");
             Thread.Sleep(1800);
             if (Preview(identity) != preview || !identity.Equals(Identity(preview)))
                 throw new Exception("文档窗口发生变化，已停止下载。");
             var before = DocumentTabs(identity);
-            var point = DownloadPoint(preview);
-            Click(preview, point);
+            WithDownloadPoint(preview, point => Click(preview, point, () => {
+                if (RootAt(point) != preview) throw new InvalidOperationException(Covered);
+            }));
             Console.WriteLine("DOWNLOAD");
             for (int i = 0; i < 40; i++) {
                 Thread.Sleep(250);

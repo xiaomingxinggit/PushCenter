@@ -31,7 +31,14 @@ test('排班另存为只识别唯一可用的保存按钮，成功后依次关�
         $script:tabState=$script:remaining
         if ($script:interrupted) { $script:actual=$script:interrupted }
       }
-      $tab=[Func[Tuple[[string[]],int,Action]]]{ $script:tabState }
+      $tab=[Func[Tuple[[string[]],int,Action]]]{
+        if ($script:refreshing -eq 2) { $script:refreshing=1; return $null }
+        if ($script:refreshing -eq 1) {
+          $script:refreshing=0
+          return [Tuple[[string[]],int,Action]]::new($script:before.Item1,$script:before.Item2,$null)
+        }
+        $script:tabState
+      }
       function Test-Close([string]$expected) {
         $script:steps=''
         $null=$finish.Invoke($null,@($identity,$old,$file,$read,$ocr,$close,$script:before,$tab))
@@ -48,6 +55,7 @@ test('排班另存为只识别唯一可用的保存按钮，成功后依次关�
       $identity=$script:actual=[Tuple[IntPtr,int,string,string]]::new($preview,123,'dingtalkdoc','钉钉 - 文档')
       $script:before=$script:tabState=[Tuple[[string[]],int,Action]]::new(@($roster,$roster,$roster),2,$script:action)
       $script:remaining=[Tuple[[string[]],int,Action]]::new(@($roster,$roster),1,$script:action)
+      $script:refreshing=2
       Test-Close '标签窗口'
       $script:tabState=[Tuple[[string[]],int,Action]]::new(@($roster,$roster,$roster),1,$script:action)
       Test-Close ''
@@ -100,5 +108,7 @@ test('排班另存为只识别唯一可用的保存按钮，成功后依次关�
     execFileSync('powershell.exe',['-NoProfile','-NonInteractive','-Command',script],
       {cwd:dir,stdio:'inherit',windowsHide:true})
     execFileSync(require('electron'),[join(__dirname,'roster-window.electron.cjs'),dir],
+      {stdio:'inherit',windowsHide:true,timeout:25000})
+    execFileSync(require('electron'),[join(__dirname,'roster-recovery.electron.cjs'),dir],
       {stdio:'inherit',windowsHide:true,timeout:25000})
   })

@@ -33,6 +33,26 @@ app.whenReady().then(async()=>{
       throw '未识别到第三个同名标签的关闭按钮'
     }
   `)
+  // 模拟预览区的文件名。OCR 会把相邻的小图标拼接到完整标题上，UIA 标题与所属文档必须都精确匹配。
+  const headers='<title>'+title+'</title><div><div><span>'+title+'</span><span>☆</span></div></div>'+
+    '<div><span>全新直播间排班表备份.xlsx</span></div>'
+  await win.loadURL('data:text/html;charset=utf-8,'+encodeURIComponent(headers))
+  await probe(`
+    Add-Type -AssemblyName UIAutomationClient,UIAutomationTypes
+    $root=[System.Windows.Automation.AutomationElement]::FromHandle($h)
+    $heading=$type.GetMethod('DocumentHeading',$flags)
+    if (!$heading) { throw '缺少预览标题复核' }
+    foreach ($name in @('${title}','全新直播间排班表备份.xlsx')) {
+      $byName=[System.Windows.Automation.PropertyCondition]::new([System.Windows.Automation.AutomationElement]::NameProperty,$name)
+      $byText=[System.Windows.Automation.PropertyCondition]::new([System.Windows.Automation.AutomationElement]::ControlTypeProperty,[System.Windows.Automation.ControlType]::Text)
+      $el=$root.FindFirst([System.Windows.Automation.TreeScope]::Descendants,[System.Windows.Automation.AndCondition]::new($byName,$byText))
+      if (!$el) { throw '未复现文档标题文本控件' }
+      $b=$el.Current.BoundingRectangle
+      $found=$heading.Invoke($null,@($el,[double]($b.X+1),[double]($b.Y+1)))
+      if (($name -eq '${title}') -ne ($found -eq '${title}')) { throw '标题错误或未核对所属文档' }
+      if ($heading.Invoke($null,@($el,[double]($b.X-5),[double]($b.Y-5)))) { throw '命中点不在标题上' }
+    }
+  `)
   // Windows 文件列表中的分组和列表项可能与保存按钮共用 AutomationId。
   const save='<button id="1">保存(S)</button>'
   const dialogs={

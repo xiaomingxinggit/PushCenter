@@ -10,6 +10,34 @@ using Accessibility;
 static partial class ReadRoster {
     sealed class IncompleteSearchTree : Exception {}
 
+    static IntPtr OpenSearchPanel() {
+        bool onlyMain = true;
+        IntPtr panel = IntPtr.Zero;
+        Func<bool> ready = () => {
+            var w = GetForegroundWindow();
+            if (w != main) onlyMain = false;
+            if (w != IntPtr.Zero && Pid(w) != mainPid)
+                throw new InvalidOperationException("未识别到钉钉搜索浮层，已停止。");
+            // 主窗缩放时，钉钉会先激活同进程的不可见窗口。只接受连续两次可用的同一浮层。
+            if (w == IntPtr.Zero || w == main || !IsWindowVisible(w) || !IsWindowEnabled(w)) {
+                panel = IntPtr.Zero;
+                return false;
+            }
+            if (w == panel) return true;
+            panel = w;
+            return false;
+        };
+        Key(main, 0x11, 0x10, 0x46); // Ctrl+Shift+F
+        if (!WaitForState(ready, 900, 75)) {
+            // 刚收起搜索时快捷键可能被忽略。仅在前台始终为主窗时补发一次，仍共用原有两秒预算。
+            if (onlyMain && MainReady()) Key(main, 0x11, 0x10, 0x46);
+            if (!WaitForState(ready, 1100, 75))
+                throw new InvalidOperationException("未出现钉钉搜索浮层，已停止。");
+        }
+        Check(panel);
+        return panel;
+    }
+
     static void PrepareSearchBox(string initial, Func<string> read, Action clear) {
         if (initial == "") return;
         const string changed = "钉钉搜索关键词已变化，已停止。";
@@ -98,10 +126,16 @@ static partial class ReadRoster {
             return (int)value;
         }
 
-        static bool Usable(IAccessible node, int role) {
-            int state = Number(node.get_accState(0));
-            return Number(node.get_accRole(0)) == role && (state & (Unavailable | Invisible | Offscreen)) == 0 &&
-                (role != Edit || (state & (Focusable | ReadOnly)) == Focusable);
+        public static void RequireState(int expected, int role, int state, bool active) {
+            if (role != expected) throw new InvalidOperationException(Changed);
+            // Chromium 建树、切换分类时可能先暴露控件，再更新启用和选中状态。只让读取轮询重试。
+            if ((state & (Unavailable | Invisible | Offscreen)) != 0 ||
+                (role == Edit && (state & (Focusable | ReadOnly)) != Focusable) ||
+                (active && (state & Selected) == 0)) throw new IncompleteSearchTree();
+        }
+
+        static void RequireControl(IAccessible node, int role, bool active = false) {
+            RequireState(role, Number(node.get_accRole(0)), Number(node.get_accState(0)), active);
         }
 
         SearchView(IntPtr panel, IntPtr renderer) {
@@ -120,7 +154,8 @@ static partial class ReadRoster {
             if (role == Edit) {
                 // 群组页还会出现筛选框，主搜索框在客户端第 4 层，且横跨浮层上方。
                 if (id == 0 && depth == 4 && Location(node, 0).Width > 200 * dpi) {
-                    if (edit != null || !Usable(node, Edit)) throw new InvalidOperationException("无法唯一确认钉钉搜索框，已停止。");
+                    if (edit != null) throw new InvalidOperationException("无法唯一确认钉钉搜索框，已停止。");
+                    RequireControl(node, Edit);
                     edit = node;
                 }
                 return;
@@ -178,10 +213,10 @@ static partial class ReadRoster {
 
         string Verify(string query, Rectangle target) {
             var active = tabs[section];
-            if (!Usable(active, Tab) || active.get_accName(0) != section ||
-                (Number(active.get_accState(0)) & Selected) == 0 || !Usable(edit, Edit) ||
-                Location(edit, 0).Top >= Location(active, 0).Top)
-                throw new InvalidOperationException(Changed);
+            if (active.get_accName(0) != section) throw new InvalidOperationException(Changed);
+            RequireControl(active, Tab, true);
+            RequireControl(edit, Edit);
+            if (Location(edit, 0).Top >= Location(active, 0).Top) throw new IncompleteSearchTree();
             var hit = WindowFromPoint(new Point(target.Left + target.Width / 2, target.Top + target.Height / 2));
             if (target.Width < 1 || target.Height < 1 || !bounds.Contains(target) || Pid(hit) != mainPid ||
                 !(hit == renderer || IsChild(hit, renderer) || IsChild(renderer, hit)) || Renderer(panel) != renderer)
@@ -221,6 +256,7 @@ static partial class ReadRoster {
                 if (initial != null && page.section != initial) throw new InvalidOperationException(Changed);
                 initial = page.section;
                 host = page.renderer;
+                if (initial != target) RequireControl(page.tabs[target], Tab);
                 existing = page.Verify(null, Location(page.edit, 0));
                 return true;
             }, 1500, 90)) {
@@ -234,7 +270,8 @@ static partial class ReadRoster {
             }, () => page.edit.set_accValue(0, ""));
             if (initial != target) {
                 var tab = page.tabs[target];
-                if (!Usable(tab, Tab) || tab.get_accName(0) != target) throw new InvalidOperationException(Changed);
+                if (tab.get_accName(0) != target) throw new InvalidOperationException(Changed);
+                RequireControl(tab, Tab);
                 page.Verify("", Location(tab, 0));
                 tab.accDoDefaultAction(0);
                 if (!WaitForSearchRead(null, () => {

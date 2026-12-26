@@ -10,22 +10,46 @@ static partial class ReadRoster {
     struct Rect { public int Left, Top, Right, Bottom; }
     static readonly IntPtr main = new IntPtr(-101);
     const int mainPid = 42;
+    public const int MainHandle = -101, Foreign = -102, Hidden = -103, Disabled = -104, Panel = -105;
+    public static int Shortcuts, Samples;
+    static Func<int, int, int> frames;
+    static IntPtr foreground;
+    public static int Open(Func<int, int, int> sample) {
+        frames = sample;
+        Shortcuts = Samples = 0;
+        foreground = main;
+        try { return OpenSearchPanel().ToInt32(); }
+        finally { frames = null; }
+    }
+    static IntPtr GetForegroundWindow() { return foreground; }
+    static bool MainReady() { return foreground == main; }
+    static void Key(IntPtr w, params ushort[] codes) {
+        if (w != main || !MainReady() || !codes.SequenceEqual(new ushort[] { 0x11, 0x10, 0x46 }))
+            throw new Exception("错误的按键或目标窗口");
+        Shortcuts++;
+    }
     static void Check(IntPtr w) { if (w == IntPtr.Zero) throw new InvalidOperationException(); }
-    static int Pid(IntPtr w) { return w == main ? mainPid : 12; }
+    static int Pid(IntPtr w) { return w.ToInt32() == Foreign ? 12 : mainPid; }
     static bool WaitForState(Func<bool> ready, int timeout, int poll) {
-        for (int step = 0; step < timeout; step += poll) if (ready()) return true;
+        for (int step = 0; step < timeout; step += poll) {
+            if (frames != null) foreground = new IntPtr(frames(Shortcuts, Samples++));
+            if (ready()) return true;
+        }
         return false;
     }
     public static bool ReadFrames(SearchMatch target, Func<bool> read) {
         return WaitForSearchRead(target, read, 4, 1);
+    }
+    public static void RequireState(int expected, int role, int state, bool active) {
+        SearchView.RequireState(expected, role, state, active);
     }
     public static Exception PartialFrame() { return new IncompleteSearchTree(); }
     public static void Prepare(string initial, Func<string> read, Action clear) {
         PrepareSearchBox(initial, read, clear);
     }
     static uint GetDpiForWindow(IntPtr w) { throw new Exception("意外读取窗口"); }
-    static bool IsWindowEnabled(IntPtr w) { throw new Exception("意外读取窗口"); }
-    static bool IsWindowVisible(IntPtr w) { throw new Exception("意外读取窗口"); }
+    static bool IsWindowEnabled(IntPtr w) { return w.ToInt32() != Disabled; }
+    static bool IsWindowVisible(IntPtr w) { return w.ToInt32() != Hidden; }
     static bool GetWindowRect(IntPtr w, out Rect rect) { throw new Exception("意外读取窗口"); }
     static IntPtr WindowFromPoint(Point point) { throw new Exception("意外读取窗口"); }
     public static void TryPanel(long handle) {
@@ -114,9 +138,52 @@ class MsaaSearchTests {
         Blocked(() => ReadRoster.Prepare(Name, () => { throw ReadRoster.PartialFrame(); }, clear));
         Must(clears == 5);
     }
+    static void OpeningPanel() {
+        // 实测最大化和还原后，先有一个同进程不可见窗口，再回主窗，最后才显示搜索。
+        var opening = new[] { ReadRoster.Hidden, ReadRoster.MainHandle, 0, ReadRoster.Disabled };
+        Must(ReadRoster.Open((n, i) => i < opening.Length ? opening[i] : ReadRoster.Panel) == ReadRoster.Panel);
+        Must(ReadRoster.Shortcuts == 1 && ReadRoster.Samples >= opening.Length + 2);
+        // 快速重开被钉钉忽略时，只在主窗口始终保持前台的情况下补发一次。
+        Must(ReadRoster.Open((n, i) => n == 1 ? ReadRoster.MainHandle : ReadRoster.Panel) == ReadRoster.Panel);
+        Must(ReadRoster.Shortcuts == 2);
+        Blocked(() => ReadRoster.Open((n, i) => ReadRoster.MainHandle));
+        Must(ReadRoster.Shortcuts == 2);
+        Blocked(() => ReadRoster.Open((n, i) => i == 0 ? ReadRoster.Hidden : ReadRoster.MainHandle));
+        Must(ReadRoster.Shortcuts == 1);
+        Blocked(() => ReadRoster.Open((n, i) => i == 0 ? ReadRoster.Panel : ReadRoster.Foreign));
+        Must(ReadRoster.Shortcuts == 1 && ReadRoster.Samples == 2);
+        Blocked(() => ReadRoster.Open((n, i) => i == 0 ? ReadRoster.Foreign : ReadRoster.Panel));
+        Must(ReadRoster.Shortcuts == 1 && ReadRoster.Samples == 1);
+    }
+    static void LoadingControls() {
+        const int Tab = 37, Edit = 42, Selected = 2, Focusable = 0x100000;
+        int reads = 0;
+        Must(ReadRoster.ReadFrames(null, () => {
+            reads++;
+            ReadRoster.RequireState(Tab, Tab, reads == 1 ? 0 : Selected, true);
+            ReadRoster.RequireState(Edit, Edit, reads == 2 ? 0 : Focusable, false);
+            return true;
+        }));
+        Must(reads == 3);
+        // 控件身份变化必须当场停止，持续未就绪不能回退到 OCR。
+        reads = 0;
+        Blocked(() => ReadRoster.ReadFrames(null, () => {
+            reads++;
+            ReadRoster.RequireState(Tab, Edit, Focusable, false);
+            return true;
+        }));
+        Must(reads == 1);
+        Blocked(() => ReadRoster.ReadFrames(null, () => {
+            ReadRoster.RequireState(Edit, Edit, Focusable | 0x8000, false);
+            return true;
+        }));
+    }
     static void Main() {
-        try { PreviousQuery(); }
-        catch (Exception error) { Console.Error.WriteLine("PreviousQuery: " + error.Message); Environment.Exit(1); }
+        try {
+            OpeningPanel();
+            LoadingControls();
+            PreviousQuery();
+        } catch (Exception error) { Console.Error.WriteLine(error.Message); Environment.Exit(1); }
         Blocked(() => ReadRoster.TryPanel(0));
         Blocked(() => ReadRoster.TryPanel(-101));
         Blocked(() => ReadRoster.TryPanel(-102));

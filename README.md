@@ -4,7 +4,7 @@
 
 ## Windows 桌面版
 
-在 Windows 10/11 x64 上，从 [GitHub 正式版](https://github.com/xiaomingxinggit/PushCenter/releases/latest) 下载安装包 `PushCenter-Setup-0.2.12.exe` 并运行。本地构建的安装包为 `release/PushCenter Setup 0.2.12.exe`。同步排班和发送图片还需要电脑版钉钉、Windows 简体中文 OCR 和 .NET Framework 4.x。
+在 Windows 10/11 x64 上，从 [GitHub 正式版](https://github.com/xiaomingxinggit/PushCenter/releases/latest) 下载安装包 `PushCenter-Setup-0.2.13.exe` 并运行。本地构建的安装包为 `release/PushCenter Setup 0.2.13.exe`。同步排班和发送图片还需要电脑版钉钉、Windows 简体中文 OCR 和 .NET Framework 4.x。
 
 **从旧便携版迁移**　0.2.4 是最后一个提供便携版的版本。切换到安装版需手动安装一次，之后可在应用内更新。若已开启「登录 Windows 后自动运行」，先在旧版关闭该选项，再从托盘选择「完全退出」。使用同一 Windows 账户安装并启动新版，默认数据目录下的配置和历史会保留。核对定时任务后，按需重新开启自启动。
 

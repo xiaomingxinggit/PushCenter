@@ -16,7 +16,7 @@ if (process.platform === 'win32') {
     ...['UIAutomationClient', 'UIAutomationTypes', 'WindowsBase'].map(lib => '/r:' + join(framework, 'WPF', lib + '.dll')),
     ...dlls.map(lib => '/r:' + join(framework, lib + '.dll')),
     ...winmd.map(lib => '/r:' + join(types, 'Windows.' + lib + '.winmd')),
-    join('native', 'ReadRoster.cs'), join('native', 'Contact.cs'), join('native', 'ContactMatch.cs'), join('native', 'PictureSender.cs'),
+    join('native', 'ReadRoster.cs'), join('native', 'RosterDownload.cs'), join('native', 'Contact.cs'), join('native', 'ContactMatch.cs'), join('native', 'PictureSender.cs'),
     join('native', 'StudioGroup.cs'), join('native', 'Screenshot.cs'), join('native', 'DingTalkWindow.cs'), join('native', 'DingTalkFocus.cs'),
     join('native', 'DeliveryBatch.cs'), join('native', 'WindowSignals.cs'), join('native', 'ChatControls.cs'),
     join('native', 'SearchMatch.cs'), join('native', 'MsaaSearch.cs'),
