@@ -4,6 +4,7 @@ const { challengeSelector } = require('./verification.cjs');
 
 const aliases = new Map();
 const shops = [];
+const switchTimeout = 30000;
 function configureShops(rows) {
     aliases.clear();
     shops.splice(0, shops.length, rows[1].name, rows[2].name, rows[0].name);
@@ -32,7 +33,7 @@ function isLogin(href) {
     return url.origin === origin && /^\/login\/?$/.test(url.pathname);
 }
 
-async function readIdentity(page, requireVisibleId = false, onVerification, allowCompact = false) {
+async function readIdentity(page, requireHeaderId = false, onVerification) {
     const url = new URL(page.url());
     if (url.origin !== origin) return null;
     const ids = url.searchParams.getAll('aavid');
@@ -41,7 +42,7 @@ async function readIdentity(page, requireVisibleId = false, onVerification, allo
         const visible = node => node.getClientRects().length && node.checkVisibility({ checkOpacity: true, checkVisibilityCSS: true });
         if ([...document.querySelectorAll(challenge)].some(visible)) return { verification: true };
         const names = [...document.querySelectorAll('.qc-navigator-account .shop-name:not(.gray)')].filter(visible);
-        // 窄窗口下千川把名称和编号折叠在可见的头像内。视频组还会核对地址和账户接口。
+        // 千川会把名称和编号折叠在头像内。仅接受唯一可见头像，并用地址中的唯一编号交叉核对。
         if (!names.length && compact) {
             const slots = [...document.querySelectorAll('.qc-navigator-account [data-auto-id="popover-hover-slot"] .account-info-container')].filter(visible);
             if (slots.length !== 1) return null;
@@ -57,9 +58,9 @@ async function readIdentity(page, requireVisibleId = false, onVerification, allo
         const label = [...header.querySelectorAll('.shop-name.gray')].find(visible);
         const account = (label?.title || label?.textContent || '').trim().replace(/^ID\s*[：:]\s*/i, '');
         return { name: title.textContent.trim(), account };
-    }, { compact: allowCompact && ids.length === 1, challenge: challengeSelector }).catch(() => null);
+    }, { compact: requireHeaderId && ids.length === 1, challenge: challengeSelector }).catch(() => null);
     if (info?.verification) return onVerification ? onVerification() : null;
-    if (!info?.name || (requireVisibleId && !info.account) || (ids.length && info.account && ids[0] !== info.account) || page.url() !== url.href) return null;
+    if (!info?.name || (requireHeaderId && !info.account) || (ids.length && info.account && ids[0] !== info.account) || page.url() !== url.href) return null;
     const account = info.account || ids[0];
     if (!/^\d+$/.test(account)) return null;
     return { name: info.name, account };
@@ -68,7 +69,7 @@ async function readIdentity(page, requireVisibleId = false, onVerification, allo
 async function waitForAccount(page, checks, name, previousId, manual = false) {
     const { signal, progress, type, inspect, expected } = checks;
     let start = Date.now();
-    let timeout = name && !manual ? 30000 : 180000;
+    let timeout = name && !manual ? switchTimeout : 180000;
     let prompted = false;
     let loading = false;
     while (Date.now() - start < timeout) {
@@ -102,7 +103,7 @@ async function waitForAccount(page, checks, name, previousId, manual = false) {
                 await label.click({ timeout: 8000 });
                 name = target;
                 start = Date.now();
-                timeout = 30000;
+                timeout = switchTimeout;
             }
         }
         if (manual && login && !prompted) {
@@ -205,7 +206,7 @@ function createVerificationCheck(signal, progress, read, source = '千川') {
 async function openShops(page, type, signal, progress, expected, { session, entryAccount } = {}) {
     // 沙盒能识别纯文字、拼图等选择器之外的验证。使用原人工接管、暂停计时及身份复核流程。
     const inspect = createVerificationCheck(signal, progress, target => session?.isVerifying?.(target) ||
-        readIdentity(target, type === 'performance' || type === 'video', () => true, type === 'video'));
+        readIdentity(target, type === 'performance' || type === 'video', () => true));
     let initial, original, active, switching, manual, foreign = false, held = false, forceClose;
     const close = () => { void Promise.resolve(session?.close?.()).catch(() => {}); };
     const cancel = () => { forceClose = setTimeout(close, 15000); };
@@ -287,12 +288,13 @@ async function openShops(page, type, signal, progress, expected, { session, entr
         clearTimeout(forceClose);
         if (!switching && !manual && active.name === original.name && (!original.account || active.account === original.account)) return;
         // 取消只中止统计，收尾使用独立时限。禁止在意外切换、重新登录或验证码页面继续操作。
-        const cleanup = AbortSignal.timeout(12000);
+        // 切回也需要等待千川重新加载账户栏，与进入目标账户使用相同的超时上限。
+        const cleanup = AbortSignal.timeout(switchTimeout);
         const read = async target => {
             cleanup.throwIfAborted();
             if (session?.isVerifying?.(target)) throw new ReportError('千川需要验证。');
             if (target.isClosed() || (!switching && isLogin(target.url()))) throw new ReportError('千川页面已关闭或需要登录。');
-            return readIdentity(target, true, () => { throw new ReportError('千川需要验证。'); }, type === 'video');
+            return readIdentity(target, true, () => { throw new ReportError('千川需要验证。'); });
         };
         const same = (item, other) => item && other && item.name === other.name && (!other.account || item.account === other.account);
         cleanup.addEventListener('abort', close, { once: true });

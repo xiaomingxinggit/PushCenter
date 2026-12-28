@@ -14,6 +14,8 @@ export function registerOperations(handle: RegisterAction, config: CollectorConf
     return collect(...args)
   })
   handle('list', () => archive.summary(), '运营归档读取失败，请检查本机文件。')
+  handle('list-goals', async () => db.listDouyinGoals(), '抖音月目标读取失败，请检查本机数据库。')
+  handle('save-goal', async input => db.saveDouyinGoal(input), '抖音月目标保存失败，请检查本机数据库。')
   handle('status', async () => jobs.view())
   handle('collect', async input => {
     activity.requireShops()

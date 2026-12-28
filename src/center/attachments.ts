@@ -5,10 +5,25 @@ export type Scope = Picture
 export type Format = 'html' | Picture
 export type PictureSource = { kind: Picture; html: string }
 export type PictureLayout = 'phone' | 'desktop'
+export type DouyinLayout = 'day' | 'week' | 'split' | 'month'
 
-// 定时任务和其他模板保持 440 像素的手机长图，电脑宽图只用于手动选择的抖音报告。
-export function pictureSize(layout: PictureLayout = 'phone') {
-  return layout==='desktop' ? {width:1480,scale:2} : {width:440,scale:3}
+// 与原生助手 ReportPictureWidth 同步。横排月报每多一天增加 132 像素。
+export function douyinWidth(layout:DouyinLayout,days:number) {
+  if (layout==='day') return 1870
+  return layout==='month' ? Math.max(1970,370+132*days) : 1970
+}
+
+export function douyinPage(html:string) {
+  const match=html.match(/<article id="douyin-page" data-source="[^"]+" data-period="(day|week|month)" data-layout="(day|week|split|month)" data-days="([1-9]|[12]\d|3[01])"/)
+  if (match) return {period:match[1],layout:match[2] as DouyinLayout,days:Number(match[3])}
+}
+
+// 抖音包括定时生成的报表都按文档宽度截图，预览缩放和旧手机选项不改变图片。
+export function pictureSize(layout: PictureLayout = 'phone',html='') {
+  const page=douyinPage(html)
+  if (page) return {width:douyinWidth(page.layout,page.days),scale:2,maxHeight:6200}
+  if (layout==='desktop') throw new Error('请重新生成抖音宽图。')
+  return {width:440,scale:3,maxHeight:5200}
 }
 
 export function attachmentName(htmlName: string, format: Format) {

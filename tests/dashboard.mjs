@@ -8,12 +8,14 @@ import { checkDingTalkProgress } from './dingtalk-progress.mjs'
 import { checkVideoReports } from './video-ui.mjs'
 import { checkPddReports } from './pdd-ui.mjs'
 import trade from './trade-fixture.cjs'
-import { rangeFor } from '../src/center/common.ts'
+import { calendarDays, rangeFor } from '../src/center/common.ts'
+import { renderDaily } from '../dist/report/daily-preview.js'
 import { mkdir, readFile } from 'node:fs/promises'
 
 function textContrast(element) {
   function luminance(rgb) {
-    const values = rgb.match(/\d+/g).map(n => n / 255).map(n => n < .04045 ? n / 12.92 : ((n + .055) / 1.055) ** 2.4)
+    const scale=rgb.startsWith('color(srgb')?1:255
+    const values = rgb.match(/[\d.]+/g).map(n => n / scale).map(n => n < .04045 ? n / 12.92 : ((n + .055) / 1.055) ** 2.4)
     return .2126 * values[0] + .7152 * values[1] + .0722 * values[2]
   }
   const style=getComputedStyle(element)
@@ -23,27 +25,63 @@ function textContrast(element) {
 }
 
 async function checkSaleGroups(root) {
-  const groups=root.locator('section[data-sale]')
-  assert.deepEqual(await groups.locator('h2').allTextContents(),['全店','自营','合作'])
-  for (const sale of ['全店','自营','合作']) {
-    const group=root.getByRole('region',{name:sale,exact:true})
-    const carriers=['直播','短视频','商品卡']
-    assert.deepEqual(await group.locator('thead th:first-child').allTextContents(),carriers)
-    for (const carrier of carriers) {
-      assert.equal(await group.getByRole('table',{name:sale+carrier,exact:true}).count(),1)
-    }
-  }
-  const tones=await groups.evaluateAll(items=>items.map(item=>{
-    const title=getComputedStyle(item.querySelector('h2'))
-    return [title.backgroundColor==='rgba(0, 0, 0, 0)'?title.color:title.backgroundColor,
-      getComputedStyle(item.querySelector('thead th')).backgroundColor,
-      getComputedStyle(item.querySelector('[data-metric="netRoi"] td')).color]
-  }))
-  for (const i of [0,1,2]) assert.equal(new Set(tones.map(t=>t[i])).size,3)
-  for(const th of await groups.locator('thead th:first-child').all()) assert.ok(await th.evaluate(textContrast)>=4.5)
-  for(const h of await groups.locator('h2').all()){
-    if(await h.evaluate(el=>getComputedStyle(el).backgroundColor!=='rgba(0, 0, 0, 0)')) assert.ok(await h.evaluate(textContrast)>=4.5)
-  }
+  const shops=['官方旗舰店','鞋类旗舰店','女鞋旗舰店']
+  const cards=root.locator('.high[data-trend-shop]')
+  const channels=root.locator('table.channel[data-channel-shop]')
+  const palette=nodes=>nodes.evaluateAll(items=>items.map(item=>[
+    item.dataset.trendShop??item.dataset.channelShop??item.dataset.store,getComputedStyle(item).getPropertyValue('--t').trim(),
+  ]))
+  const colors=await palette(cards)
+  assert.deepEqual(colors.map(([name])=>name),shops)
+  assert.equal(new Set(colors.map(([,tone])=>tone)).size,3)
+  assert.deepEqual(await palette(root.locator('.single tbody[data-store]')),colors,'概览与全店对照的店铺和配色一致')
+  assert.deepEqual(await root.locator('.single .metric-estimatedCommission th').allTextContents(),Array(3).fill('预估达人佣金'))
+  assert.deepEqual(await root.locator('.single td[data-value="estimatedCommission"]:not(.mtd)').allTextContents(),
+    ['0.00','89.09','112.23'])
+  assert.deepEqual(await palette(channels),colors,'概览与分渠道的店铺和配色一致')
+  assert.deepEqual(await channels.locator('thead th:first-child').allTextContents(),shops)
+  assert.deepEqual(await channels.locator('thead th[scope="col"]').evaluateAll(cells=>cells.map(th=>th.firstChild.textContent)),
+    Array(3).fill(['全店','自营','合作']).flat())
+  assert.deepEqual(await channels.locator('tbody th[scope="rowgroup"]').allTextContents(),
+    Array(3).fill(['直播','商品卡','短视频']).flat())
+  const segments=[['allLive','live','partnerLive'],['allCard','card','partnerCard'],['allVideo','video','partnerVideo']]
+  const expected=segments.flatMap(keys=>['gmv','gsv','ad','roi','netRoi'].flatMap(metric=>keys.map(key=>[key,metric])))
+  assert.deepEqual(await channels.evaluateAll(tables=>tables.map(table=>Array.from(table.querySelectorAll('td'),
+    cell=>[cell.dataset.segment,cell.dataset.metric]))),Array(3).fill(expected))
+  assert.equal(await channels.locator('td .pair small.dod').count(),135)
+  for(const th of await channels.locator('thead th:first-child').all()) assert.ok(await th.evaluate(textContrast)>=4.5)
+}
+
+const channelValues=(root,segment,metric)=>root.locator(
+  'table.channel td[data-segment="'+segment+'"][data-metric="'+metric+'"] .pair > span').allTextContents()
+
+async function checkMonthlyColumns(browser,daily) {
+  const date='2026-05-31'
+  const batches=calendarDays({start:'2026-04-01',end:date}).map(day=>({...daily,start:day,end:day,
+    shops:daily.shops.map(store=>({...store,estimatedCommission:day.startsWith('2026-05')?60:31,
+      current:{...store.current,income_amt:950123.45}}))}))
+  const {images}=renderDaily({kind:'douyin',period:'month',date,batches})
+  const page=await browser.newPage({offline:true,javaScriptEnabled:false,viewport:{width:1970,height:6200}})
+  try {
+    await page.setContent(images[0].html)
+    const report=page.locator('#douyin-page')
+    assert.equal(await report.getAttribute('data-layout'),'split')
+    assert.deepEqual(await report.evaluate(el=>[el.offsetWidth,el.scrollWidth<=el.clientWidth+1,el.scrollHeight<=6200]),
+      [1970,true,true])
+    const dates=calendarDays({start:'2026-05-01',end:date})
+    const weeks=[0,3,10,17,24].map((start,i,offsets)=>['month',...dates.slice(start,offsets[i+1]),'part'])
+    weeks.at(-1).push('total')
+    const columns=await report.locator('table.matrix').evaluateAll(tables=>tables.map(table=>
+      Array.from(table.querySelectorAll('tbody tr'),row=>Array.from(row.querySelectorAll('td'),td=>td.dataset.column))))
+    assert.deepEqual(columns,weeks.map(week=>Array(18).fill(week)),'每段三店六项逐日展开，最后一段增加整月汇总')
+    const commission=report.locator('.matrix .metric-estimatedCommission')
+    assert.deepEqual(await commission.locator('td[data-column="total"] span').allTextContents(),Array(3).fill('1,860.00'))
+    assert.deepEqual(await commission.locator('td[data-column="total"] small').allTextContents(),Array(3).fill('↑100.00%'))
+    assert.deepEqual(await commission.locator('td[data-column="2026-05-31"]').allTextContents(),Array(3).fill('60.00'))
+    assert.equal(await commission.locator('td.value small').count(),0)
+    assert.deepEqual(await report.locator('td[data-column="total"][data-value="gmv"] span').allTextContents(),
+      Array(3).fill('29,453,826.95'))
+  } finally {await page.close()}
 }
 
 const server = await preview({ preview: { host: '127.0.0.1', port: 0, open: false } })
@@ -241,17 +279,20 @@ try {
   const daily={...batch,shops:batch.shops.map((r,i)=>{
     const segments=trade.segments(r.current)
     segments.video.current.ad_cost=i===0?null:i===1?0:15.5
-    return {...r,segments}
+    return {...r,segments,estimatedCommission:[89.09,0,112.23][i]}
   })}
   const importDaily=value=>page.getByLabel('导入三店归档').setInputFiles(file('每日.json',Buffer.from(JSON.stringify(value))))
   await importDaily(daily)
-  const panels=page.locator('.douyin-summary [data-segment]')
-  await panels.first().waitFor()
-  assert.equal(await panels.count(),9)
-  await checkSaleGroups(page.locator('.douyin-summary'))
-  assert.deepEqual(await panels.locator('caption').allTextContents(),['全店直播','全店短视频','全店商品卡','自营直播','自营短视频','自营商品卡','合作直播','合作短视频','合作商品卡'])
-  assert.deepEqual(await panels.nth(4).locator('[data-metric="ad"] td').allTextContents(),['0.00','—','15.50'])
-  assert.deepEqual(await panels.nth(4).locator('[data-metric="roi"] td').allTextContents(),['—','—','6.58'])
+  await checkMonthlyColumns(browser,daily)
+  const summary=page.locator('.douyin-summary')
+  await summary.locator('table.channel').first().waitFor()
+  await checkSaleGroups(summary)
+  await click('原始大小')
+  assert.ok(await summary.evaluate(el=>el.scrollWidth>el.clientWidth))
+  await click('适合宽度')
+  assert.ok(await summary.evaluate(el=>el.scrollWidth<=el.clientWidth+1))
+  assert.deepEqual(await channelValues(summary,'video','ad'),['0.00','—','15.50'])
+  assert.deepEqual(await channelValues(summary,'video','roi'),['—','—','6.58'])
   await page.getByText('查看十组原始指标').click()
   const table=page.getByRole('table',{name:'分组对比'})
   await table.waitFor()
@@ -287,11 +328,7 @@ try {
   for (const [width,height] of [[1440,960],[1160,808],[820,620],[440,800],[320,600]]) {
     await page.setViewportSize({width,height})
     await page.emulateMedia({colorScheme:width===820?'dark':'light'})
-    await checkSaleGroups(page.locator('.douyin-summary'))
-    const columns=await panels.evaluateAll(tables=>tables.map(el=>Math.round(el.getBoundingClientRect().x)))
-    assert.deepEqual(columns.slice(0,3),columns.slice(3,6))
-    assert.deepEqual(columns.slice(0,3),columns.slice(6))
-    if(width===1440 || width<=820) assert.equal(new Set(columns).size,width===1440?3:1)
+    await checkSaleGroups(summary)
     await page.evaluate(()=>Promise.all(document.getAnimations().map(a=>a.finished.catch(()=>{}))))
     assert.ok(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth+1))
     assert.ok(await page.locator('.daily-comparison,.daily-indicators').evaluateAll(sections=>
@@ -307,37 +344,41 @@ try {
   await douyinPage.waitFor()
   await checkSaleGroups(douyinPage)
   assert.equal(await page.getByLabel('推送模板').inputValue(),'douyin-daily/douyin-day')
-  assert.equal(await douyinPage.locator('[data-segment]').count(),9)
-  assert.equal(await douyinPage.locator('[data-metric]').count(),45)
-  assert.deepEqual(await douyinPage.locator('[data-sale="partner"] [data-metric="roi"] td:first-of-type').allTextContents(),
-    ['7.43','7.00','6.63'])
-  assert.deepEqual(await douyinPage.locator('[data-segment="live"] [data-metric="roi"] td').allTextContents(),['9.18','9.18','9.18'])
-  assert.deepEqual(await douyinPage.locator('[data-segment="live"] [data-metric="netRoi"] td').allTextContents(),['172.73','86.36','259.09'])
-  assert.deepEqual(await douyinPage.locator('[data-segment="allLive"] [data-metric="ad"] td').allTextContents(),['17.00','17.00','17.00'])
-  const layout=()=>douyinPage.locator('.douyin-group').evaluateAll(groups=>groups.map(group=>
-    Array.from(group.querySelectorAll('table'),t=>{
-      const {x,y}=t.getBoundingClientRect()
-      return [t.querySelector('thead th').textContent,Math.round(x),Math.round(y)]
-    })))
-  for (const row of await layout()) {
-    assert.equal(new Set(row.map(t=>t[2])).size,1,'电脑同一区三表横排')
-    assert.deepEqual(row.sort((a,b)=>a[1]-b[1]).map(t=>t[0]),['直播','商品卡','短视频'])
-  }
-  await click('手机')
-  await checkSaleGroups(douyinPage)
-  for (const row of await layout()) {
-    assert.equal(new Set(row.map(t=>t[1])).size,1)
-    assert.equal(new Set(row.map(t=>t[2])).size,3)
-    assert.deepEqual(row.map(t=>t[0]),['直播','短视频','商品卡'])
+  for (const [segment,roi] of [['partnerLive','7.43'],['partnerVideo','7.00'],['partnerCard','6.63']])
+    assert.deepEqual(await channelValues(douyinPage,segment,'roi'),Array(3).fill(roi))
+  assert.deepEqual(await channelValues(douyinPage,'live','roi'),['9.18','9.18','9.18'])
+  assert.deepEqual(await channelValues(douyinPage,'live','netRoi'),['172.73','86.36','259.09'])
+  assert.deepEqual(await channelValues(douyinPage,'allLive','ad'),['17.00','17.00','17.00'])
+  assert.deepEqual(await douyinPage.locator('.channel .dod').allTextContents(),Array(135).fill('—'))
+  assert.equal(await button('手机').count()+await button('电脑').count(),0)
+  assert.equal(await button('适合宽度').getAttribute('aria-pressed'),'true')
+  const canvas=page.locator('.center-canvas')
+  const fits=()=>canvas.evaluate(el=>el.scrollWidth<=el.clientWidth+1)
+  assert.ok(await fits())
+  await click('原始大小')
+  assert.equal(await button('原始大小').getAttribute('aria-pressed'),'true')
+  assert.equal(await fits(),false)
+  assert.equal((await frameBox()).width,1870)
+  const layout=selector=>douyinPage.locator(selector).evaluateAll(nodes=>nodes.map(el=>{
+    const {x,y}=el.getBoundingClientRect()
+    return [Math.round(x),Math.round(y)]
+  }))
+  const cards=await layout('.high')
+  for(const row of [cards,await layout('table.single'),await layout('table.channel')]){
+    assert.equal(new Set(row.map(([,y])=>y)).size,1,'宽图三店横排')
+    assert.equal(new Set(row.map(([x])=>x)).size,3)
+    assert.deepEqual(row.map(([x])=>x),cards.map(([x])=>x),'三店概览、全店对照和分渠道列对齐')
   }
   assert.equal(await douyinPage.evaluate(el=>el.scrollWidth<=el.clientWidth+1),true)
   const [douyinFile]=await Promise.all([page.waitForEvent('download'),click('导出 HTML')])
   assert.equal(douyinFile.suggestedFilename(),'抖音数据日报_'+today+'.html')
   const douyinHtml=await readFile(await douyinFile.path(),'utf8')
   assert.doesNotMatch(douyinHtml,/全店不限|合作不限|载体不限|退款率|\u00b7|NaN|Infinity|undefined/)
-  assert.match(douyinHtml,/全店直播[\s\S]+全店短视频[\s\S]+全店商品卡/)
-  assert.match(douyinHtml,/合作直播[\s\S]+合作短视频[\s\S]+合作商品卡/)
-  await click('电脑')
+  assert.match(douyinHtml,/全店直播[\s\S]+全店商品卡[\s\S]+全店短视频/)
+  assert.match(douyinHtml,/合作直播[\s\S]+合作商品卡[\s\S]+合作短视频/)
+  await click('适合宽度')
+  assert.ok(await fits())
+  assert.equal(await page.locator('iframe[title="推送预览"]').getAttribute('srcdoc'),douyinHtml)
   // 切换同一视口下的所有模板和周期，不能移动左栏或改变右侧预览外框。
   const templateSelect=page.getByLabel('推送模板')
   const geometry=()=>page.locator('.center-home, .center-options, .center-preview').evaluateAll(nodes=>
@@ -360,6 +401,8 @@ try {
   assert.equal(await page.getByLabel('运营日期',{exact:true}).inputValue(),today)
   await click('预览日报')
   assert.equal(await page.getByLabel('推送模板').inputValue(),'operations/shop-day')
+  assert.equal(await button('电脑').getAttribute('aria-pressed'),'true')
+  assert.equal(await button('手机').count(),1)
   const ops = preview.locator('.op-store')
   await ops.first().waitFor()
   assert.equal(await ops.count(),3)

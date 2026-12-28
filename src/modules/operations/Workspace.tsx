@@ -1,9 +1,12 @@
+import { useLayoutEffect, useRef, useState } from 'react'
 import { Icon } from '../../center/Icon.tsx'
-import { clean, validDay, type Period } from '../../center/common.ts'
+import { calendarDays, clean, douyinRange, validDay, type Period } from '../../center/common.ts'
 import type { WorkspaceProps } from '../../center/catalog.ts'
 import { money, timeStamp } from '../host-performance/display.ts'
 import { details, operating, percent, rates, span, type ShopStats } from './display.ts'
-import { evaluateReport, periods, rangeFor, titles } from './model.ts'
+import { evaluateReport, periods, rangeFor, titles, type DouyinReport } from './model.ts'
+import { GoalSettings } from './DouyinGoals.tsx'
+import type { DouyinGoal } from './goals.ts'
 import { AllIndicators, DailyIndicators } from './Indicators.tsx'
 import { DouyinTables } from './DouyinMessage.tsx'
 import { useOperations } from './session.tsx'
@@ -31,15 +34,42 @@ export function DouyinDailyWorkspace(props: WorkspaceProps) {
   return <TradeWorkspace {...props} source="douyin" />
 }
 
+function WideReport({report,period,goal}:{report:DouyinReport;period:Period;goal?:DouyinGoal}){
+  const {monthLayout}=useOperations()
+  const host=useRef<HTMLDivElement>(null)
+  const [fit,setFit]=useState(true)
+  useLayoutEffect(()=>{
+    const el=host.current!
+    const resize=()=>el.style.setProperty('--dy-zoom',String(fit?Math.min(1,(el.clientWidth-2)/1490):1))
+    const observer=new ResizeObserver(resize)
+    observer.observe(el)
+    resize()
+    el.scrollLeft=0
+    return ()=>observer.disconnect()
+  },[fit])
+  return <>
+    <div className="dy-view"><button className="plain" onClick={()=>setFit(!fit)}>{fit?'原始大小':'适合宽度'}</button></div>
+    <div className="douyin-summary" ref={host}>
+      <div className="dy-report">
+        <DouyinTables report={report} period={period} goal={goal} monthLayout={monthLayout}/>
+      </div>
+    </div>
+  </>
+}
+
 function TradeWorkspace({ date, setDate, preview, selectedTemplate, selectTemplate, source }: WorkspaceProps & {source:'shop'|'douyin'}) {
   const period = selectedTemplate?.period ?? 'day'
   const douyin = source==='douyin'
   const setPeriod = (next: Period) => selectTemplate(source+'-'+next)
   const data = useOperations()
-  const { desktop, job, loading, busy, error } = data
-  const range = rangeFor(date, period)
+  const { desktop, job, busy } = data
+  const loading=data.loading || douyin && data.goalsLoading
+  const error=data.error || (douyin ? data.goalError : '')
+  const range = douyin ? douyinRange(date, period) : rangeFor(date, period)
   const batch = data.find(range)
-  const result = douyin && range ? data.douyin(range) : undefined
+  const result = douyin && range ? data.douyin(range,period) : undefined
+  const totalDays = douyin && range ? calendarDays(range).length : 0
+  const archivedDays = result ? totalDays - result.missing.length : 0
   const missing = douyin && period==='day' && batch && !batch.shops[0].segments
   const report = !douyin && batch && evaluateReport(batch)
   const available = report || result?.report
@@ -49,7 +79,7 @@ function TradeWorkspace({ date, setDate, preview, selectedTemplate, selectTempla
   return <main className="wrap ops-workspace">
     <header className="ops-top">
       <div><h1>{douyin ? '抖音每日数据' : '运营汇总'}</h1>
-        <p>抖音电商罗盘　全店成交分析 / 成交概览</p></div>
+        <p>抖音电商罗盘　{douyin?'全店成交概览与首页收支概况':'全店成交分析 / 成交概览'}</p></div>
       <div className="ops-controls">
         <div className="segmented" role="group" aria-label="报告周期">
           {periods.map(key => <button key={key} aria-pressed={key === period}
@@ -72,8 +102,22 @@ function TradeWorkspace({ date, setDate, preview, selectedTemplate, selectTempla
           预览{titles[period]}<Icon name="arrow" /></button>
       </div>
     </header>
+    {douyin && <div className="dy-settings">
+      <GoalSettings local={desktop} month={(range?.end||date).slice(0,7)} goals={data.goals}
+        save={data.saveGoal} disabled={data.goalsLoading||!!data.goalError}/>
+      {period==='month'&&<div className="segmented" role="group" aria-label="月报布局">
+        <button aria-pressed={data.monthLayout==='split'} onClick={()=>data.setMonthLayout('split')}>按周分段</button>
+        <button aria-pressed={data.monthLayout==='month'} onClick={()=>data.setMonthLayout('month')}>全月横排</button>
+      </div>}
+    </div>}
     <div className="ops-meta">
-      <strong>{range ? span(range) : '请选已结束的统计日期'}</strong>
+      <div>
+        <strong>{range ? span(range) : '请选已结束的统计日期'}</strong>
+        {result && !loading && !error && <small role="status"> {desktop ? '本地已归档' : '已导入'} {archivedDays} / {totalDays} 天</small>}
+        {douyin && desktop && <button className="plain" disabled={busy || loading} onClick={data.refresh}>
+          <Icon name="refresh" />重新读取
+        </button>}
+      </div>
       {available && <small>{desktop ? '最近采集' : '归档于'} {timeStamp(available.collectedAt)}　金额单位为元</small>}
     </div>
     {data.unreadable.length > 0 && <div className="ops-notice is-error" role="status">
@@ -82,12 +126,11 @@ function TradeWorkspace({ date, setDate, preview, selectedTemplate, selectTempla
     </div>}
     {notice && <div className={'ops-notice' + (error || job?.state === 'failed' ? ' is-error' : '')} role="status">
       {busy && job && <b>{job.completed} / 3　</b>}{clean(notice)}
-      {desktop && error && <button className="plain" onClick={data.refresh}>重新读取</button>}
+      {!douyin && desktop && error && <button className="plain" onClick={data.refresh}>重新读取</button>}
     </div>}
     {report && <div className="ops-grid">{report.shops.map(shop => <Store key={shop.shop} row={shop} />)}</div>}
     {result?.report && <>
-      <div className="douyin-summary"><DouyinTables report={result.report}/></div>
-      <p>消耗取店铺绑定投放消耗。成交 ROI = 成交 ÷ 消耗，净成交 ROI = 净成交 ÷ 消耗。</p>
+      <WideReport report={result.report} period={period} goal={result.goal}/>
       {period==='day' && batch && <details className="ops-fields daily-raw">
         <summary>查看十组原始指标</summary><DailyIndicators shops={batch.shops}/>
       </details>}
@@ -95,7 +138,8 @@ function TradeWorkspace({ date, setDate, preview, selectedTemplate, selectTempla
     {!available &&
       <section className="ops-empty">
         <Icon name="chart" />
-        <h2>{loading ? '正在读取归档' : busy ? '正在采集三店' : missing ? '当前归档缺少完整的载体明细' : '当前周期暂无数据'}</h2>
+        <h2>{loading ? '正在读取归档' : busy ? '正在采集三店' : missing ? '当前归档缺少完整的载体明细' :
+          archivedDays ? '当前周期的三店明细尚未集齐' : '当前周期暂无数据'}</h2>
         {douyin && range && <p>{fill ? '缺少 '+result?.missing.length+' 天三店明细，首个缺失日期为 '+result?.missing[0]+'。' :
           '与运营日报共用三店数据，全店、自营、合作各自读取直播、商品卡、短视频。'}</p>}
         <p>{!range ? '运营数据最晚统计到北京时间昨天。' :

@@ -4,7 +4,7 @@ import { DouyinDailyWorkspace, OperationsWorkspace } from './Workspace.tsx'
 import { periods, rangeFor, titles, type Report } from './model.ts'
 import { shopDocument } from './ShopMessage.tsx'
 import { douyinDocument } from './DouyinMessage.tsx'
-import type { Period } from '../../center/common.ts'
+import { douyinRange, type Period } from '../../center/common.ts'
 import { sameCollection } from './runtime.ts'
 import { span } from './display.ts'
 
@@ -47,18 +47,18 @@ export const douyinDaily: PushModule = {
     id:'douyin-'+period, name:'抖音数据'+titles[period], dateLabel:'报告日期', scope:'douyin' as const, period,
     useDraft(date:string):Draft {
       const data=useOperations()
-      const range=rangeFor(date,period)
-      if (!range) return {status:'empty',message:'请选择已经结束的自然日或周期。'}
-      if (data.busy || data.loading) return {status:'loading',message:'正在读取三店数据。'}
-      if (data.error) return {status:'error',message:data.error}
+      const range=douyinRange(date,period)
+      if (!range) return {status:'empty',message:'请选择有效日期，最晚统计到北京时间昨天。'}
+      if (data.busy || data.loading || data.goalsLoading) return {status:'loading',message:'正在读取三店数据。'}
+      if (data.error || data.goalError) return {status:'error',message:data.error||data.goalError}
       const {job}=data
       if (job && period==='day' && sameCollection(job,range,'douyin') &&
           (job.state==='failed' || job.state==='stopped')) {
         return {status:'error',message:'本次采集未完成，请重新采集后再生成报告。'}
       }
-      const {report,missing}=data.douyin(range)
+      const {report,missing,goal}=data.douyin(range,period)
       if (!report) return {status:'empty',message:span(range)+' 缺少 '+missing.length+' 天的三店明细，请先采集。'}
-      return douyinDocument(report,period)
+      return douyinDocument(report,period,goal,data.monthLayout)
     },
   })),
 }

@@ -1,5 +1,5 @@
 import trade from '../../../electron/collector/trade-schema.json' with { type:'json' }
-import { calendarDays, clean, todayShanghai, validDay, type Range } from '../../center/common.ts'
+import { addDays, calendarDays, clean, periodRange, todayShanghai, validDay, type Period, type Range } from '../../center/common.ts'
 import { shopNames } from '../../center/shops.ts'
 export { titles, periods, rangeFor } from '../../center/common.ts'
 
@@ -15,7 +15,11 @@ export type Indicator = {key:string; label:string; unit:'price'|'ratio'|'number'
 type Metric = number | null
 export type Values = Record<string, Metric>
 type Comparison = {current:Values; previous:Values}
-type ShopRow = Comparison & {shop:Shop; indicators:Indicator[]; segments?:Record<Segment,Comparison>}
+type ShopRow = Comparison & {
+  shop:Shop; indicators:Indicator[]; segments?:Record<Segment,Comparison>
+  // 来自同店、同一日期范围的罗盘首页收支概况，金额单位元。旧归档可能没有。
+  estimatedCommission?:Metric
+}
 export type Batch = Range & {
   source:string
   collectedAt:string
@@ -87,6 +91,12 @@ export function parseBatch(value: unknown, expected?: Range): Batch {
     if (!row) throw new Error('运营归档店铺缺失或重复。')
     const indicators = parseIndicators(row.indicators)
     const result:ShopRow = { shop, indicators, ...parseComparison(row,indicators,shop) }
+    if (row.estimatedCommission!==undefined) {
+      const fee=row.estimatedCommission
+      if (fee!==null && (!Number.isFinite(fee) || fee<0 || !Number.isSafeInteger(Math.round(fee*100)) ||
+        Math.round(fee*100)/100!==fee)) throw new Error('预估达人佣金金额无效，未保存。')
+      result.estimatedCommission=fee
+    }
     if (detailed && !legacy) {
       const segments = {} as Record<Segment,Comparison>
       for (const key of segmentKeys) {
@@ -132,35 +142,133 @@ export function evaluateReport(batch: Batch) {
 
 export type Report = ReturnType<typeof evaluateReport>
 
-export function dailyTrade(batches:Batch[],range:Range) {
-  const byDay=new Map(batches.filter(b=>b.start===b.end && b.source===tradeSource &&
+function tradeIndex(batches:Batch[],range:Range) {
+  return new Map(batches.filter(b=>b.start>=range.start && b.end<=range.end && b.start===b.end && b.source===tradeSource &&
     b.shops.length===shopNames.length && b.shops.every(row=>segmentKeys.every(key=>row.segments?.[key]))).map(b=>[b.start,b]))
+}
+
+function tradeDays(byDay:Map<string,Batch>,range:Range) {
   const dates=calendarDays(range)
   const missing=dates.filter(date=>!byDay.has(date))
   return {missing,days:dates.flatMap(date=>byDay.get(date) ?? [])}
 }
 
-export function douyinReport(batches:Batch[],range:Range) {
-  const {days,missing}=dailyTrade(batches,range)
-  if (missing.length || !days.length) throw new Error('缺少 '+(missing[0]??range.start)+' 的三店明细，请先补采。')
+export function dailyTrade(batches:Batch[],range:Range) {
+  return tradeDays(tradeIndex(batches,range),range)
+}
+
+export function douyinTrendRanges(end:string) {
+  const month={start:end.slice(0,8)+'01',end}
+  const last=addDays(month.start,-1)
+  const sameDay=last.slice(0,8)+end.slice(8)
+  const previous={start:last.slice(0,8)+'01',end:sameDay<last?sameDay:last}
+  return {month,previous}
+}
+
+function sumMoney(values:(Metric|undefined)[]) {
+  let cents=0
+  for (const value of values) {
+    if (value==null) return null
+    cents+=Math.round(value*100)
+  }
+  return cents/100
+}
+
+function douyinMetrics(rows:Values[]) {
+  const sum=(field:string)=>sumMoney(rows.map(row=>row[field]))
+  const ad=sum('ad_cost'),gmv=sum('income_amt'),gsv=sum('net_income_amt')
+  return {ad,gmv,gsv,roi:divide(gmv,ad),netRoi:divide(gsv,ad)}
+}
+export type DouyinMetrics = ReturnType<typeof douyinMetrics>
+
+function bySegment(days:Batch[]) {
   function group(key:Segment) {
-    return shopNames.map((shop,i)=>{
-      const rows=days.map(day=>day.shops[i].segments![key].current)
-      const sum=(field:string)=>{
-        let cents=0
-        for (const row of rows) {
-          if (row[field]==null) return null
-          cents+=Math.round(row[field]*100)
-        }
-        return cents/100
-      }
-      const ad=sum('ad_cost'),gmv=sum('income_amt'),gsv=sum('net_income_amt')
-      return {shop,ad,gmv,gsv,roi:divide(gmv,ad),netRoi:divide(gsv,ad)}
-    })
+    return shopNames.map((shop,i)=>({shop,...douyinMetrics(days.map(day=>day.shops[i].segments![key].current))}))
   }
   const groups={} as Record<Segment,ReturnType<typeof group>>
   for (const key of segmentKeys) groups[key]=group(key)
+  return groups
+}
+
+// 首页佣金只对应全店。缺少旧日佣金时，仍按原口径计算成交和 ROI。
+function shopMetrics(rows:ShopRow[]) {
+  return {
+    ...douyinMetrics(rows.map(row=>row.current)),
+    estimatedCommission:sumMoney(rows.map(row=>row.estimatedCommission)),
+  }
+}
+
+function byShop(days:Batch[]) {
+  return shopNames.map((_,i)=>shopMetrics(days.map(day=>day.shops[i])))
+}
+
+function allShops(days:Batch[]) {
+  return shopMetrics(days.flatMap(day=>day.shops))
+}
+
+function shifted(range:Range,offset:number) {
+  return {start:addDays(range.start,offset),end:addDays(range.end,offset)}
+}
+
+function comparisonRange(range:Range,previous:Range,period?:Period) {
+  if (!period) {
+    if (range.start===range.end) period='day'
+    else period=range.start===periodRange(range.end,'week').start?'week':'month'
+  }
+  if (period==='day') return shifted(range,-1)
+  if (period==='week') return shifted(range,-7)
+  // 首列固定对齐上月日号，只有整月月报的末列比较整个上月。
+  return range.end===periodRange(range.end,'month').end?periodRange(previous.start,'month'):previous
+}
+
+export function douyinReport(batches:Batch[],range:Range,period?:Period) {
+  const {month,previous}=douyinTrendRanges(range.end)
+  const priorWeekStart=addDays(range.start,-7)
+  const byDay=tradeIndex(batches,{start:priorWeekStart<previous.start?priorWeekStart:previous.start,end:range.end})
+  const {days,missing}=tradeDays(byDay,range)
+  if (missing.length || !days.length) throw new Error('缺少 '+(missing[0]??range.start)+' 的三店明细，请先补采。')
+  // 全店取不限载体原值。历史缺日只影响相应累计，不以部分天数代替整段。
+  const current=tradeDays(byDay,month)
+  const prior=tradeDays(byDay,previous)
+  const monthDates=calendarDays(month)
+  const shops=shopNames.map((shop,i)=>{
+    const wholeShop=(day:Batch)=>day.shops[i]
+    return {
+      shop,
+      month:current.missing.length?null:shopMetrics(current.days.map(wholeShop)),
+      previous:prior.missing.length?null:shopMetrics(prior.days.map(wholeShop)),
+      monthDays:monthDates.map(date=>({date,gmv:byDay.get(date)?.shops[i].current.income_amt??null})),
+      days:days.map(day=>({date:day.start,...shopMetrics([wholeShop(day)])})),
+      total:shopMetrics(days.map(wholeShop)),
+    }
+  })
+  const trend={month,previous,missing:current.missing,previousMissing:prior.missing,shops}
+  const before=byDay.get(addDays(range.end,-1))
+  const actual={
+    month:current.missing.length?null:allShops(current.days),
+    yesterday:allShops([days[days.length-1]]),
+    previous:before?allShops([before]):null,
+  }
+
+  const baseRange=comparisonRange(range,previous,period)
+  const base=tradeDays(byDay,baseRange)
+  const comparison={
+    range:baseRange,
+    shops:base.missing.length?null:byShop(base.days),
+    groups:base.missing.length?null:bySegment(base.days),
+  }
+
+  const weeks:Batch[][]=[]
+  for (const day of days) {
+    if (!weeks.length || new Date(day.start).getUTCDay()===1) weeks.push([])
+    weeks[weeks.length-1].push(day)
+  }
+  const parts=weeks.map(week=>{
+    const span={start:week[0].start,end:week[week.length-1].end}
+    const priorWeek=tradeDays(byDay,shifted(span,-7))
+    return {...span,shops:byShop(week),previous:priorWeek.missing.length?null:byShop(priorWeek.days)}
+  })
   const collectedAt=days.reduce((latest,b)=>Date.parse(b.collectedAt)>Date.parse(latest)?b.collectedAt:latest,days[0].collectedAt)
-  return {...range,groups,collectedAt}
+  return {...range,groups:bySegment(days),trend,comparison,parts,actual,collectedAt}
 }
 export type DouyinReport = ReturnType<typeof douyinReport>

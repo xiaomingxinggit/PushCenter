@@ -1,3 +1,4 @@
+const { setTimeout: delay } = require('node:timers/promises');
 const { origin, ReportError } = require('./network.cjs');
 const { createVerificationCheck } = require('./shop.cjs');
 const { watchNoticeOverlays } = require('./notice-overlays.cjs');
@@ -55,7 +56,7 @@ async function enterFromDoudian(page, signal, progress, { embedded = false, acti
     activity?.(page, '正在打开抖店');
     progress('正在打开抖店');
     if (!embedded) await page.addInitScript(watchNoticeOverlays);
-    // 抖店有不影响入口的慢资源，页面提交后只等待确切入口或验证码。
+    // 页面提交后就开始检查登录和验证码，避免被无关资源拖住。
     try { await page.goto(home.href, { waitUntil: 'commit', timeout: 30000 }); }
     catch {
         signal.throwIfAborted();
@@ -92,6 +93,16 @@ async function enterFromDoudian(page, signal, progress, { embedded = false, acti
     } while (!await links.count());
     if (prompted) progress('抖店已登录，正在核对入口', false);
     signal.throwIfAborted();
+    // 抖店顶栏可能先显示，首页完成初始化前点击不会打开千川。
+    // 慢资源最多等 4 秒。再给菜单一秒完成事件绑定，验证后重新定位唯一的顶部入口。
+    try { await page.waitForLoadState('load', { timeout: 4000 }); }
+    catch (error) {
+        signal.throwIfAborted();
+        if (error.name !== 'TimeoutError') throw new ReportError('未能加载抖店首页，请检查网络和浏览器连接后继续。');
+    }
+    await delay(1000, undefined, { signal });
+    await inspect(page);
+    signal.throwIfAborted();
     let entry;
     const total = await links.count();
     for (let i = 0; i < total; i++) {
@@ -101,12 +112,12 @@ async function enterFromDoudian(page, signal, progress, { embedded = false, acti
         if (entry) throw new ReportError('抖店顶部存在多个巨量千川入口');
         entry = link;
     }
-    if (!entry || new URL(page.url()).origin !== home.origin) throw new ReportError('无法确认抖店顶部的巨量千川入口');
+    if (!entry) throw new ReportError('无法确认抖店顶部的巨量千川入口');
+    const url = new URL(page.url());
+    if (url.origin !== home.origin || /login|passport|signin/i.test(url.pathname)) throw new ReportError('抖店页面已切换');
     activity?.(page, '正在从抖店进入千川');
     progress('正在从抖店进入千川');
-    await inspect(page);
     signal.throwIfAborted();
-    if (new URL(page.url()).origin !== home.origin) throw new ReportError('抖店页面已切换');
     try {
         const [popup] = await Promise.all([
             page.waitForEvent('popup', { timeout: 15000 }),
@@ -132,6 +143,7 @@ async function enterFromDoudian(page, signal, progress, { embedded = false, acti
         if (new URL(popup.url()).origin !== origin) throw new Error();
         return popup;
     } catch {
+        signal.throwIfAborted();
         throw new ReportError('未能从抖店打开千川，请检查弹窗权限和登录状态');
     }
 }

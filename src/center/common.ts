@@ -40,6 +40,15 @@ export function rangeFor(date: string, period: Period, today = todayShanghai()):
   return period==='day' ? null : periodRange(addDays(range.start,-1),period)
 }
 
+// 抖音手动周月报按自然日归档，可看到昨天。周一或月初当天仍显示刚结束的周期。
+export function douyinRange(date: string, period: Period, today = todayShanghai()): Range | null {
+  const range = rangeFor(date, period, today)
+  if (!range || period === 'day') return range
+  const end = addDays(today, -1)
+  const { start } = periodRange(end, period)
+  return date >= start ? { start, end } : range
+}
+
 export function calendarDays({start,end}: Range) {
   const days:string[]=[]
   for (let day=start; day<=end; day=addDays(day,1)) days.push(day)

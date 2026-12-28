@@ -129,9 +129,10 @@ async function collectAccount(page, target, identity, range, signal, progress, a
         async function rank({ record, goal, name }) {
             activity?.(page, '正在查询' + name + '素材消耗', { http: true });
             try {
-                return await topMaterials(record, goal, range, signal, verify, (completed, total) => {
-                    progress('已读取 ' + completed + '/' + total + ' 条' + name + '素材');
-                    activity?.(page, '已读取' + name + '素材', { http: true, completed, total, unit: '条' });
+                return await topMaterials(record, goal, range, signal, verify, completed => {
+                    const message = '已读取' + name + '素材首页';
+                    progress(message + ' ' + completed + ' 条');
+                    activity?.(page, message, { http: true, completed, total: completed, unit: '条' });
                 });
             } catch (error) {
                 if (error instanceof ReportError) throw new ReportError(name + ' ' + error.message);

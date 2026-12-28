@@ -6,13 +6,31 @@ const { join } = require('node:path')
 const { stripTypeScriptTypes } = require('node:module')
 const assert = require('node:assert/strict')
 
+const article=(period,layout,days)=>'<article id="douyin-page" data-source="trade_shop_trade_overview" data-period="'+period+'" data-layout="'+layout+'" data-days="'+days+'"></article>'
+
+test('抖音截图宽度只取自报表，旧手机偏好、桌面偏好和定时任务共用宽图',async()=>{
+  const {pictureSize}=await import('../src/center/attachments.ts')
+  for(const layout of [undefined,'phone','desktop']) {
+    for (const [period,mode,days,width] of [
+      ['day','day',1,1870],['week','week',7,1970],['month','split',31,1970],
+      ['month','month',1,1970],['month','month',27,3934],['month','month',31,4462],
+    ]) {
+      const size=pictureSize(layout,article(period,mode,days))
+      assert.deepEqual([size.width,size.scale,size.maxHeight],[width,2,6200])
+    }
+  }
+  const other=pictureSize(undefined,'<article id="op-page"></article>')
+  assert.deepEqual([other.width,other.scale,other.maxHeight],[440,3,5200])
+})
+
 test('Web 截图遇到 Chrome 首帧捕获失败时只重试一次，其他错误照常返回', async t => {
   const { chromium } = await import('playwright-core')
   const { renderWebPicture } = await import('../web/picture.ts')
-  const size = {width:1480, height:1065}
+  const size = {width:1970, height:5300}
+  const html=article('month','split',31)
   const png = Buffer.alloc(24)
-  png.writeUInt32BE(2960,16)
-  png.writeUInt32BE(2130,20)
+  png.writeUInt32BE(3940,16)
+  png.writeUInt32BE(10600,20)
   const failed = new Error('page.screenshot: Protocol error (Page.captureScreenshot): Unable to capture screenshot')
   let attempts=0, closed=0, failures=[failed]
   const page = {
@@ -25,19 +43,19 @@ test('Web 截图遇到 Chrome 首帧捕获失败时只重试一次，其他错�
     },
   }
   t.mock.method(chromium,'launch',async()=>({newPage:async()=>page,close:async()=>{closed++}}))
-  assert.equal(await renderWebPicture('<body/>','desktop'),png)
+  assert.equal(await renderWebPicture(html,'phone'),png)
   assert.equal(attempts,2)
   failures=[failed,failed]
-  await assert.rejects(renderWebPicture('<body/>','desktop'),failed)
+  await assert.rejects(renderWebPicture(html,'desktop'),failed)
   assert.equal(attempts,4)
   failures=[new Error('Page closed')]
-  await assert.rejects(renderWebPicture('<body/>','desktop'),/Page closed/)
+  await assert.rejects(renderWebPicture(html),/Page closed/)
   assert.equal(attempts,5)
   assert.equal(closed,3)
 })
 
 // 在独立 Electron 进程检验两种断点、缩放、页面底部和连续导出，不需要商户或个人数据。
-test('离屏渲染默认输出手机长图，手动选电脑宽图后仍可按默认尺寸导出', {skip: process.platform !== 'win32'}, t => {
+test('离屏渲染按抖音周期输出完整宽图，其他报告保持原有手机长图', {skip: process.platform !== 'win32'}, t => {
   const dir = mkdtempSync(join(tmpdir(), 'pushcenter-render-'))
   t.after(() => rmSync(dir, { recursive: true, force: true, maxRetries: 4 }))
   const render = readFileSync('electron/main/picture.ts', 'utf8')
@@ -52,9 +70,12 @@ test('离屏渲染默认输出手机长图，手动选电脑宽图后仍可按�
     app.setPath('userData', import.meta.dirname)
     app.on('window-all-closed', () => {})
     app.whenReady().then(async () => {
-      for (const [layout,width,height,scale] of [[undefined,440,1120,3],['desktop',1480,1065,2],[undefined,440,1470,3]]) {
+      const article=${article.toString()}
+      for (const [layout,width,height,scale,report=''] of [[undefined,440,1120,3],['phone',1870,1065,2,article('day','day',1)],
+        ['desktop',1970,1065,2,article('week','week',7)],[undefined,1970,5300,2,article('month','split',31)],
+        ['desktop',4462,1100,2,article('month','month',31)],[undefined,440,1470,3]]) {
         const html = '<!DOCTYPE html><meta charset="utf-8"><style>body{margin:0;height:600px}' +
-          '@media (width:' + width + 'px){body{height:' + height + 'px;background:linear-gradient(#123456 60%,#abcdee 80%)}}</style><body></body>'
+          '@media (width:' + width + 'px){body{height:' + height + 'px;background:linear-gradient(#123456 60%,#abcdee 80%)}}</style><body>'+report+'</body>'
         const png = await renderPicture(html,layout)
         const image = nativeImage.createFromBuffer(png)
         assert.deepEqual(image.getSize(), {width:width * scale, height:height * scale})

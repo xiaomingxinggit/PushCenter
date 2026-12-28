@@ -13,9 +13,11 @@ export function mockSite(shop,index,options) {
   const query='/ad/api/data/v1/common/statQuery?reqFrom=compareTrend&aavid='+account+'&adId='+plan
   const identity=(id=account)=>{
     const base=id===baseId
-    return '<header class="qc-navigator-account"><button data-auto-id="popover-hover-slot"><span class="shop-name">'+
+    // 需切换账户的店铺在首页、计划、详情和切回时都只显示头像。
+    return '<header class="qc-navigator-account"><button data-auto-id="popover-hover-slot">'+
+      '<span class="account-info-container">头像<span class="account-info-box"'+(separate?' hidden':'')+'><span class="shop-name">'+
       (options.wrong===shop.name?'未授权店':base?shop.name:shop.liveName)+'</span><span class="shop-name gray">ID: '+id+
-      '</span></button></header>'+(separate?'<button class="checkout-account">切换</button><div class="qc-ui-navigator-account-item">'+
+      '</span></span></span></button></header>'+(separate?'<button class="checkout-account">切换</button><div class="qc-ui-navigator-account-item">'+
       '<a class="account-name" href="/home?aavid='+(base?account:baseId)+'">'+(base?shop.liveName:shop.name)+'</a></div>':'')
   }
   return async request=>{
@@ -45,6 +47,12 @@ export function mockSite(shop,index,options) {
       if (request.method!=='GET') return new Response('',{status:405})
       if (url.pathname==='/compass_api/config_center/shop/index_config' &&
           url.searchParams.get('scene_identity')==='trade_shop_trade_overview') return Response.json(trade.config())
+      if (url.pathname==='/compass_api/shop/common/homepage/summary_core_index_v3' &&
+          url.searchParams.get('date_type')==='999' && url.searchParams.get('operate_type')==='0') {
+        const result=trade.summary(100+index,17+index)
+        Object.assign(result.data,Object.fromEntries(url.searchParams),{shop_id:shop.compassId})
+        return Response.json(result)
+      }
       if (url.pathname==='/compass_api/shop/common/trade/core_index_v3' &&
           url.searchParams.get('index_selected')===trade.indicators.map(m=>m.key).join(',')) {
         const pair=url.searchParams.get('operate_type')+'/'+url.searchParams.get('content_type')
@@ -103,9 +111,12 @@ export function mockSite(shop,index,options) {
             } else options.video.switchedAfterLive=options.video.liveReady===true
           }
           if (live && options.video.liveFailure===id && body.OrderBy) return new Response('',{status:403})
-          const Rows=Array.from({length:7},(_,i)=>({Dimensions:{material_id:{Value:String(200+i)},material_name_v2:{Value:'测试素材 '+i},
+          const all=Array.from({length:live?7:107},(_,i)=>({Dimensions:{material_id:{Value:String(200+i)},material_name_v2:{Value:'测试素材 '+i},
             marketing_goal:{Value:goal}},Metrics:{stat_cost_for_roi2:{Value:live?Number(id)+i:Number(id)-i}}}))
-          return Response.json({status_code:0,data:{StatsData:{TotalCount:Rows.length,Rows}}})
+          if (live && body.OrderBy?.[0]?.Type===2) all.reverse()
+          const {Offset,Limit}=body.PageParams
+          const Rows=all.slice(Offset,Offset+Limit)
+          return Response.json({status_code:0,data:{StatsData:{TotalCount:all.length,Rows,Offset,Limit}}})
         }
         return new Response('',{status:404})
       }

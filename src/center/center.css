@@ -82,16 +82,14 @@
 }
 .center-canvas.is-phone { padding-block: 18px; }
 .center-canvas.is-phone iframe { width: min(100%, 440px); border-radius: 14px; box-shadow: 0 6px 24px #1b337324; }
-/* 只有抖音电脑报告需要并排显示三个载体，其他模板保留原来的预览宽度。 */
-@container (min-width: 601px) {
-  .center-home[data-scope="douyin"] .center-canvas:not(.is-phone):has(iframe) {
-    display:block; padding-inline:0; overflow:auto;
-  }
-  .center-home[data-scope="douyin"] .center-canvas:not(.is-phone) iframe {
-    display:block; margin-inline:auto; width:var(--report-width,1480px);
-    height:var(--report-height,100%); min-height:100%;
-  }
+/* 抖音只使用宽图，小窗口也可按原始大小双向滚动。 */
+.center-home[data-scope="douyin"] .center-tools { flex-wrap:wrap; }
+.center-home[data-scope="douyin"] .center-tools .segmented { display:flex; }
+.center-home[data-scope="douyin"] .center-canvas:has(iframe) {
+  display:block; padding-inline:0; overflow:auto; scrollbar-gutter:stable;
 }
+.preview-sheet { margin-inline:auto; overflow:clip; }
+.preview-sheet iframe { display:block; transform-origin:top left; }
 .center-canvas .empty { max-width: 390px; padding: 25px 12px; }
 .center-canvas .empty a { padding: 9px 12px; }
 @media (prefers-color-scheme: dark) {

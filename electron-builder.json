@@ -6,6 +6,9 @@
   "directories": {
     "output": "release"
   },
+  "nsis": {
+    "deleteAppDataOnUninstall": false
+  },
   "files": [
     "dist/desktop/**",
     "dist-electron/**",

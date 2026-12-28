@@ -54,8 +54,12 @@ static class ContactMatch {
     }
 
     public static bool ReportPictureWidth(string name, int width) {
-        return ReportPicture(name) && (width == 1320 ||
-            (width == 2960 && name.StartsWith("抖音数据-", StringComparison.Ordinal)));
+        // 与 douyinWidth 的两倍截图一致。月报可按周分段或按天横排。
+        if (name == "抖音数据-日报.png") return width == 3740;
+        if (name == "抖音数据-周报.png") return width == 3940;
+        if (name == "抖音数据-月报.png") return width == 3940 ||
+            (width > 3940 && width <= 8924 && (width - 740) % 264 == 0);
+        return width == 1320 && ReportPicture(name);
     }
 
     public static bool ReportGroupName(string name) {

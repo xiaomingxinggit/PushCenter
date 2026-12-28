@@ -2,9 +2,9 @@ import { randomUUID } from 'node:crypto'
 import { mkdir, rm, rmdir, writeFile } from 'node:fs/promises'
 import { join, resolve } from 'node:path'
 import type { Contact, Delivery, Preview, PictureBatch, BatchResult, StudioGroup } from '../../src/runtime.ts'
-import { clean, intervalLabel, periodRange, rangeFor, titles, validDay, type Period, type Range } from '../../src/center/common.ts'
-import { attachmentName, reportTitles, type PictureLayout, type Scope } from '../../src/center/attachments.ts'
-import { segmentKeys, shopNames, tradeScopes, tradeSource } from '../../src/modules/operations/model.ts'
+import { calendarDays, clean, douyinRange, intervalLabel, periodRange, rangeFor, titles, validDay, type Period, type Range } from '../../src/center/common.ts'
+import { attachmentName, douyinPage, reportTitles, type PictureLayout, type Scope } from '../../src/center/attachments.ts'
+import { segmentKeys, shopNames, tradeSource } from '../../src/modules/operations/model.ts'
 import { shortStore } from '../../src/center/shops.ts'
 
 type Selection = { date: string; period: Period; kind: Scope }
@@ -18,7 +18,48 @@ const policy = '<meta http-equiv="Content-Security-Policy" content="default-src 
 
 export type ReportOriginal=(range:Range,period:Period,kind:'video'|'pdd')=>string|undefined
 
-function checkDocument(html: string, title: string, interval: string, kind: Scope) {
+function validDouyin(body:string,range:Range,period:Period) {
+  const page=douyinPage(body)
+  const dates=calendarDays(range)
+  if (!page || page.period!==period || page.days!==dates.length ||
+      (page.layout!==period && !(period==='month' && page.layout==='split')) ||
+      !body.includes('<article id="douyin-page" data-source="'+tradeSource+'"') ||
+      !body.includes('<section class="goalSection" data-month="'+range.end.slice(0,7)+'"')) return false
+  const labels=shopNames.map(name=>clean(shortStore(name)))
+  const cards=Array.from(body.matchAll(/data-trend-shop="([^"]+)"/g),m=>m[1])
+  if (cards.length!==labels.length || cards.some((name,i)=>name!==labels[i])) return false
+
+  // 自然周分段时，各段保留月累计、周小计，最后一段另有全期汇总。
+  const split=page.layout==='split'
+  const sections:string[][]=[]
+  for (const date of dates) {
+    if (!sections.length || (split && new Date(date).getUTCDay()===1)) sections.push(['month'])
+    sections.at(-1)!.push(date)
+  }
+  if (split) for (const columns of sections) columns.push('part')
+  if (period!=='day') sections.at(-1)!.push('total')
+  const metrics=['gmv','gsv','ad','estimatedCommission','roi','netRoi']
+  const blocks=Array.from(body.matchAll(/<tbody data-store="([^"]+)"[^>]*>([\s\S]*?)<\/tbody>/g))
+  if (blocks.length!==sections.length*labels.length) return false
+  for (const [i,[,name,rows]] of blocks.entries()) {
+    const columns=sections[Math.floor(i/labels.length)]
+    const cells=Array.from(rows.matchAll(/<td data-column="([^"]+)" data-value="(\w+)"/g))
+    if (name!==labels[i%labels.length] || cells.length!==columns.length*metrics.length ||
+        cells.some(([,column,metric],j)=>column!==columns[j%columns.length] || metric!==metrics[Math.floor(j/columns.length)])) return false
+  }
+
+  const tables=Array.from(body.matchAll(/<table class="channel" data-channel-shop="([^"]+)"[^>]*>([\s\S]*?)<\/table>/g))
+  if (tables.length!==labels.length) return false
+  return tables.every(([,name,rows],i)=>{
+    const expected=new Set(segmentKeys.flatMap(key=>metrics.filter(id=>id!=='estimatedCommission').map(id=>key+':'+id)))
+    const cells=rows.matchAll(/<td data-segment="(\w+)" data-metric="(\w+)"/g)
+    for (const [,key,id] of cells) if (!expected.delete(key+':'+id)) return false
+    return name===labels[i] && !expected.size
+  })
+}
+
+function checkDocument(html: string, title: string, range: Range, kind: Scope, period:Period) {
+  const interval=intervalLabel(range)
   const bad = new Error('报告内容与预览周期或模板不符，请重新生成。')
   // 视频标题可包含网址等普通文字。仅跳过模板内已经过 React 转义的纯文本，仍检查所有标签及属性。
   const markup=kind==='video' ? html.replace(/<span class="video-title">[^<>]*<\/span>/g,'') : html
@@ -35,16 +76,7 @@ function checkDocument(html: string, title: string, interval: string, kind: Scop
   const hosts = body.includes('class="pc-section pc-people"') && body.includes('class="pc-person"')
   if (ops !== (kind === 'shop') || douyin !== (kind==='douyin') || hosts !== (kind === 'studio') ||
       video !== (kind==='video') || pdd !== (kind==='pdd')) throw bad
-  if (douyin) {
-    if (!body.includes('<article id="douyin-page" data-source="'+tradeSource+'"') ||
-        !body.includes(interval.replaceAll('-','.')) || body.split('<table ').length!==segmentKeys.length+1) throw bad
-    for (const key of segmentKeys) {
-      const table=body.split('data-segment="'+key+'">')[1]?.split('</table>')[0]
-      if (!table?.startsWith('<caption>'+tradeScopes[key].label+'</caption>') ||
-          shopNames.some(shop=>!table.includes('<th scope="col">'+shortStore(shop)+'</th>')) ||
-          ['ad','gmv','gsv','roi','netRoi'].some(id=>table.split('data-metric="'+id+'"').length!==2)) throw bad
-    }
-  }
+  if (douyin && (!body.includes(interval.replaceAll('-','.')) || !validDouyin(body,range,period))) throw bad
   if (ops && !body.includes('<article id="op-page" data-source="'+tradeSource+'"')) {
     throw new Error('请用全店成交分析的成交概览重新生成报告。')
   }
@@ -57,16 +89,15 @@ function checkDocument(html: string, title: string, interval: string, kind: Scop
 
 export function parsePreview(raw: unknown, original?:ReportOriginal) {
   const { name, bytes, date, period, kind, images, layout='phone' } = (raw ?? {}) as Preview & Selection
-  if (layout!=='phone' && !(kind==='douyin' && layout==='desktop')) throw new Error('报告图片版式无效。')
+  if (layout!=='phone' && !(kind==='douyin' && ['desktop','wide'].includes(layout))) throw new Error('报告图片版式无效。')
   const range = typeof date === 'string' && validDay(date) && (kind === 'studio' && period === 'day'
-    ? { start:date, end:date } : rangeFor(date, period))
+    ? { start:date, end:date } : kind==='douyin' ? douyinRange(date, period) : rangeFor(date, period))
   if (!range || typeof kind!=='string' || !Object.hasOwn(reportTitles,kind) || !(bytes instanceof Uint8Array) || !bytes.length ||
     bytes.length > 4 * 1024 * 1024 || !Array.isArray(images)) throw new Error('请选择有效的报告。')
-  const interval = intervalLabel(range)
   const title = reportTitles[kind] + titles[period]
   if (name !== title + '_' + range.start + '.html') throw new Error('报告名称与周期不符。')
   const html = new TextDecoder('utf-8', { fatal:true }).decode(bytes)
-  checkDocument(html,title,interval,kind)
+  checkDocument(html,title,range,kind,period)
   // 按本机配置及本期归档重新渲染，逐字比对店铺、指标及日期。
   if ((kind==='video' || kind==='pdd') && original?.(range,period,kind)!==html) {
     const source=kind==='video' ? '视频组报告与本期千川归档' : '拼多多报告与本期经营归档'
@@ -75,7 +106,7 @@ export function parsePreview(raw: unknown, original?:ReportOriginal) {
   if (images.length !== 1 || images[0]?.kind !== kind || images[0].html !== html) {
     throw new Error('图片与原始报告不符。')
   }
-  return { name, bytes, date, period, kind, images, range, ...(kind==='douyin' ? {layout} : {}) }
+  return { name, bytes, date, period, kind, images, range, ...(kind==='douyin' ? {layout:'desktop' as const} : {}) }
 }
 
 export function parseDelivery(raw: unknown, original?:ReportOriginal) {
@@ -109,7 +140,13 @@ export function parseStudioGroup(raw:unknown):StudioGroup {
 
 // 人数变化或页面重载不允许自动重发。历史主播群的键保持不变。
 export const reportGroupKey=(date:string,group:StudioGroup,kind:Scope,period:Period='day')=>{
-  const key=period==='day'?date:period+':'+periodRange(date,period).start
+  let key=date
+  if (period!=='day') {
+    const range=periodRange(date,period)
+    key=period+':'+range.start
+    // 抖音传入已核验的截止日。仅未结束的周、月另记，完整周期沿用历史键。
+    if (kind==='douyin' && date!==range.end) key+=':through:'+date
+  }
   return [kind+'-group',key,group.organization.replaceAll('（','(').replaceAll('）',')'),group.name.replaceAll('（','(').replaceAll('）',')')].join(':')
 }
 export const studioGroupKey=(date:string,group:StudioGroup)=>reportGroupKey(date,group,'studio')
@@ -289,7 +326,7 @@ export async function sendPictures(root: string, raw: unknown, handlers: BatchHa
     for (const target of [...people,...chats]) {
       try {
         if ('nickname' in target) await handlers.submit(id,filename,target)
-        else await handlers.submitGroup!(id,filename,target,report.range.start,report.kind,report.period)
+        else await handlers.submitGroup!(id,filename,target,report.kind==='douyin'?report.range.end:report.range.start,report.kind,report.period)
         submitted++
         handlers.progress?.(submitted)
       } catch (e) {

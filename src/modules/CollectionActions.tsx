@@ -1,7 +1,7 @@
 import { useState } from 'react'
 import { Icon } from '../center/Icon.tsx'
 import type { CollectionProps } from '../center/catalog.ts'
-import { clean, intervalLabel, rangeFor, todayShanghai } from '../center/common.ts'
+import { clean, douyinRange, intervalLabel, rangeFor, todayShanghai } from '../center/common.ts'
 import { useHostData } from './host-performance/session.tsx'
 import { useOperations } from './operations/session.tsx'
 import { sameCollection } from './operations/runtime.ts'
@@ -31,7 +31,7 @@ export function CollectionActions({ scope, date, period }: CollectionProps) {
   if ((studio && !host.api) || (shop && !ops.desktop) || (materials && !video.desktop) || (overview && !pdd.desktop)) return null
 
   const range = scope === 'studio' && period === 'day' && date === todayShanghai()
-    ? { start: date, end: date } : rangeFor(date, period)
+    ? { start: date, end: date } : scope === 'douyin' ? douyinRange(date, period) : rangeFor(date, period)
   const manual = studio && (host.roster.manual || Object.keys(host.files).length > 0)
   const conflict = (studio && (host.pending || !!host.busy || ops.busy || video.busy)) ||
     (shop && (ops.busy || ops.loading || !!host.state?.syncing || !!host.busy)) ||

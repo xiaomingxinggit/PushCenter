@@ -2,7 +2,7 @@ import { randomUUID } from 'node:crypto'
 import { shortStore } from '../../src/center/shops.ts'
 import { dailyTrade, rangeFor } from '../../src/modules/operations/model.ts'
 import { inProgress, type Job, type Request } from '../../src/modules/operations/runtime.ts'
-import type { Range } from '../../src/center/common.ts'
+import { douyinRange, type Range } from '../../src/center/common.ts'
 import type { OperationsArchive } from './operations-archive.ts'
 
 type Driver = (range: Range, signal: AbortSignal, progress: (message: string, completed: number, retained?: string[]) => void) => Promise<unknown>
@@ -36,7 +36,7 @@ export class OperationJobs {
     if (inProgress(this.job)) throw new Error('已有运营采集正在进行。')
     const { date, period, source='shop' } = (input ?? {}) as Request
     if (source!=='shop' && source!=='douyin') throw new Error('请选择有效的抖店报告。')
-    const range = typeof date === 'string' && rangeFor(date, period)
+    const range = typeof date === 'string' && (source==='douyin' ? douyinRange(date, period) : rangeFor(date, period))
     if (!range) throw new Error('请选择有效日期，最晚统计到北京时间昨天。')
     this.cancel = new AbortController()
     this.retained = []

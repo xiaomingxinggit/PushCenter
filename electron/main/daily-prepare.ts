@@ -10,10 +10,11 @@ import type { PddJobs } from './pdd.ts'
 import type { Prepare } from './daily-task.ts'
 import { parsePreview, type ReportOriginal } from './delivery.ts'
 import { shopLabels } from '../../src/center/shops.ts'
-import { calendarDays, periodRange, type Period, type Range } from '../../src/center/common.ts'
+import { addDays, calendarDays, periodRange, type Period, type Range } from '../../src/center/common.ts'
 import type { Hour } from '../../src/modules/host-performance/roi.ts'
 import type { Slot } from '../../src/modules/host-performance/workbooks.ts'
 import { requireRosterDate } from '../../src/modules/host-performance/daily.ts'
+import { douyinTrendRanges } from '../../src/modules/operations/model.ts'
 
 type Host = Awaited<ReturnType<typeof registerHostPerformance>>
 type Sender = (request:DailyPreview & PictureBatch, capture:LocalConfig['capture'],
@@ -150,7 +151,16 @@ export function prepareDaily(config:Required<Pick<LocalConfig,'capture'|'renderD
       const dates=calendarDays(range)
       if (dates.some(day=>!db.tradeBatch({start:day,end:day}))) await collectShop(operations,range,period,kind,signal)
       const batches=dates.map(day=>db.dailyBatch(day,0))
-      report=config.renderDaily({kind,date,period,labels,batches})
+      // 上月月初起覆盖跨月周、前一日和长短月的完整比较期。只读已有归档。
+      const {previous}=douyinTrendRanges(range.end)
+      for (const day of calendarDays({start:previous.start,end:addDays(range.start,-1)})) {
+        try {
+          const saved=db.tradeBatch({start:day,end:day})
+          if (saved) batches.push(saved)
+        } catch { continue }
+      }
+      const goal=db.listDouyinGoals().find(g=>g.month===range.end.slice(0,7))
+      report=config.renderDaily({kind,date,period,labels,batches,goal})
     } else {
       const saved=db.tradeBatch(range)
       if (!saved) await collectShop(operations,range,period,kind,signal)
@@ -159,9 +169,10 @@ export function prepareDaily(config:Required<Pick<LocalConfig,'capture'|'renderD
       report=config.renderDaily({kind,date,period,labels,batch})
     }
     if (report.date!==date || report.period!==period || report.kind!==kind) throw new Error('生成的报告日期或类型有误。')
-    const {html}=parsePreview(report,config.reportOriginal).images[0]
+    const preview=parsePreview(report,config.reportOriginal)
+    const {html}=preview.images[0]
     signal.throwIfAborted()
-    const picture=await config.capture(html)
+    const picture=await config.capture(html,preview.layout)
     return (targets,progress,beforeSubmit)=>send({...report,...targets,batchId:randomUUID(),formats:[kind]},async source=>{
       if (source!==html) throw new Error('报告图片与本轮数据不符。')
       return picture

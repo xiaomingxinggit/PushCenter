@@ -35,6 +35,7 @@ test('报告工具沿用四类统计口径，不传排班原件、素材编号�
     {...source,source:videoSource,accounts:[{shop,name:'样例店',accountId:'id-private',materials:[material],liveMaterials:[]}]},
   ]}))
   const results=await Promise.all(['studio','shop','douyin','video'].map(kind=>run(kind)))
+  assert.deepEqual(Object.keys(results[2] as object).sort(),['collectedAt','end','groups','start'])
   const data=JSON.stringify(results)
   assert.match(data,/12\.3/)
   assert.match(data,/"afterRoi":3\.2/)

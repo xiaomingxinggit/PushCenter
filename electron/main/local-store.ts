@@ -18,6 +18,7 @@ import { mergeSnapshots, stores, type Snapshot, type Store } from '../../src/mod
 import { dailyReport, requireRosterDate } from '../../src/modules/host-performance/daily.ts'
 import type { Slot } from '../../src/modules/host-performance/workbooks.ts'
 import { parseBatch, parseCollection, tradeSource, type Batch } from '../../src/modules/operations/model.ts'
+import { parseDouyinGoal, type DouyinGoal } from '../../src/modules/operations/goals.ts'
 import { addDays, clean, periods, todayShanghai, type Range } from '../../src/center/common.ts'
 
 type Kind = 'host' | 'shop'
@@ -81,6 +82,11 @@ export class LocalStore {
           shop TEXT NOT NULL, start TEXT NOT NULL, end TEXT NOT NULL,
           captured INTEGER NOT NULL, payload TEXT NOT NULL CHECK (json_valid(payload)),
           PRIMARY KEY (source,shop,start,end)
+        ) STRICT;
+        CREATE TABLE IF NOT EXISTS douyin_goals (
+          month TEXT PRIMARY KEY,
+          gsv_cents INTEGER NOT NULL CHECK(gsv_cents>0),
+          roi REAL NOT NULL CHECK(roi>0)
         ) STRICT;
         CREATE TABLE IF NOT EXISTS video_reports (
           profile TEXT NOT NULL, start TEXT NOT NULL, end TEXT NOT NULL,
@@ -234,6 +240,19 @@ export class LocalStore {
     checkpoint: async <T>(data: T | null) => {
       this.db.prepare("UPDATE state SET value=? WHERE key='progress'").run(JSON.stringify(data))
     },
+  }
+
+  listDouyinGoals():DouyinGoal[] {
+    return this.db.prepare('SELECT month,gsv_cents/100.0 AS gsv,roi FROM douyin_goals ORDER BY month DESC')
+      .all().map(parseDouyinGoal)
+  }
+
+  saveDouyinGoal(input:unknown):DouyinGoal {
+    const goal=parseDouyinGoal(input)
+    this.db.prepare(`INSERT INTO douyin_goals(month,gsv_cents,roi) VALUES(?,?,?)
+      ON CONFLICT(month) DO UPDATE SET gsv_cents=excluded.gsv_cents,roi=excluded.roi`)
+      .run(goal.month,Math.round(goal.gsv*100),goal.roi)
+    return goal
   }
 
   readonly operations = {

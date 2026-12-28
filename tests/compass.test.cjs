@@ -1,7 +1,30 @@
 const { test } = require('node:test')
 const assert = require('node:assert/strict')
 const { shopIds, checkedShop, configPath, tradeQuery, configuredIndicators, readCard, checkPeriod } = require('../electron/collector/compass.cjs')
-const {config,card,indicators}=require('./trade-fixture.cjs')
+const {config,card,indicators,summary}=require('./trade-fixture.cjs')
+const {commissionQuery,readCommission}=require('../electron/collector/trade.cjs')
+
+test('收支概况仅取同店全店当期预估达人佣金，核对区间和成交金额，保留零',()=>{
+  const range={start:'2026-02-01',end:'2026-02-01'}
+  const url=new URL(commissionQuery(range),'https://compass.jinritemai.com')
+  assert.equal(url.pathname,'/compass_api/shop/common/homepage/summary_core_index_v3')
+  assert.equal(url.searchParams.get('date_type'),'999')
+  const read=(body)=>readCommission(body,range,'123',150.02)
+  assert.equal(read(summary(15002,0)),0)
+  assert.equal(read(summary(15002,333)),3.33)
+  for(const patch of [{shop_id:'321'},{date_type:2},{end_date:'2026-02-02'},{operate_type:2},{terminal_code:'pc'}]){
+    const bad=summary(15002)
+    bad.data.module_data.homepage_core_index.compass_general_multi_index_card_value.meta=patch
+    assert.throws(()=>read(bad),/店铺|日期|筛选/)
+  }
+  assert.throws(()=>read(summary(15001)),/成交金额/)
+  for(const value of [null,undefined,{}, {unit:4,value:888},{unit:3,value:'123'},{unit:3,value:-1},{unit:3,value:0.01}]){
+    const bad=summary(15002)
+    const row=bad.data.module_data.homepage_core_index.compass_general_multi_index_card_value.data[0]
+    row.real_commission={index_value:{value}}
+    assert.throws(()=>read(bad),/佣金/)
+  }
+})
 
 test('专用窗口的罗盘店名和编号必须一致', () => {
   const [name, other] = Object.keys(shopIds)

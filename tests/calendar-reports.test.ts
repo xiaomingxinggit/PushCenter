@@ -146,6 +146,55 @@ test('仅复用内容、版式相同的最后一张手动预览图，失败可�
   assert.equal((await capture('甲','phone'))[0],5)
 })
 
+test('抖音三期全店首列比较上月同期，周月报按日展开并以汇总收尾，导出校验每店日期',async t=>{
+  const dir=await mkdtemp(join(tmpdir(),'pc-douyin-columns-'))
+  const server=await createServer({configFile:false,cacheDir:join(dir,'vite'),server:{middlewareMode:true,watch:null,hmr:false,ws:false},
+    optimizeDeps:{noDiscovery:true}})
+  t.after(async()=>{await server.close();await rm(dir,{recursive:true,force:true,maxRetries:5})})
+  const {renderDaily}=await server.ssrLoadModule('/src/modules/daily-preview.ts')
+  const {douyinDocument}=await server.ssrLoadModule('/src/modules/operations/DouyinMessage.tsx')
+  const {douyinReport}=await server.ssrLoadModule('/src/modules/operations/model.ts')
+  const date='2026-05-31'
+  const batches=calendarDays({start:'2026-04-01',end:date}).map(day=>({
+    start:day,end:day,collectedAt:'2026-06-01T05:00:00Z',source:'trade_shop_trade_overview',
+    shops:shopNames.map(shop=>({shop,indicators,estimatedCommission:1,current:{...values,income_amt:day<'2026-05'?31:60},
+      previous:values,segments:segments(values)})),
+  }))
+  for (const period of periods) {
+    const range=periodRange(date,period)
+    const days=calendarDays(range)
+    const goal={month:'2026-05',gsv:100,roi:50}
+    const preview=renderDaily({kind:'douyin',date,period,batches,goal})
+    const html:string=preview.images[0].html
+    const report=douyinReport(batches,range,period)
+    const manual=douyinDocument(report,period,goal)
+    assert.equal(manual.html,html)
+    assert.match(manual.text,/本月累计[\s\S]*1,860\.00[\s\S]*↑100\.00%/)
+    assert.doesNotMatch(html+manual.text,/\u00b7|NaN|undefined|Infinity/)
+    assert.ok(html.indexOf('class="goalSection"')<html.indexOf('class="overview"'))
+    assert.match(html,/月度目标[\s\S]*93\.00%[\s\S]*综合营销 ROI[\s\S]*1\.00%/)
+    assert.match(manual.text,/三店合计[\s\S]*93\.00%[\s\S]*综合营销 ROI[\s\S]*1\.00%/)
+    assert.match(douyinDocument(report,period,{...goal,month:'2026-04'}).html,/未设置/)
+    const variants=[manual,...period==='month'?[douyinDocument(report,period,goal,'month')]:[]]
+    for(const draft of variants){
+      const markup=draft.html
+      assert.equal(markup.split('data-trend-shop=').length,4)
+      assert.equal(markup.split('data-channel-shop=').length,4)
+      assert.equal(markup.split('data-segment=').length,136)
+      for(const day of days)assert.equal(markup.split('data-column="'+day+'"').length,19)
+      assert.equal(markup.split('data-column="total"').length,period==='day'?1:19)
+      if(period!=='day'){
+        assert.match(markup,/data-column="total" data-value="gmv"[^>]*>[\s\S]*?(420|1,860)\.00/)
+        assert.doesNotMatch(markup,/<td data-column="\d{4}-[^<]+>(?:(?!<\/td>)[\s\S])*?%<\/small>/)
+      }
+      assert.deepEqual(parsePreview({...preview,images:draft.images,bytes:Buffer.from(markup)}).range,range)
+    }
+    assert.deepEqual(parsePreview(preview).range,range)
+    const wrong=html.replace('data-column="'+date+'"','data-column="2026-05-02"')
+    assert.throws(()=>parsePreview({...preview,bytes:new TextEncoder().encode(wrong),images:[{kind:'douyin',html:wrong}]}),/报告内容/)
+  }
+})
+
 test('抖音手动导图、复制和群发沿用预览版式，缺全店载体或版式异常时拒绝投递',async t=>{
   const dir=await mkdtemp(join(tmpdir(),'pc-layout-'))
   t.after(()=>rm(dir,{recursive:true,force:true,maxRetries:5}))
@@ -157,7 +206,7 @@ test('抖音手动导图、复制和群发沿用预览版式，缺全店载体�
     shops:shopNames.map(shop=>({shop,indicators,current:values,previous:values,segments:segments(values)}))}]
   const report=renderDaily({kind:'douyin',date,batches})
   const html=report.images[0].html
-  assert.equal(parsePreview(report).layout,'phone')
+  assert.equal(parsePreview(report).layout,'desktop')
   assert.throws(()=>parsePreview({...report,layout:'bad'}),/版式/)
   for (const key of ['allLive','allCard','allVideo']) {
     const wrong=html.replace('data-segment="'+key+'"','data-segment="live"')
@@ -183,7 +232,7 @@ test('抖音手动导图、复制和群发沿用预览版式，缺全店载体�
     await sendPictures(folder,{...preview,batchId:randomUUID(),contacts:[contact],groups:[group],formats:['douyin']},
       {begin:()=>{},contacts:[contact],groups:[group],capture,submit:async()=>{},submitGroup:async()=>{}})
   }
-  assert.deepEqual(seen,['desktop','desktop','desktop','phone','phone','phone'])
+  assert.ok(seen.length>=4 && seen.every(mode=>mode==='desktop'))
 })
 
 test('连续日采集后周一恰逢月初，三份日周月报共用自然日数据，分周期防重且不请求当月累计',async t=>{
@@ -199,15 +248,11 @@ test('连续日采集后周一恰逢月初，三份日周月报共用自然日�
   const config:LocalConfig={
     appDir:dir,appData:dir,temp:dir,native:'',scheduleDir:dir,openFolder:invalid,renderDaily,
     capture:async (html,layout)=>{
-      assert.notEqual(layout,'desktop','定时任务固定生成手机长图')
+      assert.equal(layout,html.includes('id="douyin-page"')?'desktop':undefined)
       if (html.includes('id="douyin-page"')) {
-        const groups=html.split('<section ').slice(1)
-        assert.equal(groups.length,3)
-        assert.deepEqual(groups.map(g=>g.match(/<h2>([^<]+)<\/h2>/)?.[1]),['全店','自营','合作'])
-        assert.deepEqual(groups.map(g=>Array.from(g.matchAll(/data-segment="(\w+)"/g),m=>m[1])),
-          [['allLive','allVideo','allCard'],['live','video','card'],['partnerLive','partnerVideo','partnerCard']])
-        for (const section of groups) assert.deepEqual(Array.from(section.matchAll(/<thead><tr><th scope="col">([^<]+)/g),m=>m[1]),
-          ['直播','短视频','商品卡'])
+        assert.equal(html.split('data-channel-shop=').length,4)
+        assert.equal(html.split('data-segment=').length,136)
+        if(html.includes('data-period="month"'))assert.match(html,/data-layout="split"/)
       }
       reports.push(html.match(/<title>([^<]+)<\/title>/)?.[1]??'')
       return Buffer.from('模拟测试图片')

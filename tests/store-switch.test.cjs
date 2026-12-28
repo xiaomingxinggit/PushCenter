@@ -100,7 +100,7 @@ for (const mode of ['default', 'selected', 'alias', 'foreign', 'manual']) {
       async click(){},async waitFor(){},isVisible:async()=>false,count:async()=>1,boundingBox:async()=>({y:20}),
     }
     const doudian={
-      async addInitScript(){},async goto(){},url:()=>'https://fxg.jinritemai.com/',
+      async addInitScript(){},async goto(){},async waitForLoadState(){},url:()=>'https://fxg.jinritemai.com/',
       getByText:()=>link,locator:()=>link,waitForEvent:async()=>popup,
     }
     const browser={
@@ -212,13 +212,19 @@ for (const { title, flaky, embedded, manual } of [
   assert.deepEqual(targets,manual?[stores[0]]:[stores[1],stores[0]])
 })
 
-for(const mode of ['alreadyLive','cancel','wrongId','manualChange','wrongName','same','otherStore','menuGone','popup']) {
-  test('千川直播账户收尾核验 '+mode,async()=>{
+for(const mode of ['alreadyLive','cancel','slowRestore','wrongId','manualChange','wrongName','same','otherStore','menuGone','popup']) {
+  test('千川直播账户收尾核验 '+mode,async t=>{
     const base='示例女鞋旗舰店', live=base+'-6'
     const controller=new AbortController()
     let current=mode==='alreadyLive'?live:base
     let account=current===base?'11':'12', held=false
     const chosen=[]
+    let advance
+    if (mode==='slowRestore') t.mock.method(AbortSignal,'timeout',ms=>{
+      const timer=new AbortController()
+      advance=elapsed=>{ if (elapsed>=ms) timer.abort() }
+      return timer.signal
+    })
     const page={
       url:()=>'https://qianchuan.jinritemai.com/home?aavid='+account,
       isClosed:()=>false,
@@ -231,6 +237,7 @@ for(const mode of ['alreadyLive','cancel','wrongId','manualChange','wrongName','
         async click(){
           if (!this.target) return
           chosen.push(this.target)
+          if (held && mode==='slowRestore') advance(15000)
           current=this.target
           account=current===base ? (mode==='wrongId'?'13':'11') : '12'
         },
@@ -254,7 +261,7 @@ for(const mode of ['alreadyLive','cancel','wrongId','manualChange','wrongName','
       await switcher.restore()
       assert.equal(current,mode==='otherStore'?'示例鞋类旗舰店':base)
       assert.equal(account,'11')
-      assert.deepEqual(chosen,mode==='alreadyLive'?[base]:mode==='cancel'?[live,base]:[])
+      assert.deepEqual(chosen,mode==='alreadyLive'?[base]:['cancel','slowRestore'].includes(mode)?[live,base]:[])
     }
   })
 }

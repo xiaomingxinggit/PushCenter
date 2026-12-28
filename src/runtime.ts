@@ -59,11 +59,6 @@ declare global {
 // 允许外层读出内嵌报告的高度并接收右键。禁止报告运行脚本、跳转顶层页面、提交表单或打开新窗口。
 export const previewSandbox='allow-same-origin'
 
-// 对应 douyin-wide.css 的断点。缩小窗口或分屏也能改变实际版式。
-export function previewLayout(frame: HTMLIFrameElement): PictureLayout {
-  return frame.clientWidth>=690 ? 'desktop' : 'phone'
-}
-
 export function bindPreview(request: Preview) {
   const frame = document.querySelector<HTMLIFrameElement>('iframe[title="推送预览"]')
   const option = document.querySelector<HTMLSelectElement>('#message-template')?.selectedOptions[0]
@@ -72,8 +67,7 @@ export function bindPreview(request: Preview) {
     frame.getAttribute('srcdoc') !== new TextDecoder().decode(request.bytes)) {
     throw new Error('当前报告已变化，请核对预览后再试。')
   }
-  // 手动导出、复制和推送在这里核对同一个预览窗口。小窗口按实际显示的版式处理。
-  const layout=previewLayout(frame)
+  // 抖音的预览缩放只改变阅读尺寸，复制、导出和推送始终使用原始宽图。
   const kind=option.dataset.scope
-  return { ...request, date, kind, period: option.dataset.period, ...(kind==='douyin' ? {layout} : {}) }
+  return { ...request, date, kind, period: option.dataset.period, ...(kind==='douyin' ? {layout:'desktop' as const} : {}) }
 }

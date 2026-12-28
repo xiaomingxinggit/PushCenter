@@ -60,9 +60,10 @@ async function collectors(hub,reveal,shell) {
     const trade=steps.filter(e=>e.shop===shop && e.source==='compass' && e.host==='compass.jinritemai.com' && e.http)
     assert.ok(trade.some(e=>!e.total))
     assert.deepEqual(trade.filter(e=>e.unit==='项').map(e=>[e.completed,e.total]),
-      Array.from({length:11},(_,i)=>[[i,11],[i+1,11]]).flat())
+      Array.from({length:12},(_,i)=>[[i,12],[i+1,12]]).flat())
   }
   assert.deepEqual(batch.shops.map(item=>item.current.pay_amt),[1,1.01,1.02])
+  assert.deepEqual(batch.shops.map(item=>item.estimatedCommission),[.17,.18,.19])
   for (const [i,{segments}] of batch.shops.entries()) {
     assert.deepEqual(['allLive','allVideo','allCard','live','video','card','partnerLive','partnerVideo','partnerCard'].map(k=>segments[k].current.pay_amt),
       [200,300,400,500,600,700,800,900,1000].map(v=>(v+i)/100))
@@ -118,7 +119,7 @@ async function collectors(hub,reveal,shell) {
   assert.deepEqual(product.accounts.map(a=>a.liveMaterials[0].spendFen),[70700,90800,70800,70900])
   const replayed=options.video.queries.filter(({body})=>body.OrderBy)
   assert.equal(options.video.switchedAfterLive,true,'先等默认直播榜加载完成，再切换到商品卡')
-  assert.equal(replayed.length,8)
+  assert.equal(replayed.length,8,'商品卡共 107 条，四个账户的双榜仍只各查一次')
   for (const id of ['701','702','703','902']) {
     assert.deepEqual(replayed.filter(q=>q.id===id).map(q=>q.body.Filters.Conditions[1].Values[0]).sort(),['1','2'])
   }
@@ -126,8 +127,10 @@ async function collectors(hub,reveal,shell) {
   assert.equal(options.video.visits.at(-1),'701','完成视频素材统计后恢复入口账户')
   assert.ok(replayed.every(q=>q.session===shops[0].name),'所有账户应在同一个千川会话完成')
   assert.ok(replayed.every(({body})=>body.StartTime===range.start+' 00:00:00' &&
-    body.EndTime===range.end+' 23:59:59' && body.OrderBy[0].Field==='stat_cost_for_roi2'))
-  assert.ok(steps.some(e=>e.source==='video' && e.http))
+    body.EndTime===range.end+' 23:59:59' && body.OrderBy[0].Field==='stat_cost_for_roi2' &&
+    body.OrderBy[0].Type===2 && body.PageParams.Offset===0 && body.PageParams.Limit===100))
+  assert.deepEqual(steps.filter(e=>e.source==='video' && e.http && e.unit==='条').map(e=>[e.completed,e.total]),
+    Array.from({length:4},()=>[[100,100],[7,7]]).flat())
   assert.deepEqual(hub.state().tabs,[])
   // 另一家店已经打开千川，只复用它的登录态，不要求重新进入抖店，也不改动手动页面。
   const manualId=hub.command({type:'open',shop:names[1],site:'shop'}).active

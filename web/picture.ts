@@ -3,7 +3,7 @@ import { pictureSize, type PictureLayout } from '../src/center/attachments.ts'
 
 // 专用无头窗口不接触商家的 Chrome 用户资料。只渲染已通过模板检查的内嵌 HTML。
 export async function renderWebPicture(html: string, layout?: PictureLayout): Promise<Buffer> {
-  const {width,scale}=pictureSize(layout)
+  const {width,scale,maxHeight}=pictureSize(layout,html)
   const browser = await chromium.launch({ channel: 'chrome', headless: true, timeout: 15000 })
   try {
     const page = await browser.newPage({
@@ -16,7 +16,7 @@ export async function renderWebPicture(html: string, layout?: PictureLayout): Pr
     const size = await page.evaluate(() => ({
       width: document.documentElement.scrollWidth, height: document.documentElement.scrollHeight,
     }))
-    if (size.width !== width || size.height < 400 || size.height > 5200) {
+    if (size.width !== width || size.height < 400 || size.height > maxHeight) {
       throw new Error('报告尺寸超出长图范围，请检查预览或导出 HTML。')
     }
     const capture = () => page.screenshot({ fullPage: true, type: 'png', scale: 'device', animations: 'disabled' })

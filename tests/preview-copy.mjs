@@ -2,7 +2,7 @@ import assert from 'node:assert/strict'
 
 // 使用真正的 ClipboardItem 和 PNG，只替换系统剪贴板写入，保留用户剪贴板。
 export async function checkPreviewCopy(page, exported) {
-  const wide=exported.readUInt32BE(16)===2960
+  const wide=exported.readUInt32BE(16)>1320
   const canvas=page.locator('.center-canvas')
   const frame=page.frameLocator('iframe[title="推送预览"]')
   const menu=page.getByRole('menuitem',{name:'复制图片',exact:true})
@@ -16,14 +16,18 @@ export async function checkPreviewCopy(page, exported) {
   })
   await canvas.scrollIntoViewIfNeeded()
   if (wide) {
-    await page.waitForFunction(()=>{
-      const el=document.querySelector('.center-canvas')
-      return el.scrollWidth>el.clientWidth && el.scrollHeight>el.clientHeight
-    },null,{timeout:4000})
-    await canvas.evaluate(el=>el.scrollTo(el.scrollWidth,el.scrollHeight))
-    const edges=await canvas.evaluate(el=>[el.scrollLeft,el.scrollTop,document.documentElement.scrollWidth<=innerWidth])
-    assert.ok(edges[0]>0 && edges[1]>0 && edges[2])
-    await canvas.evaluate(el=>el.scrollTo(125,90))
+    const fit=await page.getByRole('button',{name:'适合宽度',exact:true}).getAttribute('aria-pressed')==='true'
+    await page.waitForFunction(({fit,width})=>{
+      const el=document.querySelector('.center-canvas'),iframe=el.querySelector('iframe')
+      if(Math.abs(iframe.clientWidth-width)>1 || document.documentElement.scrollWidth>innerWidth) return false
+      return fit ? el.scrollWidth<=el.clientWidth+1 : el.scrollWidth>el.clientWidth && el.scrollHeight>el.clientHeight
+    },{fit,width:exported.readUInt32BE(16)/2},{timeout:4000})
+    if(!fit) {
+      await canvas.evaluate(el=>el.scrollTo(el.scrollWidth,el.scrollHeight))
+      const edges=await canvas.evaluate(el=>[el.scrollLeft,el.scrollTop])
+      assert.ok(edges[0]>0 && edges[1]>0)
+      await canvas.evaluate(el=>el.scrollTo(125,90))
+    }
   } else {
     assert.equal(await canvas.evaluate(el=>el.scrollLeft),0)
     await frame.locator('body').evaluate(()=>window.scrollTo(0,180))
@@ -60,12 +64,16 @@ export async function checkPreviewCopy(page, exported) {
   await page.evaluate(()=>{delete navigator.clipboard;delete window.previewPng})
 }
 
-// 在手机长图旁留白触发，验证权限错误、切换预览时取消正在生成的旧图片。
+// 验证剪贴板权限错误、手动缩放或切换页面时取消正在生成的图片。
 export async function checkCopyGuards(page) {
   const canvas=page.locator('.center-canvas')
   const menu=page.getByRole('menuitem',{name:'复制图片',exact:true})
   const request=async()=>{
-    await canvas.click({button:'right',position:{x:16,y:72}})
+    await canvas.scrollIntoViewIfNeeded()
+    // 窄屏时预览区在设置面板下方，等页面滚动事件结束后再打开菜单。
+    await page.evaluate(()=>new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(resolve))))
+    const box=await canvas.boundingBox()
+    await page.mouse.click(box.x+16,box.y+72,{button:'right'})
     await menu.click()
   }
   await page.evaluate(()=>{
@@ -90,10 +98,12 @@ export async function checkCopyGuards(page) {
     assert.equal(await page.evaluate(()=>window.writeAttempts),1,'切换后不得将旧版式的图片放入剪贴板')
     assert.equal(await page.locator('.preview-notice').count(),0)
   }
-  await cancelOnChange(()=>page.getByRole('button',{name:'电脑',exact:true}).click())
-  await cancelOnChange(async()=>{
-    await page.setViewportSize({width:440,height:956})
-    await page.waitForFunction(()=>document.querySelector('.center-canvas iframe').clientWidth<690)
+  await cancelOnChange(()=>page.getByRole('button',{name:'适合宽度',exact:true}).click())
+  await page.setViewportSize({width:440,height:956})
+  await page.waitForFunction(()=>{
+    const canvas=document.querySelector('.center-canvas')
+    return canvas.scrollWidth<=canvas.clientWidth+1 && canvas.querySelector('iframe').clientWidth>=1869
   })
+  await cancelOnChange(()=>page.getByRole('link',{name:'运营汇总',exact:true}).first().click())
   await page.evaluate(()=>{delete navigator.clipboard;delete window.writeAttempts})
 }

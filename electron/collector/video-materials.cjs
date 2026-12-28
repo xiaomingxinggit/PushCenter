@@ -1,10 +1,10 @@
-const { setTimeout: delay } = require('node:timers/promises');
 const { origin, paths, ReportError } = require('./network.cjs');
 const schema = require('./video-schema.json');
 
 const pageSize = 100;
 const accountChanged = '素材所属千川账户或店铺已变化，请重新核对。';
-const badPage = '千川素材分页不完整或已变化，请重新采集。';
+const badPage = '千川素材首页不完整或已变化，请重新采集。';
+const badOrder = '千川素材未按消耗降序返回，请重新采集。';
 const dateTime = /^\d{4}-\d\d-\d\d \d\d:\d\d:\d\d$/;
 const inScope = item => ['material_type', 'marketing_goal', 'advertiser_id', 'adlab_mode_fork'].includes(item?.Field);
 
@@ -58,14 +58,13 @@ function checkIdentity(json, target, account) {
         shopInfo?.shopName?.trim() !== target.shop) throw new ReportError(accountChanged);
 }
 
-function readPage(result, query, account, goal, previousTotal) {
+function readFirstPage(result, query, account, goal) {
     if (result?.status === 429) throw new ReportError('千川素材查询限流，请稍后重新采集。');
     if (!(result?.status >= 200 && result.status < 300) || String(result.response?.status_code) !== '0') {
         throw new ReportError('千川素材查询失败，请检查登录、验证或数据权限。');
     }
     const data = result.response.data;
     const stats = data?.StatsData;
-    const offset = query.PageParams.Offset;
     for (const meta of [data, stats, data?.PageParams, stats?.PageParams, data?.pagination, stats?.pagination]) {
         if (!meta) continue;
         if ([meta.aavid, meta.advertiser_id].some(id => id != null && String(id) !== account)) throw new ReportError(accountChanged);
@@ -76,16 +75,17 @@ function readPage(result, query, account, goal, previousTotal) {
             (meta.Filters != null && (!materialFilters(meta.Filters, account, goal) || !meta.Filters.Conditions.every(inScope)))) {
             throw new ReportError('千川素材范围不符。');
         }
+        if (meta.OrderBy != null && (meta.OrderBy[0]?.Field !== schema.metric ||
+            count(meta.OrderBy[0]?.Type) !== query.OrderBy[0].Type)) throw new ReportError(badOrder);
         const start = meta.Offset ?? meta.offset;
         const limit = meta.Limit ?? meta.limit ?? meta.PageSize ?? meta.pageSize;
         const page = meta.Page ?? meta.page;
-        if ((start != null && count(start) !== offset) || (limit != null && count(limit) !== pageSize) ||
-            (page != null && count(page) !== offset / pageSize + 1)) throw new ReportError(badPage);
+        if ((start != null && count(start) !== 0) || (limit != null && count(limit) !== pageSize) ||
+            (page != null && count(page) !== 1)) throw new ReportError(badPage);
     }
     const total = count(stats?.TotalCount);
     const rows = total === 0 && stats.Rows == null ? [] : stats?.Rows;
-    if (total === null || (previousTotal !== undefined && previousTotal !== total) || !Array.isArray(rows) ||
-        rows.length !== Math.min(pageSize, total - offset)) throw new ReportError(badPage);
+    if (total === null || !Array.isArray(rows) || rows.length !== Math.min(pageSize, total)) throw new ReportError(badPage);
     return { rows, total };
 }
 
@@ -121,42 +121,34 @@ async function topMaterials(record, goal, range, signal, verify, progress) {
         // 清理上次搜索的商品、素材和消耗区间，保留本次推广目标与投放模式。
         Filters: { ...body.Filters, Conditions: body.Filters.Conditions.filter(inScope) },
         Metrics: [schema.metric], OrderBy: [{ Field: schema.metric, Type: 2 }],
+        PageParams: { ...body.PageParams, Offset: 0, Limit: pageSize },
     };
-    const pages = new Set();
+    if (Object.hasOwn(query.PageParams, 'Page')) query.PageParams.Page = 1;
+    signal.throwIfAborted();
+    await verify();
+    signal.throwIfAborted();
+    const result = await record.replay(query);
+    signal.throwIfAborted();
+    await verify();
+    const { rows, total } = readFirstPage(result, query, account, goal);
+
     const costs = new Map();
     const top = [];
-    let total;
-    for (let offset = 0; ; offset += pageSize) {
-        signal.throwIfAborted();
-        if (offset >= 500 * pageSize) throw new ReportError('千川素材分页过多，请检查排序和查询范围。');
-        await verify();
-        signal.throwIfAborted();
-        const PageParams = { ...body.PageParams, Offset: offset, Limit: pageSize };
-        if (Object.hasOwn(PageParams, 'Page')) PageParams.Page = offset / pageSize + 1;
-        const payload = { ...query, PageParams };
-        const result = await record.replay(payload);
-        signal.throwIfAborted();
-        await verify();
-        const page = readPage(result, payload, account, goal, total);
-        total = page.total;
-        const materials = page.rows.map(row => material(row, account, goal)).filter(Boolean);
-        const key = materials.map(m => m.materialId).sort().join(',');
-        if (pages.has(key)) throw new ReportError(badPage);
-        pages.add(key);
-        for (const item of materials) {
-            const existing = costs.get(item.materialId);
-            if (existing !== undefined && existing !== item.spendFen) throw new ReportError(badPage);
-            if (existing === undefined && item.spendFen > 0) top.push(item);
-            costs.set(item.materialId, item.spendFen);
-        }
-        const scanned = offset + page.rows.length;
-        progress(scanned, total);
-        top.sort((a, b) => b.spendFen - a.spendFen || a.materialId.localeCompare(b.materialId));
-        top.splice(schema.limit);
-        // 即使首页已降序，也要确认后续分页完整，避免漏掉跨页同额或排序异常的素材。
-        if (scanned === total) return top;
-        await delay(250, undefined, { signal });
+    let previous = Infinity;
+    for (const row of rows) {
+        const item = material(row, account, goal);
+        if (!item) continue;
+        // 超过一页时必须确认服务端按消耗降序返回，否则无法只凭首页取前五。
+        if (total > rows.length && item.spendFen > previous) throw new ReportError(badOrder);
+        previous = item.spendFen;
+        const existing = costs.get(item.materialId);
+        if (existing !== undefined && existing !== item.spendFen) throw new ReportError(badPage);
+        if (existing === undefined && item.spendFen > 0) top.push(item);
+        costs.set(item.materialId, item.spendFen);
     }
+    progress(rows.length);
+    top.sort((a, b) => b.spendFen - a.spendFen || a.materialId.localeCompare(b.materialId));
+    return top.slice(0, schema.limit);
 }
 
 module.exports = { isMaterialList, topMaterials, checkIdentity };

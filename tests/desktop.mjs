@@ -620,6 +620,10 @@ async function checkBrowser({runtime,page}) {
           '</b></div></div><script>fetch("/ecomauth/loginv1/get_account_info")</script>',{headers:{'Content-Type':'text/html'}})
         if(pathname==='/ecomauth/loginv1/get_account_info')return Response.json({st:0,data:{account_name:store.name,account_id:store.compassId}})
         if(pathname==='/compass_api/config_center/shop/index_config')return Response.json(config)
+        if(pathname==='/compass_api/shop/common/homepage/summary_core_index_v3' && request.method==='GET'){
+          const params=new URL(request.url).searchParams
+          return Response.json({...store.summary,data:{...store.summary.data,...Object.fromEntries(params),shop_id:store.compassId}})
+        }
         if(pathname==='/compass_api/shop/common/trade/core_index_v3'){
           await pending
           const params=new URL(request.url).searchParams
@@ -630,7 +634,7 @@ async function checkBrowser({runtime,page}) {
         return new Response(null,{status:404})
       })
     }
-  },{sessions:shops.map(shop=>({...shop,dir:join(root,'shop-sessions',shop.compassId)})),config:trade.config(),
+  },{sessions:shops.map((shop,i)=>({...shop,dir:join(root,'shop-sessions',shop.compassId),summary:trade.summary(100,17+i)})),config:trade.config(),
     cards:Object.fromEntries(['0/0','0/1','0/2','0/3','1/1','1/2','1/3','2/1','2/2','2/3'].map((pair,i)=>[pair,trade.card(i*100)]))})
   const started=await page.evaluate(()=>window.desktopRuntime.modules.operations.collect({date:'2026-02-02',period:'day'}))
   assert.equal(started.state,'running')
@@ -639,7 +643,7 @@ async function checkBrowser({runtime,page}) {
   await link('内置浏览器').click()
   const panel=page.getByLabel('当前采集进度')
   await panel.getByText('HTTP 请求').waitFor()
-  await panel.locator('progress[max="11"][value="1"]').waitFor()
+  await panel.locator('progress[max="12"][value="1"]').waitFor()
   assert.doesNotMatch(await page.getByLabel('采集状态',{exact:true}).innerText(),/已停止/)
   await page.waitForFunction(()=>document.querySelector('.store-viewport')?.clientHeight>100)
   assert.equal((await embedded())[0].host,'compass.jinritemai.com')
@@ -653,7 +657,18 @@ async function checkBrowser({runtime,page}) {
   await link('抖音每日数据').click()
   await page.getByLabel('抖音数据日期').fill('2026-02-02')
   await page.locator('.douyin-summary table').last().waitFor()
-  assert.deepEqual(await page.locator('.douyin-summary h2').allTextContents(),['全店','自营','合作'])
+  assert.equal(await page.locator('.douyin-summary [data-trend-shop]').count(),3)
+  const goals=page.locator('.douyin-summary .goalSection')
+  assert.deepEqual(await goals.locator('.goalVal').allTextContents(),['—','—'])
+  assert.equal(await goals.locator('[data-goal="roi"] .goalYesterday b').textContent(),'0.31')
+  await button('设置月目标').click()
+  const goalEditor=page.locator('dialog.dy-goals')
+  assert.equal(await goalEditor.getByLabel('目标月份').inputValue(),'2026-02')
+  await goalEditor.locator('input[name=gsv]').fill('650000.28')
+  await goalEditor.getByLabel('综合营销 ROI 目标').fill('4.3')
+  await button('保存目标').click()
+  await goalEditor.waitFor({state:'hidden'})
+  assert.deepEqual(await goals.locator('.goalVal').allTextContents(),['650,000.28','4.30'])
   await shot('douyin-overview')
   await page.getByText('查看十组原始指标').click()
   await button('全店商品卡').click()
@@ -674,11 +689,20 @@ async function checkBrowser({runtime,page}) {
   await page.getByRole('region',{name:'推送预览'}).waitFor()
   await report.waitFor()
   assert.equal(await report.evaluate(()=>performance.timeOrigin),originalPreview,'桌面返回同一份报告不重新加载预览')
-  assert.deepEqual(await report.locator('h2').allTextContents(),['全店','自营','合作'])
-  assert.deepEqual(await report.locator('thead th:first-child').allTextContents(),Array(3).fill(['直播','短视频','商品卡']).flat())
-  assert.equal(await report.locator('[data-metric]').count(),45)
-  assert.deepEqual(await report.locator('[data-sale="all"] [data-metric="ad"] td:first-of-type').allTextContents(),
-    ['4.00','5.00','6.00'])
+  assert.equal(await report.getAttribute('data-layout'),'day')
+  assert.deepEqual(await report.locator('.goalVal').allTextContents(),['650,000.28','4.30'])
+  assert.equal(await report.locator('[data-column="2026-02-02"]').count(),18)
+  assert.deepEqual(await report.locator('[data-column="2026-02-02"][data-value="estimatedCommission"]').allTextContents(),
+    ['0.17','0.18','0.19'])
+  assert.equal(await report.locator('[data-channel-shop]').count(),3)
+  assert.equal(await report.locator('[data-segment]').count(),135)
+  for (const [segment,value] of [['allLive','4.00'],['allVideo','5.00'],['allCard','6.00']]) {
+    const cells=await report.locator('[data-segment="'+segment+'"][data-metric="ad"]').allTextContents()
+    assert.equal(cells.length,3)
+    assert.ok(cells.every(text=>text.includes(value)))
+  }
+  assert.equal(await button('手机').count(),0)
+  assert.equal(await button('适合宽度').getAttribute('aria-pressed'),'true')
   await shot('douyin-preview')
   await runtime.evaluate(({dialog},path)=>{
     if (process.env.PUSHCENTER_TEST_OFFLINE!=='1') throw new Error('需要隔离环境')
@@ -687,11 +711,11 @@ async function checkBrowser({runtime,page}) {
   await button('导出图片').click()
   await page.getByText(/已导出 抖音数据-日报.png/).waitFor()
   const wide=await readFile(join(root,'抖音数据-日报.png'))
-  assert.equal(wide.readUInt32BE(16),2960)
-  assert.ok(wide.readUInt32BE(20)>1600 && wide.readUInt32BE(20)<wide.readUInt32BE(16))
+  assert.equal(wide.readUInt32BE(16),3740)
+  assert.ok(wide.readUInt32BE(20)>1600)
   if(inspectDir) await writeFile(join(inspectDir,'douyin-wide.png'),wide)
   await checkPreviewCopy(page,wide)
-  await button('手机').click()
+  await button('原始大小').click()
   await runtime.evaluate(({dialog},path)=>{
     if (process.env.PUSHCENTER_TEST_OFFLINE!=='1') throw new Error('需要隔离环境')
     dialog.showOpenDialog=async()=>({filePaths:[path],canceled:false})
@@ -700,8 +724,7 @@ async function checkBrowser({runtime,page}) {
   await page.waitForFunction(()=>!document.querySelector('.center-actions button')?.disabled)
   const picture=await readFile(join(home,'抖音数据-日报.png'))
   assert.deepEqual([...picture.subarray(0,8)],[137,80,78,71,13,10,26,10])
-  assert.equal(picture.readUInt32BE(16),1320)
-  assert.ok(picture.readUInt32BE(20)>6000)
+  assert.deepEqual(picture,wide,'切换原始大小仍导出相同的宽图')
   if (inspectDir) await writeFile(join(inspectDir,'douyin-report.png'),picture)
   await checkPreviewCopy(page,picture)
   await link('运营汇总').click()
@@ -834,6 +857,8 @@ try {
   await checkBrowser(session)
   await runtime.close()
   session=await start(true)
+  assert.deepEqual(await session.page.evaluate(()=>window.desktopRuntime.modules.operations.listGoals()),
+    [{month:'2026-02',gsv:650000.28,roi:4.3}])
   const pdd=await session.page.evaluate(()=>window.desktopRuntime.modules.pdd.list())
   assert.deepEqual(pdd.batches.map(batch=>[batch.start,batch.end,batch.shops[0].shop,batch.shops[0].trade[0].value]),
     [['2026-05-30','2026-05-30','测试店','1,200.39'],['2026-05-01','2026-05-31','测试店','27,105.55']])

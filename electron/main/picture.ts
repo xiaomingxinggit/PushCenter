@@ -3,7 +3,7 @@ import { pictureSize, type PictureLayout } from '../../src/center/attachments.ts
 
 // 对独立报告本身做高清整页截图。只加载内嵌资源，截图窗口没有预加载脚本、网络或 Node 权限。
 export async function renderPicture(html: string, layout?: PictureLayout): Promise<Buffer> {
-  const {width,scale}=pictureSize(layout)
+  const {width,scale,maxHeight}=pictureSize(layout,html)
   const win = new BrowserWindow({
     show: false, width, height: 400, useContentSize: true, backgroundColor: '#ffffff',
     webPreferences: {
@@ -38,7 +38,7 @@ export async function renderPicture(html: string, layout?: PictureLayout): Promi
     await remote.sendCommand('Emulation.setScrollbarsHidden', { hidden: true })
     const { cssContentSize } = await remote.sendCommand('Page.getLayoutMetrics')
     const height = Math.ceil(cssContentSize.height)
-    if (cssContentSize.width > width || !Number.isFinite(height) || height < 400 || height > 5200) {
+    if (cssContentSize.width > width || !Number.isFinite(height) || height < 400 || height > maxHeight) {
       throw new Error('报告尺寸超出长图范围，请检查预览或导出 HTML。')
     }
     const { data } = await remote.sendCommand('Page.captureScreenshot', {

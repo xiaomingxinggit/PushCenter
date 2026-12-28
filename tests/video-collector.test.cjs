@@ -131,7 +131,7 @@ test('不足五条不补零，空列表和分页遗漏不同，标题缺失可�
   assert.deepEqual(await run(async()=>response([row('10',0.01,'')])),[{materialId:'10',title:'未命名素材',spendFen:1}])
 })
 
-test('动态创意素材集合计入分页但不参与单条视频排名，保留千川页面的投放模式',async()=>{
+test('动态创意素材集合计入首页条数但不参与单条视频排名，保留千川页面的投放模式',async()=>{
   const group=row('-2',9999,'测试动态创意视频素材集合')
   group.Dimensions.material_id.ValueStr='-'
   const mode={Field:'adlab_mode_fork',Values:['1']}
@@ -141,45 +141,74 @@ test('动态创意素材集合计入分页但不参与单条视频排名，保�
     const {Offset}=body.PageParams
     offsets.push(Offset)
     const first=[group,...Array.from({length:99},(_,i)=>row(String(300+i),99-i))]
-    return response(Offset?[row('400',110)]:first,101,{Offset})
+    return response(first,101,{Offset})
   })
   record.body.Filters.Conditions.push(mode)
   const result=await topMaterials(record,'1',range,new AbortController().signal,async()=>{},()=>{})
-  assert.deepEqual(offsets,[0,100])
-  assert.deepEqual(result.map(v=>v.materialId),['400','300','301','302','303'])
+  assert.deepEqual(offsets,[0])
+  assert.deepEqual(result.map(v=>v.materialId),['300','301','302','303','304'])
   group.Dimensions.material_name_v2.Value='测试动态创意素材集合'
   assert.deepEqual(await run(async()=>response([group])),[])
   group.Dimensions.material_name_v2.Value='普通素材'
   await assert.rejects(run(async()=>response([group])),/编号/)
 })
 
-test('跨页同额和重复行仍取正确前五，即使首页降序也核对其余分页',async()=>{
-  const same=Array.from({length:100},(_,i)=>row(String(i+100),9))
+test('日周月双榜只查消耗降序的第一页，首页同额按素材编号取前五',async()=>{
+  const same=Array.from({length:100},(_,i)=>row(String(199-i),9))
+  for (const period of [{start:'2026-03-01',end:'2026-03-01'},{start:'2026-03-02',end:'2026-03-08'},range]) {
+    for (const goal of ['1','2']) {
+      const calls=[]
+      const record=template(async body=>{
+        calls.push(body)
+        assert.equal(calls.length,1,'即使同额也不能读取后续分页')
+        return response(same,20000,{Page:1,Offset:0,Limit:100})
+      })
+      record.body.Filters.Conditions[1].Values=[goal]
+      record.body.PageParams.Page=2
+      record.body.OrderBy=[{Field:'like_count',Type:1}]
+      const result=await topMaterials(record,goal,period,new AbortController().signal,async()=>{},()=>{})
+      assert.deepEqual(result.map(m=>m.materialId),['100','101','102','103','104'])
+      assert.deepEqual(calls[0].PageParams,{Page:1,Offset:0,Limit:100})
+      assert.deepEqual(calls[0].OrderBy,[{Field:metric,Type:2}])
+      assert.equal(calls[0].StartTime,period.start+' 00:00:00')
+      assert.equal(calls[0].EndTime,period.end+' 23:59:59')
+      assert.equal(record.body.PageParams.Page,2)
+    }
+  }
+})
+
+test('首页去重后不足五条也不翻页补齐',async()=>{
+  const rows=Array.from({length:100},()=>row('100',3))
   const offsets=[]
   const result=await run(async({PageParams:{Offset}})=>{
     offsets.push(Offset)
-    return response(Offset?[row('100',9),row('099',9)]:same,102,{Offset})
+    return response(Offset?[row('101',2)]:rows,101,{Offset})
   })
-  assert.deepEqual(offsets,[0,100])
-  assert.deepEqual(result.map(m=>m.materialId),['099','100','101','102','103'])
-  const first=same.map((_,i)=>row(String(200+i),500-i))
-  const later=await run(async({PageParams:{Offset}})=>response(Offset?[row('600',1000)]:first,101,{Offset}))
-  assert.deepEqual(later.map(m=>m.materialId),['600','200','201','202','203'])
-  await assert.rejects(run(async({PageParams:{Offset}})=>response(Offset?[]:first,101,{Offset})),/分页/)
+  assert.deepEqual(offsets,[0])
+  assert.deepEqual(result.map(m=>m.materialId),['100'])
 })
 
-test('错账户、错误范围、遗漏、重复页和异常指标不出榜，禁止以异常响应当零消耗',async()=>{
+test('多页结果只在首页完整且按消耗降序时出榜，校验范围包括前五以外的行',async()=>{
+  const first=Array.from({length:100},(_,i)=>row(String(200+i),500-i))
+  await assert.rejects(run(async()=>response(first.slice(0,99),101)),/首页|分页/)
+  await assert.rejects(run(async()=>response(first,101,{Page:2})),/首页|分页/)
+  await assert.rejects(run(async()=>response(first,101,{OrderBy:[{Field:metric,Type:1}]})),/排序|降序/)
+  await assert.rejects(run(async()=>response(first,101,{OrderBy:[{Field:'like_count',Type:2}]})),/排序|降序/)
+  first[99]=row('299',600)
+  await assert.rejects(run(async()=>response(first,101)),/排序|降序/)
+})
+
+test('错账户、错误范围、遗漏和异常指标不出榜，禁止以异常响应当零消耗',async()=>{
   const valid=row('50',6)
   const wrong=row('51',5)
   wrong.Dimensions.advertiser_id.Value='1'
-  const repeated=Array.from({length:100},(_,i)=>row(String(100+i),3))
   const swapped=response([])
   swapped.response.data.aavid='123'
   for (const bad of [{status:403}, {status:429}, {status:200,response:{status_code:1}},
     response([wrong]),swapped,response([valid],2),response([valid],1,{Offset:100}),
     response([row('50',0),valid]),response([valid,row('50',0)]),
     response([valid],1,{Filters:{Conditions:[...template().body.Filters.Conditions,{Field:'material_id',Values:['50']}]}}),
-    response([valid],1,{StartTime:'2026-03-02 00:00:00'}),response(repeated,200),
+    response([valid],1,{StartTime:'2026-03-02 00:00:00'}),response([valid],1,{Limit:10}),
     response([row('',6)]),response([row('51',null)]),response([row('52',-1)]),response([row('53',Infinity)])]) {
     await assert.rejects(run(async()=>bad),/账户|消耗|素材|登录|查询|分页|日期|限流/)
   }

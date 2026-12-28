@@ -64,7 +64,9 @@ async function query(actions:BusinessActions,{kind,range}:Request,ctx:AgentConte
   if (kind==='douyin') {
     const trade=dailyTrade(batches,range)
     if (trade.missing.length) return {...missing,missing:trade.missing}
-    return douyinReport(trade.days,range)
+    // 授权仅覆盖指定周期的汇总。逐日明细和月度对比留在本机报告。
+    const {groups,collectedAt}=douyinReport(trade.days,range)
+    return {...range,groups,collectedAt}
   }
   const batch=batches.find(b=>match(b)&&b.source===tradeSource)
   if (!batch) return missing

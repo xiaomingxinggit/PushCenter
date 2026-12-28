@@ -98,6 +98,8 @@ const runtime: DesktopRuntime = {
     },
     operations: {
       list: () => operations('list'),
+      listGoals: () => operations('list-goals'),
+      saveGoal: goal => operations('save-goal',goal),
       status: () => operations('status'),
       collect: request => operations('collect', request),
       stop: id => operations('stop', id),

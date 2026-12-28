@@ -1,4 +1,5 @@
 import type { Period, Range } from '../../center/common.ts'
+import type { DouyinGoal } from './goals.ts'
 import type { Batch } from './model.ts'
 
 export type Job = {
@@ -17,6 +18,8 @@ export function sameCollection(job:Job, range:Range, source:NonNullable<Request[
 
 export interface OperationsRuntime {
   list(): Promise<{ batches: Batch[]; unreadable: string[] }>
+  listGoals(): Promise<DouyinGoal[]>
+  saveGoal(goal: DouyinGoal): Promise<DouyinGoal>
   status(): Promise<Job>
   collect(request: Request): Promise<Job>
   stop(id: string): Promise<Job>

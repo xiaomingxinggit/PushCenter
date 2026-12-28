@@ -35,6 +35,16 @@ const daily = () => {
   return {...data,shops:data.shops.map(row=>({...row,segments:segments(row.current)}))}
 }
 
+test('按店保留预估达人佣金，兼容旧日归档，不允许无效金额',()=>{
+  const old=daily()
+  assert.deepEqual(parseBatch(old),old)
+  const raw={...old,shops:old.shops.map((s,i)=>({...s,estimatedCommission:[0,58.71,null][i]}))}
+  assert.deepEqual(parseBatch(raw),raw)
+  for (const fee of [-1,0.099,Infinity,NaN,'0',{}]) {
+    assert.throws(()=>parseBatch({...raw,shops:raw.shops.map(s=>({...s,estimatedCommission:fee}))}),/预估达人佣金/)
+  }
+})
+
 test('三店十组保留本期上期、零和空值，运营日报仍只读全店，拒绝缺组、错期或漏指标',()=>{
   const data=daily()
   data.shops[0].segments.partnerVideo.current.ad_cost=null

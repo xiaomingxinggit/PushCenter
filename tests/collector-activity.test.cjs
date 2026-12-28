@@ -3,7 +3,7 @@ const assert = require('node:assert/strict')
 const { EventEmitter } = require('node:events')
 const { createEmbeddedDriver } = require('../electron/collector/index.cjs')
 const { createCompass, shopIds } = require('../electron/collector/compass.cjs')
-const { config, card } = require('./trade-fixture.cjs')
+const { config, card, summary } = require('./trade-fixture.cjs')
 
 const signal = () => AbortSignal.timeout(5000)
 const noop = () => {}
@@ -14,6 +14,7 @@ function compassFixture(respond=()=>card()) {
   const browser = {
     async open(shop) {
       const trace = []
+      let allParams,allIncome
       events.set(shop,trace)
       const page = new EventEmitter()
       const identity = () => {
@@ -30,7 +31,21 @@ function compassFixture(respond=()=>card()) {
         locator:()=>({ count:async()=>0, getByText:()=>({isVisible:async()=>true}) }),
         async evaluate(_fn,{path}) {
           trace.push('request')
-          return path.includes('index_config') ? config() : respond(shop,new URL(path,'https://compass.jinritemai.com').searchParams)
+          const {pathname,searchParams:params}=new URL(path,'https://compass.jinritemai.com')
+          if (pathname.endsWith('/index_config')) return config()
+          if (pathname==='/compass_api/shop/common/homepage/summary_core_index_v3') {
+            assert.equal(params.get('date_type'),'999')
+            assert.equal(params.get('operate_type'),'0')
+            assert.equal(params.has('content_type'),false)
+            for (const key of ['begin_date','end_date']) assert.equal(params.get(key),allParams.get(key))
+            return summary(allIncome)
+          }
+          const body=respond(shop,params)
+          if (params.get('operate_type')==='0' && params.get('content_type')==='0') {
+            allParams=params
+            allIncome=body.data.module_data.homepage_core_index.compass_general_multi_index_card_value.data[0].income_amt.index_value.value.value
+          }
+          return body
         },
       })
       return {page,close:noop,activity:(target,info)=>trace.push({same:target===page,...info})}
@@ -44,6 +59,7 @@ test('罗盘在各自的页面上报告请求开始与校验完成，三店进�
   const result=await collect(range,signal(),noop)
   assert.equal(result.shops.length,3)
   assert.ok(result.shops.every(row=>!row.segments))
+  assert.deepEqual(result.shops.map(row=>row.estimatedCommission),[.17,.17,.17])
   for (const [shop,trace] of events) {
     const steps=trace.filter(event=>typeof event==='object')
     assert.ok(steps.some(e=>/核对/.test(e.message)))
@@ -51,12 +67,13 @@ test('罗盘在各自的页面上报告请求开始与校验完成，三店进�
     assert.ok(steps.every(e=>e.same && !e.message.includes(shop)))
     assert.deepEqual(trace.filter(e=>e==='request'||e.total).map(e=>
       e==='request' ? e : [e.http,e.completed,e.total,e.unit]),[
-      [true,0,2,'项'],'request',[true,1,2,'项'],[true,1,2,'项'],'request',[true,2,2,'项'],
+      [true,0,3,'项'],'request',[true,1,3,'项'],[true,1,3,'项'],'request',[true,2,3,'项'],
+      [true,2,3,'项'],'request',[true,3,3,'项'],
     ])
   }
 })
 
-test('罗盘日采集每店只读一次配置，依次核对十组本期和上期，进度为十一项',async()=>{
+test('罗盘日采集每店读取一次配置、十组本期和上期及一次全店预估达人佣金，进度为十二项',async()=>{
   const seen=new Map()
   const {events,collect}=compassFixture((shop,params)=>{
     if (!seen.has(shop)) seen.set(shop,[])
@@ -72,15 +89,19 @@ test('罗盘日采集每店只读一次配置，依次核对十组本期和上�
   for (const row of result.shops) {
     assert.deepEqual(seen.get(row.shop),['0/0','0/1','0/2','0/3','1/1','1/2','1/3','2/1','2/2','2/3'])
     const trace=events.get(row.shop)
-    assert.equal(trace.filter(e=>e==='request').length,11)
+    assert.equal(trace.filter(e=>e==='request').length,12)
     assert.deepEqual(trace.filter(e=>e.total).map(e=>[e.completed,e.total]),
-      Array.from({length:11},(_,i)=>[[i,11],[i+1,11]]).flat())
+      Array.from({length:12},(_,i)=>[[i,12],[i+1,12]]).flat())
+    assert.equal(row.estimatedCommission,.17)
     const {allLive,allVideo,allCard,live,video,card:product,partnerLive,partnerVideo,partnerCard}=row.segments
     for (const [i,group] of [row,allLive,allVideo,allCard,live,video,product,partnerLive,partnerVideo,partnerCard].entries()) {
       assert.equal(Object.keys(group.current).length,row.indicators.length)
       assert.equal(group.current.ad_cost,(301+i)/100)
       assert.equal(group.previous.ad_cost,(1+i)/10)
-      if(i) assert.equal(group.indicators,undefined)
+      if(i) {
+        assert.equal(group.indicators,undefined)
+        assert.equal(group.estimatedCommission,undefined)
+      }
     }
   }
 })
@@ -131,7 +152,7 @@ function liveFixture({invalid=false, notify}={}) {
   }
   const home={
     url:()=> 'https://fxg.jinritemai.com/ffa/mshop/homepage/index',
-    addInitScript:noop,goto:noop,waitForEvent:async()=>list,getByText:()=>entry,locator:()=>entry,
+    addInitScript:noop,goto:noop,waitForLoadState:noop,waitForEvent:async()=>list,getByText:()=>entry,locator:()=>entry,
   }
   const response = day => ({ status_code:0,data:{StatsData:{Rows:[{
     Dimensions:{stat_time_hour:{ValueStr:day+' 09:00:00'}},

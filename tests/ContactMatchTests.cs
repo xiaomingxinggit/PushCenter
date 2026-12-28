@@ -166,8 +166,14 @@ class VerifyContacts {
         foreach (string period in new[]{"日报","周报","月报"}) {
             foreach (string title in new[]{"直播间","抖店","抖音数据","视频组"}) {
                 string picture = title + "-" + period + ".png";
-                Must(ContactMatch.ReportPictureWidth(picture,1320));
-                Must(ContactMatch.ReportPictureWidth(picture,2960) == (title == "抖音数据"));
+                Must(ContactMatch.ReportPictureWidth(picture,1320) == (title != "抖音数据"));
+                Must(!ContactMatch.ReportPictureWidth(picture,2960));
+                Must(ContactMatch.ReportPictureWidth(picture,3740) == (title == "抖音数据" && period == "日报"));
+                Must(ContactMatch.ReportPictureWidth(picture,3940) == (title == "抖音数据" && period != "日报"));
+                Must(ContactMatch.ReportPictureWidth(picture,7868) == (title == "抖音数据" && period == "月报"));
+                Must(ContactMatch.ReportPictureWidth(picture,8924) == (title == "抖音数据" && period == "月报"));
+                Must(!ContactMatch.ReportPictureWidth(picture,8923));
+                Must(!ContactMatch.ReportPictureWidth(picture,9188));
                 Must(!ContactMatch.ReportPictureWidth(picture,1480));
             }
         }

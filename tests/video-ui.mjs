@@ -105,7 +105,8 @@ export async function mockDesktopVideo(runtime,stores) {
       '/ad/api/data/v1/common/statQuery']) {
       const origin=path.startsWith('/ffa')?'https://fxg.jinritemai.com':'https://qianchuan.jinritemai.com'
       for (const goal of path.endsWith('statQuery')?['1','2']:['']) {
-        const body=JSON.stringify({Filters:{Conditions:[{Field:'marketing_goal',Values:[goal]}]}})
+        const body=JSON.stringify({Filters:{Conditions:[{Field:'marketing_goal',Values:[goal]}]},
+          OrderBy:[{Field:'stat_cost_for_roi2',Type:2}],PageParams:{Offset:0,Limit:100}})
         const response=await fixture(new Request(origin+path+'?aavid='+id,goal?{method:'POST',body}:{}))
         assert.ok(response.ok)
         routes[path+(path.startsWith('/ffa')?'':id)+goal]={type:response.headers.get('Content-Type'),body:await response.text()}

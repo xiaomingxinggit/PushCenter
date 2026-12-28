@@ -9,7 +9,7 @@ const { visibleChallenge } = require('./verification.cjs')
 
 const origin = 'https://compass.jinritemai.com'
 const { source, page:tradePage, scopes } = require('./trade-schema.json')
-const {configPath,tradeQuery,configuredIndicators,readCard,checkPeriod} = require('./trade.cjs')
+const {configPath,tradeQuery,configuredIndicators,readCard,checkPeriod,commissionQuery,readCommission} = require('./trade.cjs')
 const shopIds = Object.create(null)
 const labels = new Map()
 function configureShops(rows) {
@@ -252,7 +252,7 @@ async function readShop(session, shop, range, signal, status, ready) {
   const singleDay=range.start===range.end
   const keys=singleDay ? Object.keys(scopes) : ['all']
   let completed=0
-  const http=message=>activity?.(page,message,{http:true,completed,total:1+keys.length,unit:'项'})
+  const http=message=>activity?.(page,message,{http:true,completed,total:2+keys.length,unit:'项'})
   async function request(label,path,parse) {
     const message='读取'+label
     status(message)
@@ -295,10 +295,12 @@ async function readShop(session, shop, range, signal, status, ready) {
       throw error
     }
   }
+  const estimatedCommission=await request('收支概况 预估达人佣金',commissionQuery(range),
+    body=>readCommission(body,range,shopIds[shop],values.all.current.income_amt))
   // 再次用页面自身的身份响应核对同一店铺。不要使用抖店基础账号替代罗盘当前店铺。
   await identify(false)
   const {all,...segments}=values
-  return {shop,indicators,...all,...(singleDay ? {segments} : {})}
+  return {shop,indicators,...all,estimatedCommission,...(singleDay ? {segments} : {})}
 }
 
 function createCompass(local = process.env.LOCALAPPDATA, browser) {

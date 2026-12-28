@@ -1,4 +1,4 @@
-// 仅记录成交概览的公开指标代码。模拟三家店的值和展示勾选，独立于采集器实现。
+// 仅记录成交概览和首页收支的公开指标代码。模拟三家店的值和展示勾选，独立于采集器实现。
 const groups = {
   交易指标: 'income_amt pay_amt pay_qc_plat_coupon_amt pay_plat_cost_amt author_subsidy_amt deposit_pay_amt pay_cnt pay_combo_cnt per_usr_pay_amt per_pay_combo_price pay_ucnt net_income_amt net_pay_cnt ship_amt payin3d_pay_ship_amt_rate ad_income_amt ad_income_amt_ratio',
   结算指标: 'settlement_amt_pay_time settlement_amt_pay_time_7d settlement_amt_pay_time_14d settlement_amt refunded_pay_amt_pay_time refund_pay_qc_plat_coupon_amt_pay_time refund_pay_plat_cost_amt_pay_time refund_author_subsidy_amt_pay_amt',
@@ -29,9 +29,14 @@ function card(index=0) {
   }
   return {st:0,data:{module_data:{homepage_core_index:{compass_general_multi_index_card_value:{data:[row]}}}}}
 }
+function summary(incomeCents=100,commissionCents=17) {
+  const money=value=>({index_value:{value:{unit:3,value}}})
+  const row={income_amt:money(incomeCents),real_commission:money(commissionCents),shop_serv_amt:money(29)}
+  return {st:0,data:{module_data:{homepage_core_index:{compass_general_multi_index_card_value:{data:[row]}}}}}
+}
 function segments(values) {
   return Object.fromEntries(['live','video','card','partnerLive','partnerVideo','partnerCard','allLive','allVideo','allCard'].map((key,i)=>[key,{
     current:{...values,ad_cost:11+i,income_amt:101+i},previous:{...values,ad_cost:i,income_amt:51+i},
   }]))
 }
-module.exports={config,card,indicators,segments}
+module.exports={config,card,summary,indicators,segments}

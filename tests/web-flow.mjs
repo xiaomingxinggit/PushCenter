@@ -14,6 +14,44 @@ import { renderWebPicture } from '../web/picture.ts'
 import { checkCopyGuards, checkPreviewCopy } from './preview-copy.mjs'
 import { videoBatch } from './video-fixture.ts'
 
+async function checkDouyinGoals(page,date) {
+  const month=date.slice(0,7)
+  const previous=addDays(month+'-01',-1).slice(0,7)
+  const open=page.getByRole('button',{name:'设置月目标',exact:true})
+  const dialog=page.locator('dialog.dy-goals')
+  const selected=dialog.getByLabel('目标月份')
+  const gsv=dialog.locator('input[name="gsv"]')
+  const roi=dialog.getByLabel('综合营销 ROI 目标')
+  const save=dialog.getByRole('button',{name:'保存目标',exact:true})
+  await open.click()
+  assert.equal(await selected.inputValue(),month)
+  assert.ok(await dialog.evaluate(el=>el.scrollWidth<=el.clientWidth+1))
+  await gsv.fill('200000.29')
+  await roi.fill('4.125')
+  assert.ok(await roi.evaluate(el=>el.validity.stepMismatch))
+  await roi.fill('4.15')
+  await save.click()
+  await dialog.waitFor({state:'hidden'})
+  await open.click()
+  await selected.fill(previous)
+  assert.equal(await gsv.inputValue(),'')
+  assert.equal(await roi.inputValue(),'')
+  await gsv.fill('150000')
+  await roi.fill('3.25')
+  await save.click()
+  await dialog.waitFor({state:'hidden'})
+  await page.reload()
+  await open.click()
+  assert.deepEqual([await selected.inputValue(),await gsv.inputValue(),await roi.inputValue()],[month,'200000.29','4.15'])
+  await selected.fill(previous)
+  assert.deepEqual([await gsv.inputValue(),await roi.inputValue()],['150000','3.25'])
+  await page.keyboard.press('Escape')
+  await dialog.waitFor({state:'hidden'})
+  assert.deepEqual(await page.evaluate(()=>window.desktopRuntime.modules.operations.listGoals()),[
+    {month,gsv:200000.29,roi:4.15},{month:previous,gsv:150000,roi:3.25},
+  ])
+}
+
 // 用真实的本机 Web 入口和临时 SQLite，只替换钉钉、千川及罗盘三个外部数据源。
 export async function checkLocalWeb(browser, book, batch) {
   const dir = await mkdtemp(join(tmpdir(),'pc-web-'))
@@ -201,6 +239,7 @@ export async function checkLocalWeb(browser, book, batch) {
     assert.deepEqual(calls,['sync','host','shop'])
     await nav.getByRole('link',{name:'抖音每日数据'}).click()
     assert.equal(await page.getByLabel('抖音数据日期').inputValue(),date)
+    await checkDouyinGoals(page,date)
     await page.getByText('查看十组原始指标').click()
     await button('合作短视频').click()
     await page.getByRole('heading',{name:/合作短视频.*本期全部指标/}).waitFor()
@@ -208,7 +247,9 @@ export async function checkLocalWeb(browser, book, batch) {
     await page.setViewportSize({width:1440,height:960})
     await button('预览日报').click()
     await frame.locator('#douyin-page').waitFor()
-    for(const view of ['电脑','手机']) {
+    assert.equal(await button('手机').count(),0)
+    assert.equal(await button('适合宽度').getAttribute('aria-pressed'),'true')
+    for(const view of ['适合宽度','原始大小']) {
       await button(view).click()
       const [response]=await Promise.all([
         page.waitForResponse(r=>r.url().endsWith('/api/center/save-pictures'),{timeout:20000}),
@@ -220,8 +261,8 @@ export async function checkLocalWeb(browser, book, batch) {
       assert.match(await page.locator('.center-options small[role=status]').innerText(),/已导出 抖音数据-日报.png/)
       await checkPreviewCopy(page,exported.at(-1))
     }
-    assert.deepEqual(exported.map(file=>file.readUInt32BE(16)),[2960,1320])
-    assert.ok(exported[0].readUInt32BE(20)<2960 && exported[1].readUInt32BE(20)>6000)
+    assert.deepEqual(exported.map(file=>file.readUInt32BE(16)),[3740,3740])
+    assert.deepEqual(exported[0],exported[1],'适宽缩放不改变导出原图')
     await checkCopyGuards(page)
     await nav.getByRole('link',{name:'运营汇总'}).click()
     await page.getByRole('heading',{name:'运营汇总'}).waitFor()

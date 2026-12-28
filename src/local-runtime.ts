@@ -86,6 +86,8 @@ function localRuntime(token: string): DesktopRuntime {
       },
       operations: {
         list: () => call('operations/list'),
+        listGoals: () => call('operations/list-goals'),
+        saveGoal: goal => call('operations/save-goal',goal),
         status: () => call('operations/status'),
         collect: input => call('operations/collect', input),
         stop: id => call('operations/stop',id),
