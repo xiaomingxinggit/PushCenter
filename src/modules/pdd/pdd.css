@@ -1,6 +1,6 @@
 .pdd-shop {
   --pdd-sub:var(--sub,var(--brand-muted)); --pdd-tint:var(--raised,#f4f7fc);
-  --pdd-up:#b13533; --pdd-down:#00745d; --pdd-accent:var(--accent,var(--brand-blue));
+  --pdd-up:var(--report-up); --pdd-down:var(--report-down); --pdd-accent:var(--accent,var(--brand-blue));
   min-width:0; overflow-wrap:anywhere; font-variant-numeric:tabular-nums;
 }
 .pdd-shop-head,.pdd-group-heading {display:flex; align-items:center; justify-content:space-between; gap:8px 14px; flex-wrap:wrap}

@@ -9,6 +9,8 @@
 .pc-report * {box-sizing:border-box}
 .pc-report h1,.pc-report h2,.pc-report p,.pc-report figure {margin:0}
 .pc-report b,.pc-report strong {font-weight:650}
+.pc-report [data-direction="↑"] {color:var(--report-up)}
+.pc-report [data-direction="↓"] {color:var(--report-down)}
 .pc-lead {color:#fff;background:linear-gradient(120deg,var(--brand-blue) 38%,#073fbb);padding:0 34px}
 .pc-mast,.pc-title,.pc-core,.pc-money,.pc-section-title,.pc-person,.pc-footer>div,.pc-bars,.pc-axis {display:flex;align-items:center}
 .pc-mast {padding:24px 0 21px;justify-content:space-between;border-bottom:1px solid #ffffff26}
@@ -70,7 +72,7 @@
 .pc-stores tbody th {padding-left:10px;font-size:14px;font-weight:550}
 .pc-stores tbody td,.pc-stores tbody th {padding-block:11px}
 .pc-takeaway {font-size:14px;line-height:1.75;color:#193665;background:var(--soft);padding:13px 16px;margin:17px 0 0;border-radius:9px}
-.pc-takeaway b {font-weight:650;color:var(--brand-blue);white-space:nowrap}
+.pc-takeaway b {font-weight:650;white-space:nowrap}
 .pc-footer {font-size:12px;line-height:1.8;color:var(--muted);padding:18px 34px 23px}
 .pc-footer>div {margin-top:15px;padding-top:15px;border-top:1px solid var(--line);gap:14px;font-size:11px;flex-wrap:wrap}
 .pc-footer>div>span:first-child {font-size:14px;font-weight:700;color:var(--blue);letter-spacing:-.3px}

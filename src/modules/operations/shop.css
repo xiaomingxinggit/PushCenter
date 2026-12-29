@@ -26,7 +26,8 @@
 .shop-edition .edition-head::after {content:"";height:1px;flex:1 0 100%;background:#ffffff30;margin-top:10px}
 .shop-edition .op-sales {color:white;background:linear-gradient(127deg,var(--brand-blue) 25%,#073fbb)}
 .shop-edition .op-guide {color:#d8e6ff}
-.shop-edition .op-store small {color:#f2f7ff}
+.shop-edition .op-store small:not([data-direction]) {color:#f2f7ff}
+.shop-edition .op-store small[data-direction] {justify-self:end;background:white;border-radius:5px;padding:1px 4px}
 .shop-edition .op-bar {background:#ffffff29}
 .shop-edition .op-bar i {background:#a8caff}
 .op-comparison {padding:22px var(--pad) 0}

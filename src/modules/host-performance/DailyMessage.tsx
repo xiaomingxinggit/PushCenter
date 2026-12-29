@@ -102,7 +102,7 @@ function Comparison({ rows }: { rows: DailyReport['shops'] }) {
   const [first, second] = rows
   if (!second || first.roi == null || second.roi == null || ratio(first.roi) === ratio(second.roi)) return null
   const change = (delta: number) => Math.abs(delta) < 0.005 ? '相同' :
-    <>{delta > 0 ? '多了' : '少了'} <b>{money(Math.abs(delta))} 元</b></>
+    <span data-direction={delta > 0 ? '↑' : '↓'}>{delta > 0 ? '多了' : '少了'} <b>{money(Math.abs(delta))} 元</b></span>
   return <div className="pc-takeaway">
     与{shortStore(second.store)}相比，{shortStore(first.store)}的投放消耗{change(first.cost - second.cost)}，成交金额{change(first.gmv - second.gmv)}。
   </div>

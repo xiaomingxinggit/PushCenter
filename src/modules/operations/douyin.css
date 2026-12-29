@@ -112,8 +112,8 @@
   .matrix .endcol .dod,.matrix .grand .dod{font-weight:600}
   .report .dayKey{color:var(--ink);font-weight:600;padding-right:18px;margin-right:10px;border-right:1px solid var(--rule)}
   .report .dod{display:inline-block;white-space:nowrap;letter-spacing:0;font-size:12px;line-height:1.35;font-weight:550;color:#65738a;margin:0}
-  .report [data-direction="↑"],.goalSection .goalYesterday [data-direction="↑"]{color:#b53528}
-  .report [data-direction="↓"],.goalSection .goalYesterday [data-direction="↓"]{color:#087553}
+  .report [data-direction="↑"],.goalSection .goalYesterday [data-direction="↑"]{color:var(--report-up)}
+  .report [data-direction="↓"],.goalSection .goalYesterday [data-direction="↓"]{color:var(--report-down)}
   .report .heroLine{gap:12px;margin:10px 0 15px}
   .report .large>div{display:flex;align-items:center;gap:9px;margin:0}
   .report .large .net{margin-top:8px;gap:6px}

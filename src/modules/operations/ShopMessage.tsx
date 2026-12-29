@@ -11,7 +11,8 @@ const weekday = new Intl.DateTimeFormat('zh-CN', { timeZone: 'Asia/Shanghai', we
 
 function Change({ row, name }: { row: ShopStats; name: keyof ShopStats['values'] }) {
   const text = comparison(row.values[name], row.previous[name])
-  return <small aria-label={text ? '较上期 ' + text : '上期暂无对比'}>{text || '—'}</small>
+  const direction = text[0] === '↑' || text[0] === '↓' ? text[0] : undefined
+  return <small data-direction={direction} aria-label={text ? '较上期 ' + text : '上期暂无对比'}>{text || '—'}</small>
 }
 
 function Sales({ shops }: Pick<Report, 'shops'>) {
