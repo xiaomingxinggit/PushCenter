@@ -1,4 +1,4 @@
-import { bindPreview, type DesktopRuntime, type Preview } from './runtime.ts'
+import { bindPicturePreview, bindPreview, type DesktopRuntime, type Preview } from './runtime.ts'
 import type { ScheduleResult } from './modules/host-performance/runtime.ts'
 import { downloadFile } from './center/save.ts'
 
@@ -37,8 +37,8 @@ function localRuntime(token: string): DesktopRuntime {
     return result
   }
 
-  function report(request: Preview) {
-    const { bytes, ...rest } = bindPreview(request)
+  function report(request: Preview, bind=bindPreview) {
+    const { bytes, ...rest } = bind(request)
     return { ...rest, html: new TextDecoder().decode(bytes) }
   }
 
@@ -64,7 +64,7 @@ function localRuntime(token: string): DesktopRuntime {
     prepareDingTalk: request => call('center/prepare-dingtalk', report(request)),
     savePictures: request => call('center/save-pictures', report(request)),
     previewPicture: async request => {
-      const data=await call<string>('center/preview-picture', report(request))
+      const data=await call<string>('center/preview-picture', report(request,bindPicturePreview))
       return Uint8Array.from(atob(data),c=>c.charCodeAt(0))
     },
     openPictures: folder => call('center/open-pictures',folder),
@@ -88,6 +88,8 @@ function localRuntime(token: string): DesktopRuntime {
         list: () => call('operations/list'),
         listGoals: () => call('operations/list-goals'),
         saveGoal: goal => call('operations/save-goal',goal),
+        getHighlights: () => call('operations/get-highlights'),
+        saveHighlights: value => call('operations/save-highlights',value),
         status: () => call('operations/status'),
         collect: input => call('operations/collect', input),
         stop: id => call('operations/stop',id),

@@ -38,22 +38,27 @@ export async function checkPreviewCopy(page, exported) {
   await canvas.focus()
   // 滚动会关闭菜单，先等前面的滚动事件分发完再模拟键盘操作。
   await afterPaint()
-  await page.keyboard.press('Shift+F10')
-  await menu.waitFor({timeout:3000})
-  await page.keyboard.press('Escape')
-  await menu.waitFor({state:'hidden'})
-  await rightClick()
-  await menu.waitFor({timeout:3000})
-  if (await page.evaluate(()=>window.desktopRuntime?.localWeb)) {
-    await afterPaint()
-    await page.screenshot({path:'dist/check/preview-'+(wide?'wide':'phone')+'-menu.png'})
+  if (wide) {
+    await rightClick()
+    assert.equal(await menu.count(),0)
+  } else {
+    await page.keyboard.press('Shift+F10')
+    await menu.waitFor({timeout:3000})
+    await page.keyboard.press('Escape')
+    await menu.waitFor({state:'hidden'})
+    await rightClick()
+    await menu.waitFor({timeout:3000})
+    if (await page.evaluate(()=>window.desktopRuntime?.localWeb)) {
+      await afterPaint()
+      await page.screenshot({path:'dist/check/preview-phone-menu.png'})
+    }
+    assert.equal(await menu.isVisible(),true)
+    await page.keyboard.press('Escape')
+    await menu.waitFor({state:'hidden'})
+    assert.equal(await page.evaluate(()=>window.previewPng),null)
+    await rightClick()
+    await menu.click()
   }
-  assert.equal(await menu.isVisible(),true)
-  await page.keyboard.press('Escape')
-  await menu.waitFor({state:'hidden'})
-  assert.equal(await page.evaluate(()=>window.previewPng),null)
-  await rightClick()
-  await menu.click()
   await page.getByText('已复制图片',{exact:true}).waitFor({timeout:20000})
   const same=await page.evaluate(async base64=>{
     const bytes=new Uint8Array(await window.previewPng.arrayBuffer())
@@ -67,19 +72,21 @@ export async function checkPreviewCopy(page, exported) {
 // 验证剪贴板权限错误、手动缩放或切换页面时取消正在生成的图片。
 export async function checkCopyGuards(page) {
   const canvas=page.locator('.center-canvas')
-  const menu=page.getByRole('menuitem',{name:'复制图片',exact:true})
   const request=async()=>{
     await canvas.scrollIntoViewIfNeeded()
-    // 窄屏时预览区在设置面板下方，等页面滚动事件结束后再打开菜单。
+    // 窄屏时预览区在设置面板下方，等页面滚动事件结束后再右键复制。
     await page.evaluate(()=>new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(resolve))))
     const box=await canvas.boundingBox()
     await page.mouse.click(box.x+16,box.y+72,{button:'right'})
-    await menu.click()
   }
   await page.evaluate(()=>{
     window.writeAttempts=0
     Object.defineProperty(navigator,'clipboard',{configurable:true,value:{
-      write:async()=>{window.writeAttempts++;throw new DOMException('Denied','NotAllowedError')},
+      write:async items=>{
+        await items[0].getType('image/png')
+        window.writeAttempts++
+        throw new DOMException('Denied','NotAllowedError')
+      },
     }})
   })
   await request()

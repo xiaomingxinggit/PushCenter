@@ -19,6 +19,7 @@ import { dailyReport, requireRosterDate } from '../../src/modules/host-performan
 import type { Slot } from '../../src/modules/host-performance/workbooks.ts'
 import { parseBatch, parseCollection, tradeSource, type Batch } from '../../src/modules/operations/model.ts'
 import { parseDouyinGoal, type DouyinGoal } from '../../src/modules/operations/goals.ts'
+import { defaultHighlights, parseHighlights, type DouyinHighlights } from '../../src/modules/operations/highlights.ts'
 import { addDays, clean, periods, todayShanghai, type Range } from '../../src/center/common.ts'
 
 type Kind = 'host' | 'shop'
@@ -253,6 +254,18 @@ export class LocalStore {
       ON CONFLICT(month) DO UPDATE SET gsv_cents=excluded.gsv_cents,roi=excluded.roi`)
       .run(goal.month,Math.round(goal.gsv*100),goal.roi)
     return goal
+  }
+
+  getDouyinHighlights():DouyinHighlights {
+    const row=this.db.prepare("SELECT value FROM state WHERE key='douyinHighlights'").get()
+    return parseHighlights(row ? JSON.parse(String(row.value)) : defaultHighlights)
+  }
+
+  saveDouyinHighlights(input:unknown):DouyinHighlights {
+    const highlights=parseHighlights(input)
+    this.db.prepare("INSERT INTO state(key,value) VALUES('douyinHighlights',?) ON CONFLICT(key) DO UPDATE SET value=excluded.value")
+      .run(JSON.stringify(highlights))
+    return highlights
   }
 
   readonly operations = {

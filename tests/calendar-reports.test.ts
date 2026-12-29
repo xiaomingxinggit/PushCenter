@@ -172,17 +172,33 @@ test('抖音三期全店首列比较上月同期，周月报按日展开并以�
     assert.match(manual.text,/本月累计[\s\S]*1,860\.00[\s\S]*↑100\.00%/)
     assert.doesNotMatch(html+manual.text,/\u00b7|NaN|undefined|Infinity/)
     assert.ok(html.indexOf('class="goalSection"')<html.indexOf('class="overview"'))
-    assert.match(html,/月度目标[\s\S]*93\.00%[\s\S]*综合营销 ROI[\s\S]*1\.00%/)
-    assert.match(manual.text,/三店合计[\s\S]*93\.00%[\s\S]*综合营销 ROI[\s\S]*1\.00%/)
+    assert.match(html,/<header class="edition-head"><img [^>]*src="data:image\/jpeg;base64,[^>]*><h1>/)
+    assert.doesNotMatch(html,/<th[^>]*>完成率<\/th>/)
+    assert.match(html,/月度目标[\s\S]*时间进度[\s\S]*93\.00%[\s\S]*1\.00%[\s\S]*<table/)
+    // 三店累计 93，单店累计 31。日报和周报也应使用本月累计，以三店总目标为分母。
+    const cards=html.split('data-trend-shop=').slice(1)
+    assert.equal(html.match(/data-progress="time"/g)?.length,1)
+    for(const card of cards) assert.match(card.split('</section>')[0],/data-progress="gsv"[\s\S]*31\.00%[\s\S]*data-progress="roi"[\s\S]*1\.00%/)
+    assert.match(manual.text,/三店合计[\s\S]*93\.00%[\s\S]*ROI\n综合营销ROI=[\s\S]*1\.00%/)
+    if(period==='week'){
+      assert.match(html,/上周汇总<small>05\/18 – 05\/24<\/small><\/th><th[^>]+><div class="col-pair"><span>本周汇总/)
+      assert.match(html,/data-column="previous" data-value="gmv"[^>]*><span class="amount">420\.00<\/span><\/td><td data-column="total"/)
+      assert.match(manual.text,/上周汇总[\s\S]*成交金额 420\.00/)
+      const invalid=html.replace('data-column="previous"','data-column="total"')
+      assert.throws(()=>parsePreview({...preview,images:[{kind:'douyin',html:invalid}],bytes:Buffer.from(invalid)}),/报告内容/)
+    }
     assert.match(douyinDocument(report,period,{...goal,month:'2026-04'}).html,/未设置/)
     const variants=[manual,...period==='month'?[douyinDocument(report,period,goal,'month')]:[]]
     for(const draft of variants){
       const markup=draft.html
+      assert.equal(markup.match(/data-progress="time"/g)?.length,1)
+      for(const metric of ['gsv','roi'])assert.equal(markup.split('data-progress="'+metric+'"').length,5)
       assert.equal(markup.split('data-trend-shop=').length,4)
       assert.equal(markup.split('data-channel-shop=').length,4)
       assert.equal(markup.split('data-segment=').length,136)
       for(const day of days)assert.equal(markup.split('data-column="'+day+'"').length,19)
       assert.equal(markup.split('data-column="total"').length,period==='day'?1:19)
+      assert.equal(markup.split('data-column="previous"').length,period==='week'?19:1)
       if(period!=='day'){
         assert.match(markup,/data-column="total" data-value="gmv"[^>]*>[\s\S]*?(420|1,860)\.00/)
         assert.doesNotMatch(markup,/<td data-column="\d{4}-[^<]+>(?:(?!<\/td>)[\s\S])*?%<\/small>/)
@@ -193,6 +209,13 @@ test('抖音三期全店首列比较上月同期，周月报按日展开并以�
     const wrong=html.replace('data-column="'+date+'"','data-column="2026-05-02"')
     assert.throws(()=>parsePreview({...preview,bytes:new TextEncoder().encode(wrong),images:[{kind:'douyin',html:wrong}]}),/报告内容/)
   }
+  const partial={start:'2026-05-25',end:'2026-05-27'}
+  const week=(rows:typeof batches)=>douyinDocument(douyinReport(rows,partial,'week'),'week')
+  const partialWeek=week(batches)
+  assert.match(partialWeek.html,/上周同期<small>05\/18 – 05\/20<\/small>/)
+  assert.match(partialWeek.html,/data-column="previous" data-value="gmv"[^>]*><span class="amount">180\.00<\/span><\/td>/)
+  const missing=week(batches.filter(row=>row.start!=='2026-05-19'))
+  assert.equal(missing.html.match(/data-column="previous"[^>]*>—<\/td>/g)?.length,18)
 })
 
 test('抖音手动导图、复制和群发沿用预览版式，缺全店载体或版式异常时拒绝投递',async t=>{

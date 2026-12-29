@@ -222,7 +222,15 @@ test('定时日报从本地读取月内与上月同期，不为缺失的对比�
     capture:async(html,layout)=>{
       assert.equal(layout,'desktop')
       // 月累计 30/(6+3)，昨日 15/(3+3)，前日 15/3。
-      assert.match(html,/data-month="2026-03"[\s\S]*50\.00%[\s\S]*综合营销 ROI[\s\S]*3\.33[\s\S]*33\.33%[\s\S]*2\.50[\s\S]*↓50\.00%/)
+      assert.match(html,/data-month="2026-03"[\s\S]*6\.5%[\s\S]*50\.00%[\s\S]*33\.33%[\s\S]*综合营销ROI=[\s\S]*3\.33[\s\S]*2\.50[\s\S]*↓50\.00%/)
+      // 各店月净成交都是 10 元，计入各店不同的佣金后，综合营销 ROI 分别为 5、10/3、2.5。
+      const cards=html.split('data-trend-shop=').slice(1)
+      for(const [i,roi] of ['50.00%','33.33%','25.00%'].entries()){
+        const progress=cards[i].split('</section>')[0]
+        assert.doesNotMatch(progress,/时间进度/)
+        assert.match(progress,/data-progress="gsv"[\s\S]*16\.67%/)
+        assert.ok(progress.includes(roi))
+      }
       return Buffer.from('模拟图片')
     },reportOriginal:()=>undefined,
     renderDaily(input){

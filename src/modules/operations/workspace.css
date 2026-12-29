@@ -50,8 +50,11 @@
 .daily-indicators h2 { font-size:16px; }
 .dy-settings,.dy-view,.dy-goals form>div { display:flex; align-items:center; flex-wrap:wrap; gap:10px; }
 .dy-settings { margin:14px 0; }
+.dy-settings > a { display:inline-flex; align-items:center; gap:6px; min-height:36px; padding:0 7px; border-radius:8px; color:var(--accent); font-size:13px; font-weight:600; text-decoration:none; }
+.dy-settings > a:hover { background:var(--tint); }
 .dy-view,.dy-goals form>div { justify-content:flex-end; }
 .dy-view { margin:-6px 0 6px; }
+.ops-workspace .preview-notice { position:fixed; inset:auto auto 24px 50%; z-index:10; }
 .douyin-summary { max-width:100%; overflow:auto; border:1px solid var(--line); border-radius:14px; background:white; }
 .douyin-summary .dy-report { zoom:var(--dy-zoom,1); }
 .dy-goals { width:min(420px,94vw); padding:24px; border:1px solid var(--line); border-radius:16px; background:var(--panel); color:var(--ink); box-shadow:0 12px 50px #12274830; }

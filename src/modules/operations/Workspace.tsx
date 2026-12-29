@@ -1,5 +1,7 @@
 import { useLayoutEffect, useRef, useState } from 'react'
 import { Icon } from '../../center/Icon.tsx'
+import { douyinWidth } from '../../center/attachments.ts'
+import { usePictureCopy } from '../../center/usePictureCopy.ts'
 import { calendarDays, clean, douyinRange, validDay, type Period } from '../../center/common.ts'
 import type { WorkspaceProps } from '../../center/catalog.ts'
 import { money, timeStamp } from '../host-performance/display.ts'
@@ -8,7 +10,7 @@ import { evaluateReport, periods, rangeFor, titles, type DouyinReport } from './
 import { GoalSettings } from './DouyinGoals.tsx'
 import type { DouyinGoal } from './goals.ts'
 import { AllIndicators, DailyIndicators } from './Indicators.tsx'
-import { DouyinTables } from './DouyinMessage.tsx'
+import { douyinDocument, DouyinTables } from './DouyinMessage.tsx'
 import { useOperations } from './session.tsx'
 import { sameCollection } from './runtime.ts'
 import { fieldNotes } from './fields.ts'
@@ -34,26 +36,40 @@ export function DouyinDailyWorkspace(props: WorkspaceProps) {
   return <TradeWorkspace {...props} source="douyin" />
 }
 
-function WideReport({report,period,goal}:{report:DouyinReport;period:Period;goal?:DouyinGoal}){
-  const {monthLayout}=useOperations()
+function WideReport({report,period,date,goal}:{report:DouyinReport;period:Period;date:string;goal?:DouyinGoal}){
+  const {monthLayout,highlights}=useOperations()
   const host=useRef<HTMLDivElement>(null)
   const [fit,setFit]=useState(true)
+  const width=douyinWidth(period==='month'?monthLayout:period,calendarDays(report).length)
+  const canCopy=!!window.desktopRuntime?.previewPicture
+  const {copyPicture,notice,copying}=usePictureCopy(JSON.stringify([date,period,monthLayout,report.collectedAt,goal,highlights]),fit)
+  const copy=()=>void copyPicture(()=>douyinDocument(report,period,goal,monthLayout,highlights))
   useLayoutEffect(()=>{
     const el=host.current!
-    const resize=()=>el.style.setProperty('--dy-zoom',String(fit?Math.min(1,(el.clientWidth-2)/1490):1))
+    const resize=()=>el.style.setProperty('--dy-zoom',String(fit?Math.min(1,(el.clientWidth-2)/width):1))
     const observer=new ResizeObserver(resize)
     observer.observe(el)
     resize()
     el.scrollLeft=0
     return ()=>observer.disconnect()
-  },[fit])
+  },[fit,width])
   return <>
-    <div className="dy-view"><button className="plain" onClick={()=>setFit(!fit)}>{fit?'原始大小':'适合宽度'}</button></div>
-    <div className="douyin-summary" ref={host}>
-      <div className="dy-report">
-        <DouyinTables report={report} period={period} goal={goal} monthLayout={monthLayout}/>
+    <div className="dy-view">
+      <button className="plain" onClick={()=>setFit(!fit)}>{fit?'原始大小':'适合宽度'}</button>
+      {canCopy && <button type="button" disabled={copying} onClick={copy}
+        title="也可在报表上右键复制完整长图"><Icon name="copy"/>复制整图</button>}
+    </div>
+    <div className="douyin-summary" ref={host} data-report-date={date} data-report-period={period}
+      onContextMenu={event=>{
+        if(!canCopy)return
+        event.preventDefault()
+        copy()
+      }}>
+      <div className="dy-report paper">
+        <DouyinTables report={report} period={period} goal={goal} monthLayout={monthLayout} highlights={highlights}/>
       </div>
     </div>
+    {notice && <div className="preview-notice" role="status">{notice}</div>}
   </>
 }
 
@@ -63,8 +79,8 @@ function TradeWorkspace({ date, setDate, preview, selectedTemplate, selectTempla
   const setPeriod = (next: Period) => selectTemplate(source+'-'+next)
   const data = useOperations()
   const { desktop, job, busy } = data
-  const loading=data.loading || douyin && data.goalsLoading
-  const error=data.error || (douyin ? data.goalError : '')
+  const loading=data.loading || douyin && data.douyinSettingsPending
+  const error=data.error || (douyin ? data.goalError || data.highlightsError : '')
   const range = douyin ? douyinRange(date, period) : rangeFor(date, period)
   const batch = data.find(range)
   const result = douyin && range ? data.douyin(range,period) : undefined
@@ -105,6 +121,7 @@ function TradeWorkspace({ date, setDate, preview, selectedTemplate, selectTempla
     {douyin && <div className="dy-settings">
       <GoalSettings local={desktop} month={(range?.end||date).slice(0,7)} goals={data.goals}
         save={data.saveGoal} disabled={data.goalsLoading||!!data.goalError}/>
+      <a href="#/settings/douyin"><Icon name="settings"/>指标设置</a>
       {period==='month'&&<div className="segmented" role="group" aria-label="月报布局">
         <button aria-pressed={data.monthLayout==='split'} onClick={()=>data.setMonthLayout('split')}>按周分段</button>
         <button aria-pressed={data.monthLayout==='month'} onClick={()=>data.setMonthLayout('month')}>全月横排</button>
@@ -130,7 +147,7 @@ function TradeWorkspace({ date, setDate, preview, selectedTemplate, selectTempla
     </div>}
     {report && <div className="ops-grid">{report.shops.map(shop => <Store key={shop.shop} row={shop} />)}</div>}
     {result?.report && <>
-      <WideReport report={result.report} period={period} goal={result.goal}/>
+      {!data.douyinSettingsPending && !data.highlightsError && <WideReport report={result.report} period={period} date={date} goal={result.goal}/>}
       {period==='day' && batch && <details className="ops-fields daily-raw">
         <summary>查看十组原始指标</summary><DailyIndicators shops={batch.shops}/>
       </details>}

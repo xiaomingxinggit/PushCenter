@@ -1,5 +1,6 @@
 import type { Period, Range } from '../../center/common.ts'
 import type { DouyinGoal } from './goals.ts'
+import type { DouyinHighlights } from './highlights.ts'
 import type { Batch } from './model.ts'
 
 export type Job = {
@@ -21,6 +22,8 @@ export interface OperationsRuntime {
   list(): Promise<{ batches: Batch[]; unreadable: string[] }>
   listGoals(): Promise<DouyinGoal[]>
   saveGoal(goal: DouyinGoal): Promise<DouyinGoal>
+  getHighlights(): Promise<DouyinHighlights>
+  saveHighlights(value: DouyinHighlights): Promise<DouyinHighlights>
   status(): Promise<Job>
   collect(request: Request): Promise<Job>
   stop(id: string): Promise<Job>

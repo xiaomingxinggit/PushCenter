@@ -2,16 +2,17 @@ import { type CSSProperties } from 'react'
 import { douyinWidth, reportTitles } from '../../center/attachments.ts'
 import type { Draft } from '../../center/catalog.ts'
 import { addDays, calendarDays, clean, periodRange, titles, type Period, type Range } from '../../center/common.ts'
-import { renderDocument } from '../../center/html.tsx'
+import { BrandMark, renderDocument } from '../../center/html.tsx'
 import { money, ratio, shortStore, timeStamp } from '../host-performance/display.ts'
 import { comparison, span } from './display.ts'
 import { tradeScopes, tradeSource, type DouyinMetrics, type DouyinReport } from './model.ts'
-import { GoalPanel, goalRows } from './DouyinGoals.tsx'
+import { GoalPanel, goalRows, monthlyProgress, ProgressBars } from './DouyinGoals.tsx'
 import type { DouyinGoal } from './goals.ts'
+import { highlightStyle, type DouyinHighlights } from './highlights.ts'
 import css from './douyin.css?raw'
 
 export type MonthLayout='month'|'split'
-type Props={report:DouyinReport;period:Period;goal?:DouyinGoal;monthLayout?:MonthLayout}
+type Props={report:DouyinReport;period:Period;goal?:DouyinGoal;monthLayout?:MonthLayout;highlights?:DouyinHighlights}
 type Shop=DouyinReport['trend']['shops'][number]
 type Part=DouyinReport['parts'][number]
 const tones=['#235bdd','#007d76','#8053bf']
@@ -35,6 +36,7 @@ const carriers=[
 ] as const
 const note='消耗取店铺绑定投放消耗，预估达人佣金取罗盘首页收支概况。成交 ROI = 成交金额 ÷ 消耗，净成交 ROI = 净成交 ÷ 消耗。'
 const change=(value:number|null,prev?:number|null)=>comparison(value,prev??null)||'—'
+const previousWeekTitle=(report:DouyinReport)=>periodRange(report.end,'week').end===report.end?'上周汇总':'上周同期'
 function versus({period,report}:Props) {
   if(period==='day')return '较前日'
   const full=periodRange(report.end,period).end===report.end
@@ -44,6 +46,15 @@ function versus({period,report}:Props) {
 function Delta({value,base,label}:{value:number|null;base?:number|null;label:string}){
   const text=change(value,base)
   return <small className="dod" data-direction={text[0]} aria-label={label+' '+text}>{text}</small>
+}
+
+function PairHeading({title,label}:{title:string;label:string}){
+  return <div className="col-pair"><span>{title}</span><small>{label}</small></div>
+}
+
+// 数值在各列的固定宽度内按小数点对齐，缺失值保持居中。
+function amount(text:string){
+  return text==='—'?text:<span className="amount">{text}</span>
 }
 
 // 走势图只使用本月原值，缺少归档的日期留出空档。图片内只插入数值和固定配色。
@@ -80,45 +91,48 @@ function Overview(props:Props){
   return <>
     <div className="strip"><h2>三店概览</h2><span>
       <b className="dayKey">{label}　{dates(report)} 对比 {dates(report.comparison.range)}</b>
-      折线显示本月每日成交走势
+      各店月累计对比三店月目标，折线显示本月每日成交走势
     </span></div>
     <div className="overview">{report.trend.shops.map((shop,i)=>{
       const t=shop.total,prev=report.comparison.shops?.[i]
+      const tone=(key:keyof DouyinMetrics)=>highlightStyle(props.highlights,key,t[key],prev?.[key])
       const delta=(key:keyof DouyinMetrics)=><Delta label={label} value={t[key]} base={prev?.[key]}/>
       return <div className="high" data-trend-shop={name(shop)} key={shop.shop} style={theme(i)}>
         <div className="shopHead"><i className="dot"/>{name(shop)}<span>{labels[period]}成交</span></div>
         <div className="heroLine"><div className="large">
-          <div className="headline"><strong>{money(t.gmv)}</strong>{delta('gmv')}</div>
-          <div className="net"><span>净成交</span>{money(t.gsv)}{delta('gsv')}</div>
+          <div className="headline" style={tone('gmv')}><strong>{money(t.gmv)}</strong>{delta('gmv')}</div>
+          <div className="net" style={tone('gsv')}><span>净成交</span>{money(t.gsv)}{delta('gsv')}</div>
         </div><Spark shop={shop} index={i}/></div>
         <div className="lower">{metrics.slice(2).map(([key,title,format])=><div key={key}>
-          <span>{title}</span><div><b>{format(t[key])}</b>{delta(key)}</div>
+          <span>{title}</span><div style={tone(key)}><b>{format(t[key])}</b>{delta(key)}</div>
         </div>)}</div>
+        <ProgressBars rows={monthlyProgress(report,props.goal,shop)}/>
       </div>
     })}</div>
   </>
 }
 
-function MonthCell({shop,metric}:{shop:Shop;metric:typeof shopMetrics[number]}){
+function MonthCell({shop,metric,highlights}:{shop:Shop;metric:typeof shopMetrics[number];highlights?:DouyinHighlights}){
   const [key,,format]=metric
   const value=shop.month?.[key]??null
   const text=change(value,shop.previous?.[key])
-  return <td data-column="month" data-value={key} className="mtd"><div>
-    <b>{format(value)}</b><em data-direction={text[0]} aria-label={'较上月同期 '+text}>{text}</em>
+  return <td data-column="month" data-value={key} className="mtd" style={highlightStyle(highlights,key,value,shop.previous?.[key])}><div className="pair">
+    {amount(format(value))}<em data-direction={text[0]} aria-label={'较上月同期 '+text}>{text}</em>
   </div></td>
 }
 
-function DayTable({report}:Props){
+function DayTable({report,highlights}:Props){
   return <div className="dayGrid">{report.trend.shops.map((shop,i)=>
     <table className="single" style={theme(i)} key={shop.shop}>
-      <thead><tr><th>{name(shop)}</th><th>本月累计 <small>较上月同期</small></th>
+      <thead><tr><th>{name(shop)}</th><th><PairHeading title="本月累计" label="较上月同期"/></th>
         <th>{md(report.end)} {weekday(report.end)}</th><th>较 {md(report.comparison.range.end)}</th></tr></thead>
       <tbody data-store={name(shop)}>{shopMetrics.map(metric=>{
         const [key,title,format]=metric
+        const style=highlightStyle(highlights,key,shop.total[key],report.comparison.shops?.[i][key])
         return <tr className={'metric-'+key} key={key}><th scope="row">{title}</th>
-          <MonthCell shop={shop} metric={metric}/>
-          <td data-column={report.end} data-value={key}>{format(shop.total[key])}</td>
-          <td><Delta value={shop.total[key]} base={report.comparison.shops?.[i][key]} label="较前日"/></td>
+          <MonthCell shop={shop} metric={metric} highlights={highlights}/>
+          <td data-column={report.end} data-value={key} style={style}>{amount(format(shop.total[key]))}</td>
+          <td style={style}><Delta value={shop.total[key]} base={report.comparison.shops?.[i][key]} label="较前日"/></td>
         </tr>
       })}</tbody>
     </table>)}</div>
@@ -133,9 +147,11 @@ function Matrix({part,final=false,...props}:Props & {part?:Part;final?:boolean})
   const dateClass=(date:string)=>(weekday(date)==='周一'?'mon':'')+
     (['周六','周日'].includes(weekday(date))?' weekend':'')
   const first=<><th rowSpan={span} className="shop">店铺</th><th rowSpan={span} className="metric">经营指标</th>
-    <th rowSpan={span} className="mtd">本月累计 <small>较上月同期</small></th></>
-  const last=<><th rowSpan={span} className="endcol">{part?'本段小计':labels[period]+'汇总'}<small>{part?'较上周同期':label}</small></th>
-    {final&&<th className="grand">本月汇总<small>{label}</small></th>}</>
+    <th rowSpan={span} className="mtd"><PairHeading title="本月累计" label="较上月同期"/></th></>
+  const last=<>
+    {period==='week'&&<th className="previousWeek">{previousWeekTitle(report)}<small>{dates(report.comparison.range)}</small></th>}
+    <th rowSpan={span} className="endcol"><PairHeading title={part?'本段小计':labels[period]+'汇总'} label={part?'较上周同期':label}/></th>
+    {final&&<th className="grand"><PairHeading title="本月汇总" label={label}/></th>}</>
   return <>
     {part&&<div className="sliceHead"><span>第 {report.parts.indexOf(part)+1} 段</span>{dates(part)}
       <small>{days.length} 天　对比 {dates({start:addDays(part.start,-7),end:addDays(part.end,-7)})}
@@ -143,31 +159,37 @@ function Matrix({part,final=false,...props}:Props & {part?:Part;final?:boolean})
     <div className="scroll" tabIndex={0} role="region" aria-label={dates(part??report)+' 全店逐日明细'}>
       <table className={'matrix'+(wide?' wide':'')+(final?' both':'')}>
         <colgroup><col className="cshop"/><col className="cmetric"/><col className="cmtd"/>
-          {days.map(d=><col className="cdate" key={d}/>)}<col className="cend"/>{final&&<col className="cend"/>}</colgroup>
+          {days.map(d=><col className="cdate" key={d}/>)}{period==='week'&&<col className="cprevious"/>}
+          <col className="cend"/>{final&&<col className="cend"/>}</colgroup>
         <thead>{wide&&<tr>{first}{report.parts.map((p,i)=>
           <th key={p.start} colSpan={calendarDays(p).length} className={'weekCap group'+(i%2)}>{dates(p)}</th>)}{last}</tr>}
           <tr>{!wide&&first}{days.map(d=><th key={d} className={'date '+dateClass(d)}>{md(d)}<small>{weekday(d)}</small></th>)}{!wide&&last}</tr>
         </thead>
         {report.trend.shops.map((shop,i)=>{
-          const max=Math.max(0,...shop.days.map(d=>d.gmv??0))
-          const rows=shop.days.filter(d=>!part||d.date>=part.start&&d.date<=part.end)
+          const firstDay=part?shop.days.findIndex(d=>d.date===part.start):0
+          const rows=shop.days.slice(firstDay,firstDay+days.length)
           return <tbody data-store={name(shop)} key={shop.shop} style={theme(i)}>{shopMetrics.map((metric,j)=>{
             const [key,title,format]=metric
             function totalCell(subtotal?:Part){
               const current=subtotal?subtotal.shops[i]:shop.total
               const previous=(subtotal?subtotal.previous:report.comparison.shops)?.[i]
-              return <td data-column={subtotal?'part':'total'} data-value={key} className={!subtotal&&final?'grand':'endcol'}>
-                <div className="totalPair"><span>{format(current[key])}</span>
+              return <td data-column={subtotal?'part':'total'} data-value={key} className={!subtotal&&final?'grand':'endcol'}
+                style={highlightStyle(props.highlights,key,current[key],previous?.[key])}>
+                <div className="pair">{amount(format(current[key]))}
                   <Delta label={subtotal?'较上周同期':label} value={current[key]} base={previous?.[key]}/></div>
               </td>
             }
             return <tr key={key} className={'metric-'+key}>
-              {!j&&<th scope="rowgroup" className="shop" rowSpan={shopMetrics.length}><div><i className="dot"/>{name(shop)}</div></th>}
-              <th className="metric" scope="row">{title}</th><MonthCell metric={metric} shop={shop}/>
-              {rows.map(d=><td data-column={d.date} data-value={key} key={d.date} className={'value '+dateClass(d.date)}>
-                {key==='gmv'&&d.gmv!==null&&d.gmv>0&&max>0&&<i className="bar" style={{width:(100*d.gmv/max).toFixed(2)+'%'}}/>}
-                <span>{format(d[key])}</span>
+              {!j&&<th scope="rowgroup" className="shop" rowSpan={shopMetrics.length}><div><BrandMark className="shop-logo"/>{name(shop)}</div></th>}
+              <th className="metric" scope="row">{title}</th><MonthCell metric={metric} shop={shop} highlights={props.highlights}/>
+              {rows.map((d,k)=><td data-column={d.date} data-value={key} key={d.date} className={'value '+dateClass(d.date)}
+                style={highlightStyle(props.highlights,key,d[key],shop.days[firstDay+k-1]?.[key])}>
+                {amount(format(d[key]))}
               </td>)}
+              {period==='week'&&<td data-column="previous" data-value={key} className="previousWeek"
+                style={highlightStyle(props.highlights,key,report.comparison.shops?.[i][key]??null)}>
+                {amount(format(report.comparison.shops?.[i][key]??null))}
+              </td>}
               {totalCell(part)}{final&&totalCell()}
             </tr>
           })}</tbody>
@@ -183,15 +205,16 @@ function Channels(props:Props){
   return <div className="channels">{report.trend.shops.map((shop,i)=>
     <table className="channel" data-channel-shop={name(shop)} key={shop.shop} style={theme(i)} aria-label={name(shop)+'分渠道汇总'}>
       <thead><tr><th colSpan={2}><i className="dot"/>{name(shop)}</th>
-        {groups.map(scope=><th key={scope} scope="col">{scope}<small>{label}</small></th>)}</tr></thead>
+        {groups.map(scope=><th key={scope} scope="col"><PairHeading title={scope} label={label}/></th>)}</tr></thead>
       {carriers.map(([carrier,keys])=><tbody key={carrier}>{metrics.map(([key,title,format],j)=>
         <tr className={'metric-'+key} key={key}>
           {!j&&<th scope="rowgroup" className="carrier" rowSpan={metrics.length}>{carrier}</th>}
           <th className="rowname" scope="row">{key==='gmv'?'成交':title}</th>
           {keys.map(code=>{
             const value=report.groups[code][i][key]
-            return <td data-segment={code} data-metric={key} key={code} aria-label={tradeScopes[code].label+' '+title}>
-              <div className="pair"><span>{format(value)}</span>
+            return <td data-segment={code} data-metric={key} key={code} aria-label={tradeScopes[code].label+' '+title}
+              style={highlightStyle(props.highlights,key,value,report.comparison.groups?.[code][i][key])}>
+              <div className="pair"><span className={value===null?undefined:'amount'}>{format(value)}</span>
                 <Delta value={value} base={report.comparison.groups?.[code][i][key]} label={label}/></div>
             </td>
           })}
@@ -211,10 +234,11 @@ export function DouyinTables(props:Props){
   return <article id="douyin-page" data-source={tradeSource} data-period={period} data-layout={layout} data-days={days}
     className={'report '+layout} style={{'--paper-width':douyinWidth(layout,days)+'px','--days':days} as CSSProperties}>
     <header className="edition-head">
+      <BrandMark className="dy-logo"/>
       <h1>{reportTitles.douyin+titles[period]}</h1><span>{span(report).replaceAll('-','.')}{period==='day'?'　'+weekday(report.end):''}</span>
       <div className="byline"><span>抖音电商罗盘</span><span>金额单位　元</span><b>PushCenter</b></div>
     </header>
-    <GoalPanel goal={goal} report={report}/>
+    <GoalPanel goal={goal} report={report} highlights={props.highlights}/>
     <Overview {...props}/>
     <div className="sectionHead"><h2><b>01</b>{period==='day'?'全店成交对照':'全店逐日明细'}</h2>
       <span>{trendNote(report.trend)}</span></div>
@@ -229,8 +253,8 @@ export function DouyinTables(props:Props){
 
 function reportText(props:Props){
   const {report,period,goal}=props
-  const goalText=goalRows(report,goal).map(row=>row.title+'  目标 '+row.target+'  累计 '+row.actual+
-    '  完成率 '+row.progress+'  昨日 '+row.yesterday+'（'+row.change+'）')
+  const goalText=goalRows(report,goal).map(row=>row.label+'\n'+row.note+'\n目标 '+row.target+'  累计 '+row.actual+
+    '  完成率 '+row.progress+'  当日 '+row.yesterday+'（'+row.change+'）')
   type Row=Partial<Shop['total']>
   function amounts(row:Row|null,base?:Row|null,fields:typeof shopMetrics|typeof metrics=shopMetrics){
     return fields.map(([key,label,format])=>label+' '+format(row?.[key]??null)+
@@ -238,7 +262,10 @@ function reportText(props:Props){
   }
   const shops=report.trend.shops.map((shop,i)=>[
     clean(shop.shop),'本月累计  '+amounts(shop.month,shop.previous),
+    '本店月累计对比三店月目标  '+dates(report.trend.month)+'  '+monthlyProgress(report,goal,shop)
+      .map(row=>row.label+' '+row.actual+'  完成率 '+row.progress).join('  '),
     ...shop.days.map(day=>md(day.date)+'  '+amounts(day,period==='day'?report.comparison.shops?.[i]??null:undefined)),
+    ...(period==='week'?[previousWeekTitle(report)+' '+dates(report.comparison.range)+'  '+amounts(report.comparison.shops?.[i]??null)]:[]),
     ...(period==='day'?[]:[labels[period]+'汇总  '+amounts(shop.total,report.comparison.shops?.[i]??null)]),
     ...carriers.flatMap(([,keys])=>keys.map(code=>tradeScopes[code].label+'  '+
       amounts(report.groups[code][i],report.comparison.groups?.[code][i]??null,metrics))),
@@ -247,8 +274,8 @@ function reportText(props:Props){
     trendNote(report.trend),versus(props)+' '+dates(report.comparison.range),...shops,note].join('\n\n')
 }
 
-export function douyinDocument(report:DouyinReport,period:Period,goal?:DouyinGoal,monthLayout:MonthLayout='split'):Extract<Draft,{status:'ready'}> {
-  const props={report,period,goal,monthLayout}
+export function douyinDocument(report:DouyinReport,period:Period,goal?:DouyinGoal,monthLayout:MonthLayout='split',highlights?:DouyinHighlights):Extract<Draft,{status:'ready'}> {
+  const props={report,period,goal,monthLayout,highlights}
   const title=reportTitles.douyin+titles[period]
   const html=renderDocument(title+' '+span(report),'body{margin:0;background:white}\n'+css,
     <main className="dy-report paper"><DouyinTables {...props}/></main>)

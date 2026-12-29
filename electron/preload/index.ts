@@ -1,5 +1,5 @@
 import { contextBridge, ipcRenderer } from 'electron'
-import { bindPreview, type DesktopRuntime } from '../../src/runtime.ts'
+import { bindPicturePreview, bindPreview, type DesktopRuntime } from '../../src/runtime.ts'
 import { caller } from './call.ts'
 import { hostPerformance } from './host-performance.ts'
 import type { AutomationKind } from '../../src/center/preferences.ts'
@@ -100,6 +100,8 @@ const runtime: DesktopRuntime = {
       list: () => operations('list'),
       listGoals: () => operations('list-goals'),
       saveGoal: goal => operations('save-goal',goal),
+      getHighlights: () => operations('get-highlights'),
+      saveHighlights: value => operations('save-highlights',value),
       status: () => operations('status'),
       collect: request => operations('collect', request),
       stop: id => operations('stop', id),
@@ -114,7 +116,7 @@ const runtime: DesktopRuntime = {
   stopDingTalk: id => center('stop-dingtalk',id),
   prepareDingTalk: request => center('prepare-dingtalk', bindPreview(request)),
   savePictures: request => center('save-pictures', bindPreview(request)),
-  previewPicture: request => center('preview-picture', bindPreview(request)),
+  previewPicture: request => center('preview-picture', bindPicturePreview(request)),
   saveExport: (name, bytes) => center('save-export', { name, bytes }),
 }
 

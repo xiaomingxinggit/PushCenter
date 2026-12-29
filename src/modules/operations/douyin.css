@@ -2,6 +2,10 @@
 .dy-report {
   color-scheme:light;--ink:#162640;--sub:#536783;--rule:#dce4f0;--quiet:#eff3f9;--blue:#164fc8;--pale:#edf4ff;font:14px/1.48 "Segoe UI","Microsoft YaHei UI","Microsoft YaHei",sans-serif;font-variant-numeric:tabular-nums;color:var(--ink);text-align:left;
   * {box-sizing:border-box}
+  tbody td,tbody th[scope="row"],tbody [data-direction]{color:var(--douyin-text)}
+  .overview [data-direction]{color:#65738a}
+  .report [data-direction="↑"]{color:var(--report-up)}
+  .report [data-direction="↓"]{color:var(--report-down)}
   h1,h2 {margin:0;color:var(--ink)}
   .report {--sw:108px;--mw:100px;--tw:190px;--ew:198px;--dw:115px;--cell:7px;--fs:14px;--row:34px;--cut:#cbd7e8;--lpad:28px;min-width:1490px;margin:0 auto;background:white;padding:0 var(--lpad);container:page/inline-size}
   &.paper .report {width:var(--paper-width)}
@@ -11,6 +15,7 @@
   .edition-head,.strip,.strip>span,.sectionHead,.sectionHead h2,.byline,footer,.shopHead,.heroLine,.lower,.sliceHead{display:flex;align-items:center}
   .strip,.heroLine,.lower,footer{justify-content:space-between}
   .edition-head{gap:20px;border-bottom:2px solid var(--ink);padding:22px 0 18px}
+  .edition-head .dy-logo{display:block;width:39px;height:39px;border-radius:9px;margin-right:-8px}
   .edition-head>span{color:var(--sub);font-weight:550;font-size:15px;border-left:1px solid var(--cut);padding-left:20px}
   .byline{margin-left:auto;gap:18px}
   h1{font-size:27px;font-weight:750;line-height:1.4;letter-spacing:.02em}
@@ -26,7 +31,7 @@
   .shopHead>span{color:var(--sub);padding-left:4px;font-size:12px;font-weight:500}
   .dot{display:inline-block;width:9px;height:9px;border-radius:3px;background:var(--t);flex-shrink:0}
   .heroLine{margin:5px 0 11px;gap:20px}
-  .large strong{font-size:clamp(26px,2.18cqw,37px);line-height:1.16;color:#101e35;letter-spacing:-.035em;white-space:nowrap;font-weight:680}
+  .large strong{font-size:clamp(26px,2.18cqw,37px);line-height:1.16;letter-spacing:-.035em;white-space:nowrap;font-weight:680}
   .large div{color:var(--sub);font-size:13px;margin-top:6px;white-space:nowrap}
   .large div span{margin-right:4px}
   .spark{flex:1;min-width:0;max-width:46%;color:var(--t)}
@@ -34,7 +39,7 @@
   .spark div{display:flex;justify-content:space-between;font-size:10px;color:var(--sub);line-height:1.4;margin-top:2px}
   .lower{gap:6px;border-top:1px solid var(--rule);padding-top:10px}
   .lower span{color:var(--sub);font-size:12px;white-space:nowrap}
-  .lower b{font-size:13px;color:var(--ink);font-weight:650;margin-left:2px}
+  .lower b{font-size:13px;font-weight:650;margin-left:2px}
   .sectionHead{gap:18px;margin:24px 0 11px;min-height:28px}
   .sectionHead>span{margin-left:auto;text-align:right}
   .sectionHead h2{gap:10px}
@@ -43,163 +48,161 @@
   .scroll::-webkit-scrollbar{height:12px}
   .scroll::-webkit-scrollbar-track{background:#eff3f9}
   .scroll::-webkit-scrollbar-thumb{background:#a9bddc;border-radius:6px;border:2px solid #eff3f9}
-  table{width:100%;table-layout:fixed;text-align:right;border-spacing:0;border-collapse:separate;font-size:var(--fs);line-height:1.28}
-  td,th{padding:0 var(--cell);height:var(--row);white-space:nowrap}
-  td{font-weight:500}
+  table{width:100%;table-layout:fixed;border-spacing:0;border-collapse:separate;font-size:var(--fs);line-height:1.28;font-variant-numeric:tabular-nums lining-nums}
+  td,th{padding:0 var(--cell);height:var(--row);white-space:nowrap;text-align:center;vertical-align:middle}
+  td,.report th[scope="row"]{font-weight:400}
+  td b{font-weight:inherit}
   th{font-weight:600}
   thead th{background:#edf2f8;color:#3c516e;font-size:13px;height:43px}
-  th small{font-weight:500;display:inline-block;color:#546883;font-size:11px;margin-left:6px}
+  th small{font-weight:500;display:inline-block;color:#546883;font-size:11px}
   tbody tr>*{border-top:1px solid #e4eaf2}
   tbody+tbody tr:first-child>*{border-top:2px solid #ccd8e9}
+  tbody tr.metric-roi>*{border-top-color:#d0dce9}
+  /* 表头与数据共用两列，金额的对齐宽度随报表周期和列宽变化。 */
+  .col-pair,.pair{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,var(--change-width,.66fr));place-items:center;line-height:1.3;column-gap:4px}
+  .col-pair>*,.pair>*{min-width:0}
+  td .amount,td:not(.goalDelta) :is([data-direction="↑"],[data-direction="↓"]){display:inline-flex;justify-content:flex-end;width:min(100%,6.7ch);letter-spacing:0}
+  td .amount{width:min(100%,var(--number-band));min-width:max-content}
+  .matrix{--number-band:8.3ch}
+  .matrix :is(.previousWeek,.mtd,.endcol,.grand,.value){padding-inline:6px}
+  .matrix .previousWeek{--number-band:9.5ch}
+  .matrix .pair,.single .mtd{--number-band:10ch}
+  .matrix tbody .value:not(.mon),.matrix td.mtd{border-left:1px solid #edf1f7}
+  .matrix tbody .value+.endcol{border-left:1px solid var(--cut)}
   .matrix .shop,.matrix .metric,.matrix .mtd,.matrix .endcol{position:sticky;z-index:3}
-  .matrix .shop{left:0;text-align:center;padding:0 4px;border-right:1px solid var(--rule)}
-  .matrix .metric{left:var(--sw);text-align:left}
+  .matrix .shop{left:0;padding:0 4px;border-right:1px solid var(--rule)}
+  .matrix .metric{left:var(--sw);padding-inline:4px}
   .matrix .mtd{left:calc(var(--sw) + var(--mw));box-shadow:inset -1px 0 #c6d6eb,3px 0 7px -3px #21396225}
   .matrix .endcol{right:0;box-shadow:inset 1px 0 #cbd9ec,-3px 0 6px -3px #233d6120}
   .matrix .cshop{width:var(--sw)}
   .matrix .cmetric{width:var(--mw)}
   .matrix .cmtd{width:var(--tw)}
+  .matrix .cprevious{width:152px}
   .matrix .cend{width:var(--ew)}
   .matrix.wide{width:calc(var(--sw) + var(--mw) + var(--tw) + var(--ew) + var(--days) * var(--dw));min-width:100%}
   .matrix .weekCap{text-align:center;background:#22395d;color:#fff;font-size:13px;letter-spacing:.04em;height:29px}
   .matrix .weekCap.group1{background:#304d79}
   .matrix .mon{border-left:2px solid var(--cut)}
-  .matrix .date{font-weight:650;text-align:center;height:37px}
+  .matrix .date{font-weight:650;height:37px}
+  .matrix .date small{margin-left:5px}
   .matrix .weekend{background:#f6f8fb}
   .matrix .date.weekend{color:#3c5070;background:#e2eaf4}
   .matrix .date.weekend small{color:#3157a1}
-  .matrix tbody .shop{background:color-mix(in srgb,var(--t) 4%,white);color:var(--ink);font-size:13px}
+  .matrix tbody .shop{background:color-mix(in srgb,var(--t) 4%,white);color:var(--tone);font-size:13px}
   .shop div{display:flex;flex-direction:column;align-items:center;white-space:normal;gap:9px}
-  .shop .dot{width:20px;height:4px}
-  .matrix tbody .metric{background:white;color:#485c78;font-size:13px}
-  .matrix .value{position:relative;color:#344764}
-  .value span{position:relative;z-index:1}
-  .matrix .bar{position:absolute;bottom:4px;top:4px;left:0;border-radius:0 3px 3px 0;background:color-mix(in srgb,var(--t) 12%,transparent)}
-  .matrix tr.metric-gmv td,.matrix tr.metric-gmv .metric,.single tr.metric-gmv td{font-weight:700;color:#172740}
-  .matrix .metric-netRoi .value{color:var(--t);font-weight:650}
+  .shop .shop-logo{display:block;width:3em;height:3em;border-radius:22%}
+  .matrix tbody .metric{background:white;font-size:13px}
   .matrix thead .mtd{background:#dceaff;color:#154499}
   .matrix tbody,.single,.channel{--tone:color-mix(in srgb,var(--t) 79%,#101e35);--tint:color-mix(in srgb,var(--t) 11%,white);--bg:color-mix(in srgb,var(--t) 4%,white);--line:color-mix(in srgb,var(--t) 23%,white)}
-  .matrix tbody .mtd,.single .mtd{background:color-mix(in srgb,var(--t) 6%,white);color:var(--tone)}
-  .matrix tbody .shop{color:var(--tone)}
-  .mtd b{font-weight:650}
-  .mtd em{font-size:12px;color:#637593;font-weight:500;font-style:normal}
-  .matrix .endcol,.matrix .grand{background:#eaf1ff;font-weight:680;color:#153e8d}
-  .matrix thead .endcol,.matrix thead .grand{background:#164db9;color:white}
-  .matrix.both .endcol{position:static;color:#344764;background:#eef2f9}
-  .matrix .metric-gmv .endcol{color:#123c93}
+  .matrix tbody .mtd,.single .mtd{background:color-mix(in srgb,var(--t) 6%,white)}
+  .mtd em{font-size:12px;font-style:normal}
+  .matrix :is(.previousWeek,.endcol,.grand){background:#eaf1ff}
+  .matrix thead :is(.previousWeek,.endcol,.grand){background:#164db9;color:white;font-weight:680}
+  .matrix thead :is(.endcol,.grand) small{color:inherit}
+  .matrix .previousWeek,.matrix .previousWeek+.endcol{border-left:1px solid var(--cut)}
+  .matrix .previousWeek small{display:block;margin:1px 0 0;color:inherit}
+  .matrix.both .endcol{position:static;background:#eef2f9}
+  .matrix.both thead .endcol{color:#344764}
   .sliceHead{margin:17px 0 8px;gap:10px;color:#223d65;font-size:15px;font-weight:650}
   .sliceHead span{border-left:3px solid var(--blue);padding-left:8px;font-size:13px;color:var(--blue)}
   .sliceHead small{font-weight:500;color:var(--sub)}
   .channel,.single{border:1px solid var(--rule);border-radius:7px;overflow:hidden;font-size:13px}
-  .channel :is(td,th){padding:0 6px;height:31px}
-  .channel thead th{height:40px;text-align:right;font-size:12px;background:var(--tint);color:#344764}
-  .channel thead th:first-child,.single th:first-child{text-align:left;padding-left:12px}
-  .channel thead th:first-child{width:129px;font-size:16px;color:var(--tone)}
+  .single tr>*+*,.channel td{border-left:1px solid #e2e9f3}
+  .channel{--number-band:8.5ch}
+  .week .channel{--number-band:10.7ch}
+  :is(.split,.month) .channel{--number-band:11.5ch}
+  .split .channel{--change-width:.54fr}
+  .channel :is(td,th){padding:0 4px;height:37px}
+  .channel thead th{height:40px;font-size:12px;background:var(--tint);color:#344764}
+  .channel thead th:first-child{width:25%;font-size:16px;color:var(--tone)}
+  .channel th[scope="col"]{border-left:1px solid var(--line)}
+  .channel .col-pair small{color:#465875}
+  .month .channel .col-pair small{font-size:clamp(11px,.45cqw,18px)}
+  .month .channel .rowname{font-size:clamp(12px,.52cqw,20px)}
   .channel .dot{width:.57em;height:.57em;vertical-align:.08em;margin-right:.42em}
   .channel .carrier{font-size:12px;background:var(--bg);text-align:center;color:var(--tone);border-right:1px solid var(--rule)}
-  .channel .rowname{font-size:12px;text-align:left;color:#50617d;font-weight:550}
-  .channel .metric-netRoi td{color:var(--tone);font-weight:700}
-  .channel .metric-gmv td{font-weight:650}
+  .channel .rowname{font-size:12px;padding-inline:1px}
   .channel tbody+tbody tr:first-child>*{border-top:1px solid var(--line)}
+  .single{--change-width:.65fr;--number-band:8ch}
   .single thead th{background:var(--tint);color:var(--tone)}
   .single thead small{color:var(--tone)}
-  .single th:first-child{width:27%;font-size:13px}
-  .single th:nth-child(2){width:41%}
-  .single thead th:first-child{font-size:14px}
-  .single th,.single td{height:39px}
-  .matrix thead :is(.grand,.endcol) small{font-weight:500;color:white;margin-left:14px}
-  .matrix.both thead .endcol small{color:#435671}
-  .matrix .endcol .dod,.matrix .grand .dod{font-weight:600}
+  .single thead th:first-child{width:22%;font-size:14px}
+  .single thead th:nth-child(2){width:37%}
+  .single thead th:nth-child(3){width:24%}
+  .single th,.single td{height:39px;padding-inline:6px}
+  .single .mtd em{font-size:11.5px}
   .report .dayKey{color:var(--ink);font-weight:600;padding-right:18px;margin-right:10px;border-right:1px solid var(--rule)}
-  .report .dod{display:inline-block;white-space:nowrap;letter-spacing:0;font-size:12px;line-height:1.35;font-weight:550;color:#65738a;margin:0}
-  .report [data-direction="↑"],.goalSection .goalYesterday [data-direction="↑"]{color:var(--report-up)}
-  .report [data-direction="↓"],.goalSection .goalYesterday [data-direction="↓"]{color:var(--report-down)}
+  .report .dod{display:inline-block;white-space:nowrap;letter-spacing:0;font-size:12px;line-height:1.35;margin:0}
+  .report .overview .dod{font-weight:550}
   .report .heroLine{gap:12px;margin:10px 0 15px}
   .report .large>div{display:flex;align-items:center;gap:9px;margin:0}
+  .report .large .headline{color:#101e35}
   .report .large .net{margin-top:8px;gap:6px}
-  .report .net span{margin:0}
+  .report .net span{color:var(--sub);margin:0}
   .report .headline .dod{font-size:14px;padding:2px 6px;border-radius:5px;font-weight:650;background:color-mix(in srgb,currentColor 8%,white)}
   .report .lower{display:grid;grid-template-columns:1.22fr 1fr 1fr;gap:10px}
   .report .lower>div+div{padding-left:13px;border-left:1px solid var(--rule)}
   .report .lower>div>div{display:flex;align-items:baseline;gap:8px;margin-top:2px}
   .report .lower b{margin:0;font-size:14px}
-  .report .lower>div:last-child b{color:var(--t)}
-  .report .single th:first-child{width:24%}
-  .report .single th:nth-child(2){width:35%}
-  .report .single th:nth-child(3){width:23%}
-  .report .single th:last-child,.report .single td:last-child{padding-left:0}
-  .report .single th,.report .single td{padding-right:8px}
-  .report .single td:nth-child(3){font-weight:650}
+  .report .lower>div:last-child>div{color:var(--t)}
   .report .single .dod{font-size:13px}
-  .report .channel tbody :is(th,td){height:45px}
-  .report .channel .pair{display:flex;flex-direction:column;gap:1px;align-items:flex-end;line-height:1.25}
-  .report .channel .pair .dod{font-size:11.5px}
   footer{border-top:1px solid var(--rule);padding:16px 0 20px;margin-top:22px}
-  .mtd div,.matrix .totalPair{display:grid;grid-template-columns:1fr auto;text-align:right;gap:9px;align-items:center}
-  .mtd em,.totalPair small{min-width:4.8em;text-align:right}
-  .report .channel th small{display:none}
-  .report .channel .pair span,.mtd b,.totalPair span{white-space:nowrap}
-  .report .dayGrid .single th:first-child{width:21%}
-  .report .dayGrid .single th:nth-child(2){width:40%}
-  .report .dayGrid .single th:nth-child(3){width:22%}
-  .report .dayGrid .single .mtd div{gap:4px}
-  .report .dayGrid .single .mtd em{font-size:11.5px}
   .report .large strong{font-size:clamp(25px,1.92cqw,37px)}
-  .channel th,.channel td,.single td,.single th{font-variant-numeric:tabular-nums}
-  @container page (min-width:1760px){
-    .report .channel tbody :is(th,td){height:37px}
-    .report .channel .pair,.report .channel thead th:not(:first-child)>div{display:grid;grid-template-columns:1fr auto;align-items:center;gap:5px}
-    .report .channel .pair .dod{font-size:12px;min-width:5em}
-    .report .channel tbody td+td{border-left:1px solid #e2e9f3}
-    .report .channel th small{display:inline-block;font-size:11px;min-width:5.45em;text-align:right;margin-left:5px;color:#465875}
+  @container page (max-width:1759px){
+    .channel thead th:first-child{width:30%}
+    .channel :is(.col-pair,.pair){grid-template-columns:1fr;row-gap:1px;line-height:1.19}
+    .channel tbody :is(th,td){height:45px}
+    .report .channel .pair .dod{font-size:11.5px}
+    .single :is(.col-pair,.pair){column-gap:2px}
+    .single .mtd{--number-band:8.9ch}
   }
   @container page (max-width:1600px){
     .report .single :is(td,th){padding-inline:6px;font-size:12.5px}
     .report .matrix.both{--cell:5px;--fs:13px;--ew:171px;--sw:96px;--mw:90px;--tw:168px}
-    .matrix.both thead :is(.grand,.endcol) small{margin-left:6px}
   }
   .goalSection,.goalSection *{box-sizing:border-box}
-  .goalSection{display:block;padding-top:18px;font:14px/1.35 "Segoe UI","Microsoft YaHei UI","Microsoft YaHei",sans-serif;font-variant-numeric:tabular-nums;--ink:#162640;--label:#4e627d;--edge:#d8e3f1;--band:18%;--spacing:1.25em;--compare:5.25em;color:var(--ink);background:#fff}
+  .goalSection{display:block;padding-top:18px;font:14px/1.35 "Segoe UI","Microsoft YaHei UI","Microsoft YaHei",sans-serif;font-variant-numeric:tabular-nums;--edge:#d8e3f1;--band:28%;background:#fff}
 
   .goalSection .goalBox{display:grid;grid-template-columns:var(--band) 1fr;border:1px solid var(--edge);overflow:hidden;border-radius:.62em;isolation:isolate}
-  .goalSection .goalIntro{display:flex;flex-direction:column;justify-content:center;padding:0 1.35em;color:#fff;background:linear-gradient(125deg,#122747,#1b427a)}
-  .goalSection .gTitle,.goalSection .gClock,.goalSection .goalRate div{display:flex;align-items:center;justify-content:space-between;gap:.5em}
-  .goalSection .gTitle{justify-content:flex-start;gap:.9em}
+  .goalSection .goalIntro{display:flex;flex-direction:column;justify-content:center;gap:.72em;padding:.82em 1.38em;color:white;background:linear-gradient(125deg,#122747,#1b427a)}
+  .goalSection .gTitle{display:flex;align-items:center;gap:.9em}
   .goalSection .gTitle strong{font-size:1.36em;letter-spacing:.02em}
   .goalSection .gTitle span{border-radius:.32em;font-size:.78em;line-height:1.8;padding:0 .56em;color:#f8fcff;background:#ffffff20;box-shadow:inset 0 0 0 1px #ffffff42}
-  .goalSection .gScope{color:#d2e3fb;margin:.42em 0 1.45em;font-size:.91em}
-  .goalSection .gClock{font-size:.86em;color:#dfedff}
-  .goalSection .gClock b{color:white;font-size:1.08em;font-weight:650}
-  .goalSection .gTrack,.goalSection .goalRate i{display:block;border-radius:1em;overflow:hidden;height:.37em;background:#ffffff36}
-  .goalSection .gTrack{margin-top:.46em}
-  .goalSection .gTrack i,.goalSection .goalRate u{display:block;height:100%;background:#9ecfff;border-radius:1em}
-  .goalSection table{table-layout:fixed;border-collapse:separate;border-spacing:0;width:100%;text-align:right;font-size:1em;line-height:1.3}
-  .goalSection :is(td,th){white-space:nowrap;padding:0 var(--spacing);border:0;background:white;color:var(--ink);font-size:1em;font-weight:600}
-  .goalSection thead th{height:2.7em;background:#eef4fb;color:var(--label);font-size:.94em;padding:0 1.33em}
-  .goalSection thead th span{font-weight:500;font-size:.92em;color:#526782;margin-left:.38em;letter-spacing:0}
-  .goalSection th:first-child{text-align:left}
+  .goalSection .gTitle small{color:#d2e3fb;margin-left:auto;font-size:.91em}
+  .goalBars{display:grid;gap:.72em;font-size:1em;line-height:1.25;font-weight:600;font-variant-numeric:tabular-nums}
+  .goalBars>div{display:grid;grid-template-columns:1fr auto;align-items:baseline;gap:.34em .8em;white-space:nowrap}
+  .goalBars small{font-size:.93em;margin-left:.55em;font-weight:500}
+  .goalBars b{font-size:1.15em;line-height:1.1;letter-spacing:-.01em;font-weight:750}
+  .goalBars i,.goalBars u{display:block;border-radius:1em;height:.5em}
+  .goalBars i{grid-column:1/-1;background:var(--rail)}
+  .goalBars u{background:var(--fill)}
+  .goalIntro .goalBars{--rail:#ffffff30;--fill:#80c4ff;color:#edf5ff;gap:.76em}
+  .goalIntro .goalBars b{color:white;font-size:1.16em}
+  .goalIntro .goalBars :is(i,u){height:.52em}
+  .goalIntro [data-progress=time]{--fill:#d4e6ff}
+  .goalIntro .met{--fill:#68e4c5}
+  .high .goalBars{--rail:color-mix(in srgb,var(--t) 12%,white);--fill:var(--t);color:var(--sub);margin-top:.9em;padding-top:.85em;border-top:1px solid var(--rule)}
+  .high .goalBars b{color:var(--t)}
+  .goalSection table{font-size:1em;line-height:1.3}
+  .goalSection :is(td,th){padding:0 12px;border:0;background:white;font-size:1em}
+  .goalSection tr>*+*{border-left:1px solid var(--edge)}
+  .goalSection thead th{height:2.65em;background:#eff4fa;color:#465c7b}
+  .goalSection thead th:nth-child(3){background:#e3edfc}
+  .goalSection thead th span{font-weight:500;font-size:.91em;color:#536985;margin-left:.48em;letter-spacing:0}
   .goalSection tbody :is(th,td){height:3.58em;border-top:1px solid #e2eaf4}
-  .goalSection tbody th b{display:block;font-size:1.12em;color:#182f55}
-  .goalSection tbody th span{display:inline-block;font-size:.85em;color:var(--label);font-weight:500}
-  .goalSection .goalVal{font-size:1.18em;font-weight:600;padding:0 1.06em;color:#233954}
+  .goalSection tbody th b{display:block;font-size:1.15em;line-height:1.24;font-weight:inherit}
+  .goalSection tbody th span{display:block;margin-top:.28em;font-size:.87em;line-height:1.32}
+  .goalSection .goalVal,.goalSection .goalYesterday b{font-size:1.22em}
   .goalSection tbody .goalVal{height:3.035em}
-  .goalSection .goalActual{font-size:1.32em;font-weight:700;letter-spacing:-.01em;color:#13499c;background:#f4f8ff;padding:0 .95em}
+  .goalSection .goalActual{font-size:1.37em;background:#f3f7fe}
   .goalSection tbody .goalActual{height:2.71em}
-  .goalSection .goalRate div{gap:1em}
-  .goalSection .goalRate i{height:.53em;background:#e6edf7;flex:1;min-width:1.75em}
-  .goalSection .goalRate u{background:#2d6bde}
-  .goalSection .goalRate b{font-size:1.16em;color:#174eaf;min-width:4.1em}
-  .goalSection .goalRate.met b{color:#07734f}
-  .goalSection .goalRate.met u{background:#099c74}
-  .goalSection .goalYesterday,.goalSection thead th:last-child{border-left:1px solid var(--edge)}
-  .goalSection thead th:last-child div,.goalSection .goalYesterday div{display:grid;grid-template-columns:1fr var(--compare);gap:.8em;align-items:baseline}
-  .goalSection thead th:last-child div{--compare:5.58em}
-  .goalSection .goalYesterday b{font-size:1.15em;font-weight:650}
-  .goalSection .goalYesterday small{font-size:.9em;font-weight:600;color:var(--label)}
+  .goalSection .goalDelta small{font-size:1.03em}
 
 
   @container page (min-width:2700px){
     .goalSection{font-size:24px;padding-top:26px}
+    .report.month .dy-logo{width:60px;height:60px;border-radius:14px;margin-right:0}
+    .report.month .high .goalBars{font-size:21px}
   .report.month .edition-head{padding:30px 0 26px}
   .report.month h1{font-size:43px}
   .report.month .edition-head>span,.report.month .byline,.report.month .strip span,.report.month .sectionHead span,.report.month footer{font-size:21px}
@@ -219,14 +222,15 @@
   .report.month .matrix :is(th,.weekCap,.date){font-size:16px}
   .report.month .matrix :is(.weekCap,.date){height:42px}
   .report.month .matrix :is(em,small){font-size:14px}
-  .report.month .channel :is(td,th){font-size:20px;height:40px;padding:0 18px}
+  .report.month .channel :is(td,th){font-size:20px;height:40px;padding:0 10px}
+  .report.month .channel .rowname{font-size:clamp(12px,.52cqw,20px)}
   .report.month .channel thead th{height:55px}
-  .report.month .channel thead th:first-child{width:290px;font-size:23px}
+  .report.month .channel thead th:first-child{width:23%;font-size:23px}
     .report.month .dod,.report.month .lower .dod,.report.month .channel .pair .dod{font-size:19px}
-    .report.month .channel th small{font-size:18px}
     .report.month .headline .dod{font-size:23px;padding:4px 12px}
     .report.month .matrix{--sw:144px;--mw:126px;--tw:223px;--ew:223px;--cell:7px;--fs:16px;--row:42px}
-    .report.month .matrix .dod{font-size:15px}
-    .report.month .matrix thead .endcol small{font-size:13px}
+    .report.month .matrix :is(.metric,.shop){padding-inline:2px}
+    .report.month .matrix .dod{font-size:14px}
+    .report.month .matrix .col-pair small{font-size:13px}
   }
 }

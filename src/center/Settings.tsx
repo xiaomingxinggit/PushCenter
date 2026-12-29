@@ -9,6 +9,7 @@ import { clean } from './common.ts'
 import { shopLabels } from './shops.ts'
 import { defaultPreferences, type Preferences, type PreferencesRuntime, type ScheduleLocation } from './preferences.ts'
 import { useHostData } from '../modules/host-performance/session.tsx'
+import { HighlightSettings } from '../modules/operations/HighlightSettings.tsx'
 import type { AssistantRuntime, AssistantStatus } from './assistant.ts'
 import './settings.css'
 
@@ -72,9 +73,9 @@ function ScheduleFolder({api}:{api:PreferencesRuntime}) {
   </div>
 }
 
-export function Settings({api}:{api:PreferencesRuntime}) {
-  const desktop=window.desktopRuntime!
-  const [selected,select]=useState('自动化')
+export function Settings({api,douyin}:{api?:PreferencesRuntime;douyin:boolean}) {
+  const desktop=window.desktopRuntime
+  const [selected,select]=useState(douyin||!api?'抖音数据':'自动化')
   const [query,setQuery]=useState('')
   const search=useRef<HTMLInputElement>(null)
   const [values,setValues]=useState<Preferences>()
@@ -85,6 +86,7 @@ export function Settings({api}:{api:PreferencesRuntime}) {
   const [shopError,setShopError]=useState('')
   const [version,setVersion]=useState('')
   useEffect(()=>{
+    if(!api||!desktop)return
     let active=true
     void api.read().then(value=>{if(active)setValues(value)},reason=>{if(active)setError(message(reason))})
     void desktop.browser?.state().then(value=>{if(active)setConfigured(value.configured)},
@@ -96,7 +98,7 @@ export function Settings({api}:{api:PreferencesRuntime}) {
   },[api,desktop])
 
   async function save(patch:Partial<Preferences>) {
-    if (!values) return
+    if (!values||!api) return
     const current=++revision.current
     setValues({...values,...patch})
     setError('')
@@ -119,7 +121,12 @@ export function Settings({api}:{api:PreferencesRuntime}) {
       disabled={!values} checked={(values??defaultPreferences)[key]} onChange={event=>void save({[key]:event.target.checked})}/>}
   }
 
-  const sections:Section[]=[
+  const reportSettings:Section={title:'抖音数据',icon:'chart',rows:[
+    {title:'指标高亮',detail:'抖音日报、周报和月报的涨跌幅始终红涨绿跌。指标数值默认灰色，开启后按规则高亮。',
+      keywords:'颜色 好 差 涨跌 阈值 成交金额 净成交 GSV ROI 消耗 预估达人佣金 综合营销',
+      below:<HighlightSettings/>}
+  ]}
+  const sections:Section[]=api&&desktop?[
     {title:'自动化',icon:'automation',rows:[
       toggle('followAutomation','跟随自动化','采集开始时打开内置浏览器，跟随当前店铺的操作和请求进度。关闭后留在原页面。','主播业绩 运营汇总 千川 罗盘'),
       toggle('maximizeOnAutomation','自动化开始时最大化窗口','采集、排班同步或钉钉任务开始时，最大化 PushCenter。关闭跟随也可单独使用。','窗口大小 全屏'),
@@ -144,13 +151,14 @@ export function Settings({api}:{api:PreferencesRuntime}) {
       {title:'排班表下载目录',keywords:'桌面 文件夹 数据位置 Excel 钉钉 保存 路径',
         detail:'手动同步和定时采集共用此目录。更改时会复制当前排班表，保留原件。',below:<ScheduleFolder api={api}/>}
     ]},
+    reportSettings,
     {title:'钉钉收件人',icon:'users',rows:[
       {title:'常用联系人和群聊',keywords:'部门 企业 群资料 名单 新增 截图识别 删除联系人 删除群聊 移除 解绑',
         detail:'新增或更新群聊时会打开钉钉核验资料，不会发送消息。删除收件人只影响本机名单。',
         below:<Recipients manage/>}
     ]},
-  ]
-  if(desktop.assistant)sections.push({title:'AI 助手',icon:'sparkle',rows:[
+  ]:[reportSettings]
+  if(desktop?.assistant)sections.push({title:'AI 助手',icon:'sparkle',rows:[
     {title:'默认模型',detail:'打开内置浏览器时使用该模型，当前对话也可以单独切换。',keywords:'DeepSeek Flash V4 Pro',
       control:<select aria-label="默认模型" value={values?.assistantModel??'deepseek-flash'} disabled={!values}
         onChange={e=>void save({assistantModel:e.target.value as Preferences['assistantModel']})}>

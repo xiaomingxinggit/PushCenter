@@ -37,6 +37,7 @@ function validDouyin(body:string,range:Range,period:Period) {
     sections.at(-1)!.push(date)
   }
   if (split) for (const columns of sections) columns.push('part')
+  if (period==='week') sections[0].push('previous')
   if (period!=='day') sections.at(-1)!.push('total')
   const metrics=['gmv','gsv','ad','estimatedCommission','roi','netRoi']
   const blocks=Array.from(body.matchAll(/<tbody data-store="([^"]+)"[^>]*>([\s\S]*?)<\/tbody>/g))

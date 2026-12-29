@@ -160,7 +160,8 @@ export function prepareDaily(config:Required<Pick<LocalConfig,'capture'|'renderD
         } catch { continue }
       }
       const goal=db.listDouyinGoals().find(g=>g.month===range.end.slice(0,7))
-      report=config.renderDaily({kind,date,period,labels,batches,goal})
+      const highlights=db.getDouyinHighlights()
+      report=config.renderDaily({kind,date,period,labels,batches,goal,highlights})
     } else {
       const saved=db.tradeBatch(range)
       if (!saved) await collectShop(operations,range,period,kind,signal)

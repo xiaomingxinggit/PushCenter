@@ -11,6 +11,7 @@ import type { Hour } from './host-performance/roi.ts'
 import { douyinReport, type Batch } from './operations/model.ts'
 import { douyinDocument } from './operations/DouyinMessage.tsx'
 import type { DouyinGoal } from './operations/goals.ts'
+import type { DouyinHighlights } from './operations/highlights.ts'
 import { shopDocument } from './operations/ShopMessage.tsx'
 import { parseVideoBatch, type VideoBatch, type VideoTarget } from './video/model.ts'
 import { videoDocument } from './video/VideoMessage.tsx'
@@ -18,7 +19,8 @@ import { parsePddBatch, type PddBatch } from './pdd/model.ts'
 import { pddDocument } from './pdd/PddMessage.tsx'
 
 type Source = {date:string; period?:Period; labels?:ShopLabel[]} & (
-  {kind:'studio'; shifts:Slot[]; hours:Hour[]; restDays?:string[]} | {kind:'shop'; batch:Batch} | {kind:'douyin'; batches:Batch[];goal?:DouyinGoal}
+  {kind:'studio'; shifts:Slot[]; hours:Hour[]; restDays?:string[]} | {kind:'shop'; batch:Batch}
+  | {kind:'douyin'; batches:Batch[];goal?:DouyinGoal;highlights?:DouyinHighlights}
   | {kind:'video';batch:VideoBatch;targets?:VideoTarget[]}
   | {kind:'pdd';batch:PddBatch;shops:string[];previous?:PddBatch}
 )
@@ -35,7 +37,7 @@ export function renderDaily(input:Source):DailyPreview {
     if (input.batch.start!==range.start || input.batch.end!==range.end) throw new Error('运营数据与定时周期不符。')
     draft=shopDocument(input.batch,period).draft
   } else if (kind==='douyin') {
-    draft=douyinDocument(douyinReport(input.batches,range,period),period,input.goal)
+    draft=douyinDocument(douyinReport(input.batches,range,period),period,input.goal,undefined,input.highlights)
   } else if (kind==='video') {
     draft=videoDocument(parseVideoBatch(input.batch,range,input.targets),period)
   } else if (kind==='pdd') {

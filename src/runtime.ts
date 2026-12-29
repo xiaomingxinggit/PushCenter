@@ -4,7 +4,7 @@ import type { DailySettings, DailyStatus } from './center/schedule.ts'
 import type { ShopBrowserRuntime } from './center/browser.ts'
 import type { UpdateRuntime } from './center/updates.ts'
 import type { DingTalkStatus } from './center/dingtalk-status.ts'
-import type { Format, Picture, PictureLayout, PictureSource } from './center/attachments.ts'
+import { douyinPage, type Format, type Picture, type PictureLayout, type PictureSource } from './center/attachments.ts'
 import type { OperationsRuntime } from './modules/operations/runtime.ts'
 import type { PddRuntime } from './modules/pdd/runtime.ts'
 import type { VideoRuntime } from './modules/video/runtime.ts'
@@ -58,6 +58,22 @@ declare global {
 
 // 允许外层读出内嵌报告的高度并接收右键。禁止报告运行脚本、跳转顶层页面、提交表单或打开新窗口。
 export const previewSandbox='allow-same-origin'
+
+// 工作区直接展示表格。只有生成剪贴板图片可以从这里取日期和版式，发送和导出仍绑定推送预览。
+export function bindPicturePreview(request: Preview) {
+  const host=document.querySelector<HTMLElement>('.douyin-summary[data-report-date][data-report-period]')
+  if (!host || host.closest('[inert]') || !host.getClientRects().length) return bindPreview(request)
+  const report=host.querySelector<HTMLElement>('#douyin-page')
+  const {reportDate:date,reportPeriod:period}=host.dataset
+  const image=request.images[0]
+  const page=image?.kind==='douyin' && douyinPage(image.html)
+  if (!date || !report || !page || request.images.length!==1 || image.html!==new TextDecoder().decode(request.bytes) ||
+      page.period!==period || report.dataset.period!==period || page.layout!==report.dataset.layout ||
+      String(page.days)!==report.dataset.days) {
+    throw new Error('当前报告已变化，请核对预览后再试。')
+  }
+  return {...request,date,period,kind:'douyin' as const,layout:'desktop' as const}
+}
 
 export function bindPreview(request: Preview) {
   const frame = document.querySelector<HTMLIFrameElement>('iframe[title="推送预览"]')

@@ -40,7 +40,7 @@ async function checkSaleGroups(root) {
     ['0.00','89.09','112.23'])
   assert.deepEqual(await palette(channels),colors,'概览与分渠道的店铺和配色一致')
   assert.deepEqual(await channels.locator('thead th:first-child').allTextContents(),shops)
-  assert.deepEqual(await channels.locator('thead th[scope="col"]').evaluateAll(cells=>cells.map(th=>th.firstChild.textContent)),
+  assert.deepEqual(await channels.locator('thead th[scope="col"] .col-pair > span').allTextContents(),
     Array(3).fill(['全店','自营','合作']).flat())
   assert.deepEqual(await channels.locator('tbody th[scope="rowgroup"]').allTextContents(),
     Array(3).fill(['直播','商品卡','短视频']).flat())

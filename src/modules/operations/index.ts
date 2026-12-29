@@ -49,8 +49,9 @@ export const douyinDaily: PushModule = {
       const data=useOperations()
       const range=douyinRange(date,period)
       if (!range) return {status:'empty',message:'请选择有效日期，最晚统计到北京时间昨天。'}
-      if (data.busy || data.loading || data.goalsLoading) return {status:'loading',message:'正在读取三店数据。'}
-      if (data.error || data.goalError) return {status:'error',message:data.error||data.goalError}
+      if (data.busy || data.loading || data.douyinSettingsPending) return {status:'loading',message:'正在读取三店数据。'}
+      const error=data.error || data.goalError || data.highlightsError
+      if (error) return {status:'error',message:error}
       const {job}=data
       if (job && period==='day' && sameCollection(job,range,'douyin') &&
           (job.state==='failed' || job.state==='stopped')) {
@@ -58,7 +59,7 @@ export const douyinDaily: PushModule = {
       }
       const {report,missing,goal}=data.douyin(range,period)
       if (!report) return {status:'empty',message:span(range)+' 缺少 '+missing.length+' 天的三店明细，请先采集。'}
-      return douyinDocument(report,period,goal,data.monthLayout)
+      return douyinDocument(report,period,goal,data.monthLayout,data.highlights)
     },
   })),
 }

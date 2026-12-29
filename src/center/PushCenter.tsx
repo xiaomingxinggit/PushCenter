@@ -33,8 +33,8 @@ function Navigation({ pages, current, docked, toggle, waiting }: {
         <Icon name="panel"/>{docked?'收起网页':'分屏浏览'}
       </button>}
       {window.desktopRuntime?.updates && <SoftwareUpdate api={window.desktopRuntime.updates}/>}
-      {window.desktopRuntime?.preferences && <a className="settings-link" href="#/settings" aria-label="设置"
-        title="设置 (Ctrl+,)" aria-current={current.href==='#/settings'?'page':undefined}><Icon name="settings"/></a>}
+      <a className="settings-link" href="#/settings" aria-label="设置"
+        title="设置 (Ctrl+,)" aria-current={current.href.startsWith('#/settings')?'page':undefined}><Icon name="settings"/></a>
       </div>
     </div>
   </header>
@@ -185,7 +185,7 @@ export function PushCenter({ catalog }: { catalog: Catalog }) {
   if (catalog.Collection) pages.push({ href: '#/manual', name: '手动采集' })
   if (api?.dailyTasks && api.saveDailyTask && api.deleteDailyTask && api.contacts) pages.push({ href: '#/schedule', name: '定时任务' })
   if (browser) pages.push({ href: '#/browser', name: '内置浏览器' })
-  const settings=hash==='#/settings' && api?.preferences
+  const settings=hash==='#/settings' || hash==='#/settings/douyin'
   const current = settings ? {href:hash,name:'设置'} : pages.find(page => page.href === hash) ?? pages[0]
   const fullBrowser=current.href==='#/browser'
   const home = current.href === '#/'
@@ -232,12 +232,12 @@ export function PushCenter({ catalog }: { catalog: Catalog }) {
     void browser?.state().then(state=>{if (!received) setWaiting(state.tabs.some(t=>t.waiting))},()=>{})
     const follow=api?.preferences?.onAutomation(openBrowser)
     const openSettings=()=>{
-      if (!api?.preferences || document.querySelector('dialog[open]')) return
+      if (document.querySelector('dialog[open]')) return
       window.location.hash='#/settings'
     }
     const open=api?.preferences?.onOpen(openSettings)
     function shortcut(event:KeyboardEvent) {
-      if ((event.ctrlKey||event.metaKey) && !event.shiftKey && !event.altKey && event.key===',' && api?.preferences) {
+      if ((event.ctrlKey||event.metaKey) && !event.shiftKey && !event.altKey && event.key===',') {
         event.preventDefault()
         openSettings()
       }
@@ -263,7 +263,7 @@ export function PushCenter({ catalog }: { catalog: Catalog }) {
     <div className={'work-layout'+(docked?' docked':fullBrowser?' full-browser':'')}
       style={docked?{gridTemplateColumns:leftWidth+'px 1px minmax(0,1fr)'}:undefined}>
       <div className="main-work" ref={business} hidden={fullBrowser}>
-        {settings && <Settings api={settings}/>}
+        {settings && <Settings key={hash} api={api?.preferences} douyin={hash==='#/settings/douyin'}/>}
         {catalog.Collection && <ManualCollection active={current.href === '#/manual'} catalog={catalog}
           scope={manualScope} setScope={setManualScope} preview={(key,day) => {
             select(key)
