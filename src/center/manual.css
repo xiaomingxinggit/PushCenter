@@ -1,0 +1,71 @@
+.manual-page {
+  max-width: 1050px;
+  display: grid;
+  grid-template-columns: minmax(354px, .8fr) minmax(0, 1.2fr);
+  align-items: start;
+  gap: 22px;
+}
+.manual-page > header { grid-column: 1 / -1; }
+.manual-page > header p { margin: 7px 0 0; }
+.manual-page > section {
+  min-width: 0;
+  background: var(--panel);
+  border: 1px solid var(--line);
+  border-radius: 16px;
+  padding: clamp(18px, 2.3vw, 28px);
+  box-shadow: 0 3px 14px #182e5c05;
+}
+.manual-source, .manual-form label { display: grid; gap: 8px; min-width: 0; font-size: 13px; font-weight: 600; }
+.manual-form :is(select,input) { min-height: 40px; width: 100%; font-size: 14px; font-weight: 400; }
+.manual-form > p { margin: 8px 0 18px; min-height: 3.6em; }
+.manual-form fieldset { margin: 0; padding: 0; min-width: 0; border: none; }
+.manual-form .segmented button { flex: 1; min-height: 34px; }
+.manual-dates { display: flex; gap: 10px; margin: 18px 0 6px; }
+.manual-dates label { flex: 1; }
+.manual-dates input { padding: 0 8px; }
+.manual-presets { display: flex; gap: 8px; margin-left: -7px; }
+.manual-presets button { min-height: 32px; }
+.manual-summary { margin-top: 15px; padding-top: 16px; border-top: 1px solid var(--line); min-height: 68px; }
+.manual-summary p { margin: 3px 0 0; }
+.manual-form .collect-actions button { min-height: 42px; font-size: 14px; }
+.manual-form .collect-actions [role=status] { order: 1; font-size: 13px; }
+.manual-form .collect-actions .collect-reason { color: var(--amber); }
+.manual-form > button { width: 100%; }
+.manual-calendar header, .manual-calendar header div, .manual-calendar footer, .manual-calendar footer span {
+  display: flex; align-items: center; gap: 6px;
+}
+.manual-calendar header { justify-content: space-between; }
+.manual-grid { display: grid; grid-template-columns: repeat(7,minmax(0,1fr)); gap: 5px; margin: 18px 0 20px; }
+.manual-grid span { text-align: center; color: var(--sub); font-size: 13px; padding: 6px 0; }
+.manual-grid button {
+  position: relative; height: clamp(44px, 5.6cqw, 55px); padding: 0; border-color: transparent;
+  font-size: 15px; font-weight: 500;
+}
+.manual-grid button[aria-pressed=true] { background: var(--tint); color: var(--accent); }
+.manual-grid button.is-edge { background: var(--primary); color: white; }
+.manual-grid button:hover:not(:disabled) { border-color: var(--accent); background: var(--tint); color: var(--accent); }
+.manual-grid svg { position: absolute; width: 14px; height: 14px; right: 4px; bottom: 4px; }
+.manual-calendar svg { stroke-width: 2.2; }
+.manual-grid button:not(.is-edge) svg, .manual-calendar footer svg { color: var(--accent); }
+.manual-calendar footer {
+  padding-top: 16px; border-top: 1px solid var(--line); gap: 20px; color: var(--sub); font-size: 13px;
+}
+.manual-calendar footer span:last-child::before {
+  content: ''; width: 12px; height: 12px; background: var(--primary); border-radius: 4px;
+}
+@container (max-width: 815px) {
+  .manual-page { max-width: 560px; grid-template-columns: minmax(0,1fr); gap: 16px; }
+  .manual-form > p { min-height: 0; }
+}
+@container (max-width: 450px) {
+  .manual-page > section { padding: 15px; }
+  .manual-dates { flex-wrap: wrap; }
+  .manual-dates label { flex-basis: 138px; }
+  .manual-grid { gap: 3px; }
+  .manual-grid svg { width: 12px; height: 12px; right: 1px; bottom: 1px; }
+  .manual-calendar header, .manual-calendar header div { gap: 0; }
+  .manual-calendar h2 { font-size: 16px; }
+}
+@media (forced-colors:active) {
+  .manual-page button[aria-pressed=true] { border: 2px solid Highlight; }
+}

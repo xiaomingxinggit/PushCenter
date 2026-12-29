@@ -510,7 +510,7 @@ async function checkBrowser({runtime,page}) {
   await visibleRight()
   await shot('docked-home')
   await fits()
-  for (const name of ['主播业绩','运营汇总','定时任务']) {
+  for (const name of ['主播业绩','运营汇总','手动采集','定时任务']) {
     await link(name).click()
     await page.locator('.main-work main:visible').first().waitFor()
     await page.waitForFunction(()=>document.querySelector('.main-work').scrollWidth<=document.querySelector('.main-work').clientWidth+1)
@@ -636,10 +636,16 @@ async function checkBrowser({runtime,page}) {
     }
   },{sessions:shops.map((shop,i)=>({...shop,dir:join(root,'shop-sessions',shop.compassId),summary:trade.summary(100,17+i)})),config:trade.config(),
     cards:Object.fromEntries(['0/0','0/1','0/2','0/3','1/1','1/2','1/3','2/1','2/2','2/3'].map((pair,i)=>[pair,trade.card(i*100)]))})
-  const started=await page.evaluate(()=>window.desktopRuntime.modules.operations.collect({date:'2026-02-02',period:'day'}))
-  assert.equal(started.state,'running')
+  await link('手动采集').click()
+  const manual=page.locator('.manual-page')
+  await manual.getByLabel('采集内容').selectOption('shop')
+  await manual.getByLabel('采集日期').fill('2026-02-02')
+  await manual.getByRole('button',{name:'开始采集',exact:true}).click()
   await page.waitForFunction(async()=>(await window.desktopRuntime.browser.state()).tabs.some(t=>t.activity?.completed===1))
-  assert.equal(await page.evaluate(()=>location.hash),'#/')
+  const started=await page.evaluate(()=>window.desktopRuntime.modules.operations.status())
+  assert.equal(started.state,'running')
+  assert.deepEqual(started.range,{start:'2026-02-02',end:'2026-02-02'})
+  assert.equal(await page.evaluate(()=>location.hash),'#/manual')
   await link('内置浏览器').click()
   const panel=page.getByLabel('当前采集进度')
   await panel.getByText('HTTP 请求').waitFor()

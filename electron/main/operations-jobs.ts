@@ -4,6 +4,7 @@ import { dailyTrade, rangeFor } from '../../src/modules/operations/model.ts'
 import { inProgress, type Job, type Request } from '../../src/modules/operations/runtime.ts'
 import { douyinRange, type Range } from '../../src/center/common.ts'
 import type { OperationsArchive } from './operations-archive.ts'
+import { collectionRanges, collectionView, manualRangeFor } from './manual-collection.ts'
 
 type Driver = (range: Range, signal: AbortSignal, progress: (message: string, completed: number, retained?: string[]) => void) => Promise<unknown>
 type Archive = Pick<OperationsArchive, 'save'|'summary'>
@@ -22,7 +23,7 @@ export class OperationJobs {
   }
 
   view() {
-    const job = { ...this.job }
+    const job = collectionView(this.job)
     if (!inProgress(job) && this.retained.length) {
       const names = this.retained.map(shortStore).join('、')
       job.message += ' ' + names + '的验证窗口已保留，可手动关闭。'
@@ -34,13 +35,16 @@ export class OperationJobs {
 
   start(input: unknown) {
     if (inProgress(this.job)) throw new Error('已有运营采集正在进行。')
-    const { date, period, source='shop' } = (input ?? {}) as Request
+    const request = (input ?? {}) as Request
+    const { date, period, source='shop' } = request
     if (source!=='shop' && source!=='douyin') throw new Error('请选择有效的抖店报告。')
+    const manualRange = manualRangeFor(request)
     const range = typeof date === 'string' && (source==='douyin' ? douyinRange(date, period) : rangeFor(date, period))
     if (!range) throw new Error('请选择有效日期，最晚统计到北京时间昨天。')
     this.cancel = new AbortController()
     this.retained = []
     this.job = { id: randomUUID(), range, source, completed: 0, state: 'running', message: '准备采集三店成交概览' }
+    if (manualRange) this.job.manualRange = manualRange
     this.pending = this.run(range, this.cancel.signal, source==='douyin' && period!=='day')
     return this.view()
   }
@@ -56,9 +60,10 @@ export class OperationJobs {
   private async run(range: Range, signal: AbortSignal, fillDays:boolean) {
     try {
       const ranges=fillDays ? dailyTrade((await this.archive.summary()).batches,range).missing
-        .map(date=>({start:date,end:date})) : [range]
+        .map(date=>({start:date,end:date})) : collectionRanges(range,this.job.manualRange)
       for (const [i,part] of ranges.entries()) {
         signal.throwIfAborted()
+        if (this.job.manualRange) Object.assign(this.job,{range:part,completed:0,message:'准备采集三店成交概览'})
         const prefix=fillDays ? '补采 '+(i+1)+'/'+ranges.length+' '+part.start+'　' : ''
         const batch = await this.driver(part, signal, (message, completed, retained) => {
           if (retained) this.retained = retained

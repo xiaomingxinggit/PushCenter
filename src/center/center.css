@@ -16,6 +16,19 @@
 .topbar nav a[aria-current] { font-weight: 670; border-color: var(--accent); }
 .topbar nav a:hover, .topbar nav a[aria-current] { color: var(--accent); }
 .topbar nav a:focus-visible { outline-offset: -2px; }
+@media (min-width:821px) {
+  .topbar .wrap:has(a[href="#/manual"]) { gap: clamp(12px, 2vw, 32px); }
+  .topbar .wrap nav:has(a[href="#/manual"]) { gap: clamp(8px, 5vw - 47px, 28px); }
+}
+@media (min-width:821px) and (max-width:1240px) {
+  .topbar .wrap:has(nav a:nth-child(9)) .brand { font-size:0; gap:0; }
+}
+@media (min-width:581px) and (max-width:640px) {
+  .topbar .wrap:has(nav) nav:has(a:nth-child(9)) { gap:2px; }
+}
+@media (min-width:581px) and (max-width:1120px) {
+  .topbar .wrap nav:has(a:nth-child(9)) a { font-size:13px; }
+}
 .center-tools, .center-label {
   display: flex;
   align-items: center;
@@ -49,6 +62,7 @@
 .center-home a svg { width: 15px; }
 .center-source { padding-top: 19px; border-top: 1px solid var(--line); }
 .center-source p { font-size: 13px; margin-bottom: 0; }
+.center-source a[href="#/manual"] { margin-right: 14px; }
 .center-actions { display: flex; flex-wrap: wrap; gap: 9px; margin: 24px 0 12px; }
 .center-actions button { flex: 1; min-height: 42px; }
 .center-options small { min-height: 20px; overflow-wrap: anywhere; }
@@ -137,6 +151,7 @@
     display:grid; grid-template-columns:1fr 1fr 1fr 1.45fr; height:auto; gap:0;
   }
   .topbar .wrap nav:has(a:nth-child(7)) a { justify-content:center; min-height:36px; }
+  .topbar .wrap:has(nav) nav:has(a:nth-child(9)) { grid-template-columns:repeat(3,1fr); }
 }
 @media(max-width: 419px) {
   .topbar .wrap nav:has(a:nth-child(6):last-child) {

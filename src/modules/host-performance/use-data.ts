@@ -3,7 +3,7 @@ import { clean, type Hour, type Range, type Store } from './roi.ts'
 import { maxFileSize, readHours, readRoster, scheduleName, type Slot } from './workbooks.ts'
 import { readColors, buildReport, roomWorkbook, hoursCsv } from './reports.ts'
 import { saveFile } from '../../center/save.ts'
-import type { Collection, Connection, ConnectionPatch, HourResult, ScheduleResult } from './runtime.ts'
+import type { Collection, CollectionRange, Connection, ConnectionPatch, HourResult, ScheduleResult } from './runtime.ts'
 
 const api = window.desktopRuntime?.modules.hostPerformance
 type SourceKey = 'roster' | 'archive' | 'collection' | Store
@@ -140,7 +140,7 @@ export function useData() {
     finally { locked.current = false; setBusy('') }
   }
 
-  function update(range?: Range, schedule = true) {
+  function update(range?: CollectionRange, schedule = true) {
     return run(schedule ? '正在打开钉钉' : '正在开始采集', async () => {
       if (!api) return
       const coordinated = schedule && range && api.syncAndCollect

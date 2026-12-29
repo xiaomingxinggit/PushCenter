@@ -10,7 +10,7 @@ export function registerOperations(handle: RegisterAction, config: CollectorConf
     createRequire(import.meta.url)(join(config.appDir, 'electron/collector/compass.cjs')).createCompass(config.local,config.browser)
   // 手动和定时任务共用驱动，只有通过区间、并发校验后才会走到这里。
   const jobs = new OperationJobs(archive, (...args)=>{
-    config.onAutomation?.('compass')
+    config.onAutomation?.('compass',args[1])
     return collect(...args)
   })
   handle('list', () => archive.summary(), '运营归档读取失败，请检查本机文件。')

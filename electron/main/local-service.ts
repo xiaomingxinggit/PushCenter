@@ -25,7 +25,7 @@ import type { renderDaily } from '../../src/modules/daily-preview.ts'
 
 type CollectorBrowser=Pick<ShopBrowser,'open'> & Partial<Pick<ShopBrowser,'videoEntry'>>
 export type LocalConfig = {
-  onAutomation?: (kind:AutomationKind)=>void
+  onAutomation?: (kind:AutomationKind, task?:AbortSignal)=>void
   createBrowser?: (shops:Profile['shops'],pddShops:string[])=>CollectorBrowser
   adapters?: {
     now?: () => number
@@ -97,7 +97,11 @@ export async function createLocalService(config: LocalConfig) {
   try {
     if (profile) db.seedProfile(profile)
     // 界面跟随是旁路通知。窗口关闭或回调失败不能打断任务，尤其不能影响发送防重。
-    async function onAutomation(kind:AutomationKind) {
+    // 一次采集的每个自然日共用同一个信号，用户切回工作区后不再重复抢焦点。
+    const followed = new WeakSet<AbortSignal>()
+    async function onAutomation(kind:AutomationKind, task?:AbortSignal) {
+      if (task && followed.has(task)) return
+      if (task) followed.add(task)
       try { await config.onAutomation?.(kind) } catch { /* 保持任务执行 */ }
     }
     const schedule=await openScheduleLocation(join(config.local ?? config.appData,'PushCenter'),

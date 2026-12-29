@@ -11,6 +11,7 @@ import type { Collection } from '../src/modules/host-performance/runtime.ts'
 import { shopNames } from '../src/modules/operations/model.ts'
 import type { DailyStatus } from '../src/center/schedule.ts'
 import type { DailyPreview } from '../src/modules/daily-preview.ts'
+import { addDays, todayShanghai } from '../src/center/common.ts'
 
 const date = '2026-06-02'
 const range = { start:date, end:date }
@@ -45,6 +46,8 @@ test('桌面采集只连接指定店铺的内置页面，禁用旧扩展接口�
   try {
     for (const method of ['connection','configure','import-connection']) assert.equal(service.actions.has('roi:'+method),false)
     await assert.rejects(service.actions.get('roi:collect')!(null),/采集/)
+    const today=todayShanghai()
+    await assert.rejects(service.actions.get('roi:collect')!({start:today,end:addDays(today,1),boundary:'calendar'}),/今天/)
     await assert.rejects(service.actions.get('operations:collect')!(null),/日期/)
     assert.deepEqual(startedSources,[])
     const host=await service.actions.get('roi:collect')!({...range,boundary:'calendar'}) as Collection

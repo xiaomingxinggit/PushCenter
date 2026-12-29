@@ -2,6 +2,7 @@ import type { Hour, Range, Shift, Store } from './roi.ts'
 import type { PerformanceCollection } from '../../../electron/main/collection.ts'
 
 export type Collection = ReturnType<PerformanceCollection['view']> & { syncing?: boolean }
+export type CollectionRange = Range & { boundary?: 'calendar' }
 export type Connection = { profile: string; hasToken: boolean }
 export type ConnectionPatch = { profile?: string; token?: string; clearToken?: true }
 export type ScheduleResult = { shifts: Shift[]; bytes: Uint8Array; downloadedAt: string; sameContent?: boolean }
@@ -12,7 +13,7 @@ export interface HostRuntime {
   syncSchedule(): Promise<ScheduleResult>
   syncAndCollect?(range: Range): Promise<ScheduleResult>
   loadHours(): Promise<HourResult>
-  collect(range: Range): Promise<Collection>
+  collect(range: CollectionRange): Promise<Collection>
   collectionStatus(): Promise<Collection>
   resume(id: string): Promise<Collection>
   stop(id: string): Promise<Collection>

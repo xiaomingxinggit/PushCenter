@@ -5,6 +5,7 @@ import type {DatabaseSync} from 'node:sqlite'
 import {addDays,clean,rangeFor,type Period,type Range} from '../../src/center/common.ts'
 import {parsePddBatch,type PddBatch} from '../../src/modules/pdd/model.ts'
 import {samePdd,type PddJob,type PddRequest} from '../../src/modules/pdd/runtime.ts'
+import {collectionRanges,collectionView,manualRangeFor} from './manual-collection.ts'
 
 export class PddError extends Error {}
 export type PddAccount={shop:string;username:string;password:string}
@@ -139,7 +140,7 @@ export class PddJobs {
   }
 
   get busy() {return !!this.controller}
-  view() {return {...this.job}}
+  view() {return collectionView(this.job)}
 
   usable(range:Range) {
     if (samePdd(this.job,range) && this.job.state!=='done') return
@@ -168,10 +169,12 @@ export class PddJobs {
   start(input:unknown) {
     this.requireIdle()
     if (!this.archive.shops.length) throw new PddError('请先配置要使用的拼多多店铺。')
-    const {date,period}=(input??{}) as PddRequest
+    const request=(input??{}) as PddRequest
+    const {date,period}=request
+    const manualRange=manualRangeFor(request,PddError)
     const range=typeof date==='string' && rangeFor(date,period)
     if (!range || range.start<'2000-01-01') throw new PddError('请选择已结束的报告日期和周期。')
-    return this.begin(range)
+    return this.begin(range,manualRange)
   }
 
   stop(id:unknown) {
@@ -182,11 +185,12 @@ export class PddJobs {
     return this.view()
   }
 
-  private begin(target:Range|string) {
+  private begin(target:Range|string,manualRange?:Range) {
     const range=typeof target==='string'?undefined:target
     this.controller=new AbortController()
     this.job={id:randomUUID(),state:'running',range,total:range?this.archive.shops.length:1,completed:0,
       message:range?'正在读取拼多多经营数据':'正在打开拼多多商家后台'}
+    if (manualRange) this.job.manualRange=manualRange
     this.finished=this.run(target,this.controller.signal)
     return this.view()
   }
@@ -202,9 +206,13 @@ export class PddJobs {
         signal.throwIfAborted()
         job.message='已关闭拼多多商家后台。'
       } else {
-        const raw=await this.collect(target,signal,progress)
-        signal.throwIfAborted()
-        this.archive.save(raw,target)
+        for (const part of collectionRanges(target,job.manualRange)) {
+          signal.throwIfAborted()
+          Object.assign(job,{range:part,completed:0,message:'正在读取拼多多经营数据'})
+          const raw=await this.collect(part,signal,progress)
+          signal.throwIfAborted()
+          this.archive.save(raw,part)
+        }
         job.message='已更新拼多多经营数据。'
       }
       job.completed=job.total

@@ -10,6 +10,7 @@ import { createRequire } from 'node:module'
 import { collectionRange, PerformanceCollection, type Driver } from './collection.ts'
 import type { Connection, ConnectionPatch } from '../../src/modules/host-performance/runtime.ts'
 import type { Range } from '../../src/modules/host-performance/roi.ts'
+import { manualRangeError } from '../../src/center/manual.ts'
 import { desktopSchedule } from './fresh.ts'
 import { downloadRoster } from './dingtalk.ts'
 
@@ -70,6 +71,10 @@ export async function registerHostPerformance(handle: RegisterAction, config: Co
     if (videos.busy) throw new Error('视频组正在采集千川素材，请稍后重试。')
     if (activity.sync) throw new Error('排班同步中，请稍后重试。')
     const boundary=(arg as {boundary?:string})?.boundary==='calendar'?'calendar':'shift'
+    if (boundary==='calendar') {
+      const error=manualRangeError(arg as Range, undefined, true)
+      if (error) throw new Error(error)
+    }
     const state=collection.start(arg as Range,boundary,false)
     config.onAutomation?.('live')
     return state

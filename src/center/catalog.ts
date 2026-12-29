@@ -1,5 +1,5 @@
 import type { PictureSource, Scope } from './attachments.ts'
-import type { Period } from './common.ts'
+import type { Period, Range } from './common.ts'
 import type { ComponentType, PropsWithChildren } from 'react'
 
 export type Draft =
@@ -33,7 +33,10 @@ export interface PushModule {
 
 export const modulePath = (module: PushModule) => '#/modules/' + module.id
 
-export type CollectionProps = { date: string; scope: Scope; period: Period }
+export type CollectionProps = { scope: Scope } & (
+  | { date: string; period: Period; manualRange?: undefined }
+  | { manualRange: Range }
+)
 
 export function createCatalog(modules: readonly PushModule[], Collection?: ComponentType<CollectionProps>) {
   const routes = new Map<string, PushModule>()

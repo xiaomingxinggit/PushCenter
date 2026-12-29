@@ -4,6 +4,8 @@ import { modulePath, type Catalog, type Draft, type PushModule, type WorkspacePr
 import { addDays, clean, todayShanghai, validDay } from './common.ts'
 import { Icon } from './Icon.tsx'
 import { DailySchedule } from './DailySchedule.tsx'
+import { ManualCollection } from './ManualCollection.tsx'
+import type { Scope } from './attachments.ts'
 import { SoftwareUpdate } from './SoftwareUpdate.tsx'
 import { Settings } from './Settings.tsx'
 import { ShopBrowserPanel } from './ShopBrowserPanel.tsx'
@@ -67,11 +69,12 @@ type ComposerProps = {
   catalog: Catalog
   item: Catalog['templates'][number]
   select: (key: string) => void
+  setManualScope: (scope: Scope) => void
   date: string
   setDate: (date: string) => void
 }
 
-function ComposerOptions({ catalog, item, select, date, setDate, draft }: ComposerProps & { draft: Draft }) {
+function ComposerOptions({ catalog, item, select, setManualScope, date, setDate, draft }: ComposerProps & { draft: Draft }) {
   const { module, template } = item
   const ready = draft.status === 'ready'
   const [saving, setSaving] = useState(false)
@@ -127,6 +130,10 @@ function ComposerOptions({ catalog, item, select, date, setDate, draft }: Compos
         {ready && <p>{clean(draft.message)}</p>}
         {catalog.Collection && template.scope && template.period && <catalog.Collection
           date={date} scope={template.scope} period={template.period} />}
+        {catalog.Collection && template.scope && <a className="shop-access" href="#/manual"
+          onClick={() => setManualScope(template.scope!)}>
+          <Icon name="data" />自选日期采集<Icon name="right" />
+        </a>}
         {window.desktopRuntime?.browser && <a className="shop-access" href="#/browser">
           <Icon name="shop" />管理店铺登录<Icon name="right" />
         </a>}
@@ -161,6 +168,7 @@ function Composer({ active, ...props }: ComposerProps & { active: boolean }) {
 export function PushCenter({ catalog }: { catalog: Catalog }) {
   const [hash, setHash] = useState(window.location.hash)
   const [selected, select] = useState(catalog.templates[0]?.key)
+  const [manualScope, setManualScope] = useState<Scope>('studio')
   const [date, setDate] = useState(() => addDays(todayShanghai(), -1))
   const api = window.desktopRuntime
   const browser = api?.browser
@@ -174,6 +182,7 @@ export function PushCenter({ catalog }: { catalog: Catalog }) {
     { href: '#/', name: '推送中心' },
     ...catalog.modules.map(m => ({ href: modulePath(m), name: clean(m.name) })),
   ]
+  if (catalog.Collection) pages.push({ href: '#/manual', name: '手动采集' })
   if (api?.dailyTasks && api.saveDailyTask && api.deleteDailyTask && api.contacts) pages.push({ href: '#/schedule', name: '定时任务' })
   if (browser) pages.push({ href: '#/browser', name: '内置浏览器' })
   const settings=hash==='#/settings' && api?.preferences
@@ -255,8 +264,14 @@ export function PushCenter({ catalog }: { catalog: Catalog }) {
       style={docked?{gridTemplateColumns:leftWidth+'px 1px minmax(0,1fr)'}:undefined}>
       <div className="main-work" ref={business} hidden={fullBrowser}>
         {settings && <Settings api={settings}/>}
+        {catalog.Collection && <ManualCollection active={current.href === '#/manual'} catalog={catalog}
+          scope={manualScope} setScope={setManualScope} preview={(key,day) => {
+            select(key)
+            setDate(day)
+            window.location.hash='#/'
+          }} />}
         {current.href === '#/schedule' && <DailySchedule />}
-        {item ? <Composer key={item.key} active={home} {...{ catalog, item, select, date, setDate }} /> :
+        {item ? <Composer key={item.key} active={home} {...{ catalog, item, select, setManualScope, date, setDate }} /> :
           home && <main className="wrap"><h1>推送中心</h1><p>暂时没有可用的推送模板。</p></main>}
         {catalog.modules.map(module => <ModuleView key={module.id} module={module} active={active === module}
           selectedTemplate={item?.module === module ? item.template : undefined} selectTemplate={id => select(module.id + '/' + id)}

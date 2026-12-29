@@ -52,6 +52,83 @@ async function checkDouyinGoals(page,date) {
   ])
 }
 
+async function checkManualCollection(page,day,ranges) {
+  const nav=page.getByRole('navigation',{name:'主导航'})
+  const link=name=>nav.getByRole('link',{name,exact:true})
+  const manual=page.locator('.manual-page')
+  const field=name=>manual.getByLabel(name,{exact:true})
+  const button=name=>manual.getByRole('button',{name,exact:true})
+  const start=button('开始采集')
+  const before=ranges.length
+  const archive=async date=>{
+    await page.waitForFunction(async date=>(await window.desktopRuntime.modules.operations.list()).batches
+      .some(batch=>batch.start===date && batch.end===date && batch.shops.length===3),date,{polling:200})
+    await start.and(page.locator(':enabled')).waitFor()
+  }
+  await link('推送中心').click()
+  const template=await page.getByLabel('推送模板').inputValue()
+  const reportDate=await page.locator('#message-date').inputValue()
+  await link('手动采集').click()
+  await field('采集内容').selectOption('shop')
+  await field('采集日期').fill(day)
+  assert.ok(await start.isDisabled(),'不能采集未结束的抖店业务日')
+  await field('采集日期').fill('2024-02-28')
+  await start.press('Enter')
+  await archive('2024-02-28')
+  await field('采集内容').selectOption('douyin')
+  await button('日期范围').click()
+  await field('开始日期').fill('2024-02-29')
+  await field('结束日期').fill('2024-02-28')
+  assert.ok(await start.isDisabled(),'起止日期倒置')
+  await field('结束日期').fill('2024-03-31')
+  assert.ok(await start.isDisabled(),'含首尾共 32 天')
+  await field('结束日期').fill('2024-03-30')
+  assert.ok(await start.isEnabled(),'含首尾共 31 天')
+  await button('上个月').click()
+  await button('2024-02-29').click()
+  assert.ok(await start.isDisabled(),'日历还缺结束日期')
+  await button('下个月').click()
+  await button('2024-03-01').click()
+  await link('推送中心').click()
+  assert.equal(await page.getByLabel('推送模板').inputValue(),template)
+  assert.equal(await page.locator('#message-date').inputValue(),reportDate)
+  await link('手动采集').click()
+  assert.equal(await field('采集内容').inputValue(),'douyin')
+  assert.equal(await field('开始日期').inputValue(),'2024-02-29')
+  assert.equal(await field('结束日期').inputValue(),'2024-03-01')
+  await page.screenshot({path:'dist/check/manual-range.png',fullPage:true})
+  await start.click()
+  await archive('2024-03-01')
+  await archive('2024-02-29')
+  await button('2024-03-01 已归档').waitFor()
+  assert.deepEqual(ranges.slice(before),[
+    ['2024-02-28','2024-02-28'],['2024-02-29','2024-02-29'],['2024-03-01','2024-03-01'],
+  ],'手动采集逐日归档，不扩展到整周或整月')
+  assert.doesNotMatch(await manual.innerText(),/\u00b7/)
+  await page.emulateMedia({colorScheme:'dark',reducedMotion:'reduce'})
+  for (const width of [320,440]) {
+    await page.setViewportSize({width,height:740})
+    assert.ok(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth))
+    assert.ok(await manual.evaluate(el=>el.scrollWidth<=el.clientWidth+1))
+  }
+  await page.screenshot({path:'dist/check/manual-dark.png',fullPage:true})
+  await button('单日').click()
+  await button('预览日报').click()
+  assert.equal(await page.getByLabel('推送模板').inputValue(),'douyin-daily/douyin-day')
+  assert.equal(await page.locator('#message-date').inputValue(),'2024-02-29')
+  await page.getByLabel('推送模板').selectOption('pdd/pdd-day')
+  await page.getByRole('link',{name:'自选日期采集'}).click()
+  assert.equal(await field('采集内容').inputValue(),'pdd')
+  await field('采集内容').selectOption('studio')
+  await field('采集日期').fill(day)
+  assert.ok(await start.isEnabled(),'主播可以采集今天的小时明细')
+  const yesterday=addDays(day,-1)
+  await button('昨天').click()
+  await start.click()
+  await manual.getByText(/三店采集完成/).waitFor()
+  assert.deepEqual(ranges.at(-1),[yesterday,yesterday],'手动采集主播按自然日截止')
+}
+
 // 用真实的本机 Web 入口和临时 SQLite，只替换钉钉、千川及罗盘三个外部数据源。
 export async function checkLocalWeb(browser, book, batch) {
   const dir = await mkdtemp(join(tmpdir(),'pc-web-'))
@@ -68,6 +145,7 @@ export async function checkLocalWeb(browser, book, batch) {
   let verifying = false
   const calls = []
   const videoRequests=[]
+  const automations=[]
   const deliveries = []
   const group={name:'直播测试群',organization:'测试公司',members:12,confidential:false}
   let ocrLines=[]
@@ -78,6 +156,7 @@ export async function checkLocalWeb(browser, book, batch) {
   let stopAt = 0
   const unexpected = async () => { throw new Error('不应调用本机组件') }
   const service = await createLocalService({
+    onAutomation:kind=>automations.push(kind),
     renderDaily, appDir:dir, appData:dir, temp:dir, scheduleDir:dir, native:'', openFolder:unexpected,
     capture:async (html,layout)=>{
       if (layout) return renderWebPicture(html,layout)
@@ -512,6 +591,13 @@ export async function checkLocalWeb(browser, book, batch) {
     await button('保存任务').click()
     await row('素材汇总').getByText('已暂停',{exact:true}).waitFor()
     assert.match(await row('素材汇总').innerText(),/视频组月报/)
+    const tasksBefore=service.daily.view().map(task=>task.settings)
+    const sent=[deliveries.length,groupPictures.length]
+    const started=automations.length
+    await checkManualCollection(page,day,ranges)
+    assert.deepEqual(automations.slice(started),['compass','compass','live'],'手动任务只跟随一次，主播不额外同步排班')
+    assert.deepEqual([deliveries.length,groupPictures.length],sent,'手动采集不发送报表')
+    assert.deepEqual(service.daily.view().map(task=>task.settings),tasksBefore,'手动采集不修改定时任务')
     assert.deepEqual(errors,[])
     console.log('Local Web collection, refresh, contacts, video push and scheduled reports passed')
   } finally {

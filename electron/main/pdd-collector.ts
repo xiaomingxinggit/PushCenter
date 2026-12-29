@@ -451,7 +451,7 @@ async function readPddPromotion(page:Page,range:Range,mallId:string,signal:Abort
 export function pddCollector(config:CollectorConfig,settings:Settings) {
   const directory=config.local??config.appData
   const collect:PddDriver=async(range,signal,progress)=>{
-    config.onAutomation?.('pdd')
+    config.onAutomation?.('pdd',signal)
     const shops:PddShop[]=[]
     for (const shop of settings.shops) {
       signal.throwIfAborted()
