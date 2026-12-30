@@ -340,7 +340,7 @@ export async function checkLocalWeb(browser, book, batch) {
       assert.match(await page.locator('.center-options small[role=status]').innerText(),/已导出 抖音数据-日报.png/)
       await checkPreviewCopy(page,exported.at(-1))
     }
-    assert.deepEqual(exported.map(file=>file.readUInt32BE(16)),[3740,3740])
+    assert.deepEqual(exported.map(file=>file.readUInt32BE(16)),[5610,5610])
     assert.deepEqual(exported[0],exported[1],'适宽缩放不改变导出原图')
     await checkCopyGuards(page)
     await nav.getByRole('link',{name:'运营汇总'}).click()

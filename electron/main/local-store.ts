@@ -9,7 +9,7 @@ import { VideoArchive } from './video-archive.ts'
 import { PddArchive } from './pdd.ts'
 import { videoTargets } from '../../src/modules/video/model.ts'
 import { earliestTime, validTime, type DailyRun, type DailySettings } from '../../src/center/schedule.ts'
-import { reportTitles } from '../../src/center/attachments.ts'
+import { defaultDouyinPictureScale, parseDouyinPictureScale, reportTitles, type DouyinPictureScale } from '../../src/center/attachments.ts'
 import { fingerprint, targetId } from '../../src/center/recipient-identity.ts'
 import type { Contact, RecipientDeletion } from '../../src/runtime.ts'
 import { transferableContacts, type Profile } from './profile.ts'
@@ -254,6 +254,18 @@ export class LocalStore {
       ON CONFLICT(month) DO UPDATE SET gsv_cents=excluded.gsv_cents,roi=excluded.roi`)
       .run(goal.month,Math.round(goal.gsv*100),goal.roi)
     return goal
+  }
+
+  getDouyinPictureScale():DouyinPictureScale {
+    const row=this.db.prepare("SELECT value FROM state WHERE key='douyinPictureScale'").get()
+    return row ? parseDouyinPictureScale(Number(row.value)) : defaultDouyinPictureScale
+  }
+
+  saveDouyinPictureScale(input:unknown):DouyinPictureScale {
+    const value=parseDouyinPictureScale(input)
+    this.db.prepare("INSERT INTO state(key,value) VALUES('douyinPictureScale',?) ON CONFLICT(key) DO UPDATE SET value=excluded.value")
+      .run(String(value))
+    return value
   }
 
   getDouyinHighlights():DouyinHighlights {

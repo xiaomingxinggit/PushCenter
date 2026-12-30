@@ -717,7 +717,7 @@ async function checkBrowser({runtime,page}) {
   await button('导出图片').click()
   await page.getByText(/已导出 抖音数据-日报.png/).waitFor()
   const wide=await readFile(join(root,'抖音数据-日报.png'))
-  assert.equal(wide.readUInt32BE(16),3740)
+  assert.equal(wide.readUInt32BE(16),5610)
   assert.ok(wide.readUInt32BE(20)>1600)
   if(inspectDir) await writeFile(join(inspectDir,'douyin-wide.png'),wide)
   await checkPreviewCopy(page,wide)

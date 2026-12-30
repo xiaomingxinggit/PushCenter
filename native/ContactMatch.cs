@@ -54,12 +54,18 @@ static class ContactMatch {
     }
 
     public static bool ReportPictureWidth(string name, int width) {
-        // 与 douyinWidth 的两倍截图一致。月报可按周分段或按天横排。
-        if (name == "抖音数据-日报.png") return width == 3740;
-        if (name == "抖音数据-周报.png") return width == 3940;
-        if (name == "抖音数据-月报.png") return width == 3940 ||
-            (width > 3940 && width <= 8924 && (width - 740) % 264 == 0);
-        return width == 1320 && ReportPicture(name);
+        if (!ReportPicture(name)) return false;
+        if (!name.StartsWith("抖音数据-", StringComparison.Ordinal)) return width == 1320;
+        // 与 douyinWidth 和 douyinPictureScales 同步，横排月报最多 31 天。
+        for (int scale = 2; scale <= 4; scale++) {
+            if (width % scale != 0) continue;
+            int page = width / scale;
+            if (name == "抖音数据-日报.png" && page == 1870) return true;
+            if (name == "抖音数据-周报.png" && page == 1970) return true;
+            if (name == "抖音数据-月报.png" && (page == 1970 ||
+                (page > 1970 && page <= 370 + 132 * 31 && (page - 370) % 132 == 0))) return true;
+        }
+        return false;
     }
 
     public static bool ReportGroupName(string name) {
@@ -100,7 +106,10 @@ static class ContactMatch {
     }
 
     public static bool ClipboardMatches(uint before, uint after, byte[] expected, byte[] actual) {
-        return before != 0 && before == after && expected.SequenceEqual(actual);
+        if (before == 0 || before != after || expected.Length != actual.Length) return false;
+        for (int i = 0; i < expected.Length; i++)
+            if (expected[i] != actual[i]) return false;
+        return true;
     }
 
     public static bool Composer(string value, bool enabled, bool picture) {

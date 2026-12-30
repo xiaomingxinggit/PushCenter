@@ -143,7 +143,11 @@ export async function createLocalService(config: LocalConfig) {
     })
     video('stop',async id=>videos.stop(id))
     const center = register('center')
-    const previewCapture=sharePreviewCapture(config.capture)
+    // 抖音原稿通过核验后统一使用 desktop。先读取当前倍率，再查复制和导出的图片缓存。
+    const withPictureScale=(capture:Capture):Capture=>(html,layout)=>
+      layout==='desktop' ? capture(html,layout,db.getDouyinPictureScale()) : capture(html,layout)
+    const reportCapture=withPictureScale(config.capture)
+    const previewCapture=withPictureScale(sharePreviewCapture(config.capture))
     const exportPictures=(directory:string,request:unknown)=>
       savePictures(directory,schedule.value.directory,request,previewCapture,reportOriginal)
     center('preview-picture',async request=>{
@@ -186,7 +190,7 @@ export async function createLocalService(config: LocalConfig) {
       prepareAttachment(root, request, (id,name,person) => {
         start()
         return locate(config.native, id, name, person, 'contact')
-      }, config.capture,reportOriginal)))
+      }, reportCapture,reportOriginal)))
     const deliverGroup=config.adapters?.group ?? reportGroup
     const deliverStudio=config.adapters?.group ?? studioGroup
     center('groups',async()=>db.groups())
@@ -257,7 +261,7 @@ export async function createLocalService(config: LocalConfig) {
           run?.finish(result)
         }
       })
-    center('send-dingtalk', async request => send(request,config.capture))
+    center('send-dingtalk', async request => send(request,reportCapture))
     center('studio-group',async()=>db.studioGroup())
     center('studio-group-status',async date=>{
       if (typeof date!=='string' || !validDay(date)) throw new Error('请核对主播日报日期。')
@@ -279,7 +283,7 @@ export async function createLocalService(config: LocalConfig) {
     // Web 和桌面共用同一份计时和防重记录。只有接入后台渲染的服务才能启动计划。
     let daily:DailyTask | undefined
     if (config.renderDaily) {
-      const renderer = {capture:config.capture, renderDaily:config.renderDaily,reportOriginal}
+      const renderer = {capture:reportCapture, renderDaily:config.renderDaily,reportOriginal}
       const prepare = prepareDaily(renderer,db,{collection:host,syncDaily},operations,videos,pdd,send)
       const busy = (kind:Picture,sending:boolean,date:string,period:Period) => {
         if (updating || (changingSchedule && kind==='studio')) return true

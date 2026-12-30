@@ -5,6 +5,7 @@ import { Icon } from './Icon.tsx'
 import { Recipients } from './Recipients.tsx'
 import { ProfileTransfer } from './ShopBrowserPanel.tsx'
 import { SoftwareUpdate } from './SoftwareUpdate.tsx'
+import { defaultDouyinPictureScale, douyinPictureScales, parseDouyinPictureScale, type DouyinPictureScale } from './attachments.ts'
 import { clean } from './common.ts'
 import { shopLabels } from './shops.ts'
 import { defaultPreferences, type Preferences, type PreferencesRuntime, type ScheduleLocation } from './preferences.ts'
@@ -16,6 +17,53 @@ import './settings.css'
 type Row = { title:string; detail:string; control?:ReactNode; keywords?:string; below?:ReactNode }
 type Section = { title:string; icon:ComponentProps<typeof Icon>['name']; rows:Row[] }
 const message=(error:unknown)=>error instanceof Error?clean(error.message):'操作未完成，请重试。'
+
+const pictureScaleKey='pushcenter.douyinPictureScale'
+
+function PictureScaleSettings({status}:{status:(value:string)=>void}) {
+  const api=window.desktopRuntime?.modules.operations
+  const [scale,setScale]=useState<DouyinPictureScale>()
+  const [busy,setBusy]=useState(true)
+  const [error,setError]=useState('')
+  useEffect(()=>{
+    let active=true
+    async function read(){
+      try {
+        const value=api?await api.getPictureScale():Number(window.localStorage.getItem(pictureScaleKey)??defaultDouyinPictureScale)
+        if(active)setScale(parseDouyinPictureScale(value))
+      } catch(reason) {
+        if(active)setError(api?message(reason):'无法读取图片清晰度，请重新选择。')
+      } finally { if(active)setBusy(false) }
+    }
+    void read()
+    return ()=>{active=false}
+  },[api])
+
+  async function save(next:DouyinPictureScale){
+    if(busy||next===scale)return
+    setBusy(true)
+    setError('')
+    status('正在保存…')
+    try {
+      if(api)setScale(parseDouyinPictureScale(await api.savePictureScale(next)))
+      else {
+        window.localStorage.setItem(pictureScaleKey,String(next))
+        setScale(next)
+      }
+      status('已保存到本机')
+    } catch(reason) {
+      setError(api?message(reason):'无法保存图片清晰度，请允许浏览器使用本地存储。')
+      status('')
+    } finally { setBusy(false) }
+  }
+  return <>
+    <div className="segmented" role="group" aria-label="图片清晰度" aria-busy={busy}>
+      {douyinPictureScales.map(value=><button type="button" key={value} disabled={busy}
+        aria-pressed={scale===value} onClick={()=>void save(value)}>{value} 倍</button>)}
+    </div>
+    {error&&<p role="alert">{error}</p>}
+  </>
+}
 
 function AssistantKey({api}:{api:AssistantRuntime}) {
   const [state,update]=useState<AssistantStatus>()
@@ -122,6 +170,8 @@ export function Settings({api,douyin}:{api?:PreferencesRuntime;douyin:boolean}) 
   }
 
   const reportSettings:Section={title:'抖音数据',icon:'chart',rows:[
+    {title:'图片清晰度',detail:'抖音日报、周报和月报的整图复制、图片导出和推送共用此设置。默认 3 倍，倍率越高，图片越清晰，文件越大。',
+      keywords:'分辨率 倍率 2倍 3倍 4倍 PNG 截图',control:<PictureScaleSettings status={setStatus}/>},
     {title:'指标高亮',detail:'抖音日报、周报和月报的涨跌幅始终红涨绿跌。指标数值默认灰色，开启后按规则高亮。',
       keywords:'颜色 好 差 涨跌 阈值 成交金额 净成交 GSV ROI 消耗 预估达人佣金 综合营销',
       below:<HighlightSettings/>}

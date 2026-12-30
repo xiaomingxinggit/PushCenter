@@ -6,6 +6,15 @@ export type Format = 'html' | Picture
 export type PictureSource = { kind: Picture; html: string }
 export type PictureLayout = 'phone' | 'desktop'
 export type DouyinLayout = 'day' | 'week' | 'split' | 'month'
+export const douyinPictureScales = [2,3,4] as const
+export type DouyinPictureScale = typeof douyinPictureScales[number]
+export const defaultDouyinPictureScale:DouyinPictureScale = 3
+
+export function parseDouyinPictureScale(value:unknown):DouyinPictureScale {
+  const scale=douyinPictureScales.find(option=>option===value)
+  if (scale===undefined) throw new Error('抖音图片清晰度请选择 2 倍、3 倍或 4 倍。')
+  return scale
+}
 
 // 与原生助手 ReportPictureWidth 同步。横排月报每多一天增加 132 像素。
 export function douyinWidth(layout:DouyinLayout,days:number) {
@@ -19,9 +28,9 @@ export function douyinPage(html:string) {
 }
 
 // 抖音包括定时生成的报表都按文档宽度截图，预览缩放和旧手机选项不改变图片。
-export function pictureSize(layout: PictureLayout = 'phone',html='') {
+export function pictureSize(layout: PictureLayout = 'phone',html='',pictureScale:DouyinPictureScale=defaultDouyinPictureScale) {
   const page=douyinPage(html)
-  if (page) return {width:douyinWidth(page.layout,page.days),scale:2,maxHeight:6200}
+  if (page) return {width:douyinWidth(page.layout,page.days),scale:parseDouyinPictureScale(pictureScale),maxHeight:6200}
   if (layout==='desktop') throw new Error('请重新生成抖音宽图。')
   return {width:440,scale:3,maxHeight:5200}
 }

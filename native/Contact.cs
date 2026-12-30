@@ -43,15 +43,28 @@ static partial class ReadRoster {
         throw new Exception("搜索结果中未找到唯一的匹配联系人，未复制附件。");
     }
 
-    static byte[] PicturePixels(System.Drawing.Bitmap image) {
-        var rect = new System.Drawing.Rectangle(0,0,image.Width,image.Height);
+    static void PicturePixels(Bitmap image, Rectangle rect, byte[] pixels) {
         var data = image.LockBits(rect, System.Drawing.Imaging.ImageLockMode.ReadOnly, System.Drawing.Imaging.PixelFormat.Format24bppRgb);
         try {
-            var pixels = new byte[image.Width * image.Height * 3];
-            for (int row = 0; row < image.Height; row++)
-                Marshal.Copy(IntPtr.Add(data.Scan0,row * data.Stride), pixels, row * image.Width * 3, image.Width * 3);
-            return pixels;
+            int rowBytes = rect.Width * 3;
+            for (int row = 0; row < rect.Height; row++)
+                Marshal.Copy(IntPtr.Add(data.Scan0, row * data.Stride), pixels, row * rowBytes, rowBytes);
         } finally { image.UnlockBits(data); }
+    }
+
+    // 分块核对全部 RGB 像素，避免高倍月报同时分配两份整图像素数组。
+    static bool VerifyPicture(Bitmap copy, Bitmap pasted, uint clipboard) {
+        const int rows = 64;
+        int width = copy.Width, height = copy.Height;
+        var expected = new byte[checked(width * rows * 3)];
+        var actual = new byte[expected.Length];
+        for (int top = 0; top < height; top += rows) {
+            var rect = new Rectangle(0, top, width, Math.Min(rows, height - top));
+            PicturePixels(copy, rect, expected);
+            PicturePixels(pasted, rect, actual);
+            if (!ContactMatch.ClipboardMatches(clipboard, GetClipboardSequenceNumber(), expected, actual)) return false;
+        }
+        return true;
     }
 
     static string ReportFile(string id, string filename) {
@@ -86,9 +99,8 @@ static partial class ReadRoster {
         BatchGate("prepare");
         chat.Invalidate();
         uint clipboard;
-        using (var image = file.EndsWith(".png", StringComparison.Ordinal) ? Image.FromFile(file) : null)
-        using (var copy = image == null ? null : new Bitmap(image)) {
-            if (image != null && !ContactMatch.ReportPictureWidth(Path.GetFileName(file), image.Width))
+        using (var copy = file.EndsWith(".png", StringComparison.Ordinal) ? new Bitmap(file) : null) {
+            if (copy != null && !ContactMatch.ReportPictureWidth(Path.GetFileName(file), copy.Width))
                 throw new Exception("报告图片尺寸无效。");
             if (submit) FocusEmptyEditor(chat);
             else chat.Require();
@@ -112,11 +124,8 @@ static partial class ReadRoster {
                         clipboard = GetClipboardSequenceNumber();
                         using (var pasted = System.Windows.Forms.Clipboard.GetImage()) {
                             if (pasted == null || pasted.Size != copy.Size) return;
-                            using (var bitmap = new Bitmap(pasted)) {
-                                var expected = PicturePixels(copy);
-                                var actual = PicturePixels(bitmap);
-                                if (!ContactMatch.ClipboardMatches(clipboard, GetClipboardSequenceNumber(), expected, actual)) return;
-                            }
+                            using (var converted = pasted is Bitmap ? null : new Bitmap(pasted))
+                                if (!VerifyPicture(copy, converted ?? (Bitmap)pasted, clipboard)) return;
                         }
                     }
                 } else {

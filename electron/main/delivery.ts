@@ -3,13 +3,13 @@ import { mkdir, rm, rmdir, writeFile } from 'node:fs/promises'
 import { join, resolve } from 'node:path'
 import type { Contact, Delivery, Preview, PictureBatch, BatchResult, StudioGroup } from '../../src/runtime.ts'
 import { calendarDays, clean, douyinRange, intervalLabel, periodRange, rangeFor, titles, validDay, type Period, type Range } from '../../src/center/common.ts'
-import { attachmentName, douyinPage, reportTitles, type PictureLayout, type Scope } from '../../src/center/attachments.ts'
+import { attachmentName, douyinPage, reportTitles, type DouyinPictureScale, type PictureLayout, type Scope } from '../../src/center/attachments.ts'
 import { segmentKeys, shopNames, tradeSource } from '../../src/modules/operations/model.ts'
 import { shortStore } from '../../src/center/shops.ts'
 
 type Selection = { date: string; period: Period; kind: Scope }
 type Locate = (id: string, name: string, contact: Contact) => Promise<void>
-export type Capture = (html: string, layout?: PictureLayout) => Promise<Buffer>
+export type Capture = (html: string, layout?: PictureLayout, pictureScale?: DouyinPictureScale) => Promise<Buffer>
 
 export class DeliveryBlocked extends Error {}
 export class DeliveryStopped extends Error {}
@@ -217,11 +217,11 @@ export async function sendStudioGroup(root:string, raw:unknown, saved:StudioGrou
 
 // 只在本次服务的手动导出和复制之间复用最后一张图。每次先核验原稿，定时和推送独立渲染。
 export function sharePreviewCapture(capture: Capture): Capture {
-  let last: { html: string; layout?: PictureLayout; png: Promise<Buffer> } | undefined
-  return (html,layout) => {
-    if (last?.html === html && last.layout === layout) return last.png
-    const png = capture(html,layout)
-    last = { html, layout, png }
+  let last: { html: string; layout?: PictureLayout; pictureScale?: DouyinPictureScale; png: Promise<Buffer> } | undefined
+  return (html,layout,pictureScale) => {
+    if (last?.html === html && last.layout === layout && last.pictureScale === pictureScale) return last.png
+    const png = capture(html,layout,pictureScale)
+    last = { html, layout, pictureScale, png }
     void png.catch(() => { if (last?.png === png) last = undefined })
     return png
   }

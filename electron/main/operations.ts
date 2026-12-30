@@ -18,6 +18,8 @@ export function registerOperations(handle: RegisterAction, config: CollectorConf
   handle('save-goal', async input => db.saveDouyinGoal(input), '抖音月目标保存失败，请检查本机数据库。')
   handle('get-highlights', async () => db.getDouyinHighlights(), '抖音指标设置读取失败，请检查本机数据库。')
   handle('save-highlights', async input => db.saveDouyinHighlights(input), '抖音指标设置保存失败，请检查本机数据库。')
+  handle('get-picture-scale', async () => db.getDouyinPictureScale(), '抖音图片清晰度读取失败，请检查本机数据库。')
+  handle('save-picture-scale', async input => db.saveDouyinPictureScale(input), '抖音图片清晰度保存失败，请检查本机数据库。')
   handle('status', async () => jobs.view())
   handle('collect', async input => {
     activity.requireShops()

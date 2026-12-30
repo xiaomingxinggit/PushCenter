@@ -168,10 +168,12 @@ class VerifyContacts {
                 string picture = title + "-" + period + ".png";
                 Must(ContactMatch.ReportPictureWidth(picture,1320) == (title != "抖音数据"));
                 Must(!ContactMatch.ReportPictureWidth(picture,2960));
-                Must(ContactMatch.ReportPictureWidth(picture,3740) == (title == "抖音数据" && period == "日报"));
-                Must(ContactMatch.ReportPictureWidth(picture,3940) == (title == "抖音数据" && period != "日报"));
-                Must(ContactMatch.ReportPictureWidth(picture,7868) == (title == "抖音数据" && period == "月报"));
-                Must(ContactMatch.ReportPictureWidth(picture,8924) == (title == "抖音数据" && period == "月报"));
+                for (int scale = 2; scale <= 4; scale++) {
+                    Must(ContactMatch.ReportPictureWidth(picture,1870 * scale) == (title == "抖音数据" && period == "日报"));
+                    Must(ContactMatch.ReportPictureWidth(picture,1970 * scale) == (title == "抖音数据" && period != "日报"));
+                    Must(ContactMatch.ReportPictureWidth(picture,3934 * scale) == (title == "抖音数据" && period == "月报"));
+                    Must(ContactMatch.ReportPictureWidth(picture,4462 * scale) == (title == "抖音数据" && period == "月报"));
+                }
                 Must(!ContactMatch.ReportPictureWidth(picture,8923));
                 Must(!ContactMatch.ReportPictureWidth(picture,9188));
                 Must(!ContactMatch.ReportPictureWidth(picture,1480));

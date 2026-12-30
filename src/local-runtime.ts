@@ -65,7 +65,11 @@ function localRuntime(token: string): DesktopRuntime {
     savePictures: request => call('center/save-pictures', report(request)),
     previewPicture: async request => {
       const data=await call<string>('center/preview-picture', report(request,bindPicturePreview))
-      return Uint8Array.from(atob(data),c=>c.charCodeAt(0))
+      // 高倍月报可能有数百万字节，直接写入定长缓冲区，避免逐字符生成临时数组。
+      const bytes=atob(data)
+      const png=new Uint8Array(bytes.length)
+      for(let i=0;i<bytes.length;i++)png[i]=bytes.charCodeAt(i)
+      return png
     },
     openPictures: folder => call('center/open-pictures',folder),
     saveExport: downloadFile,
@@ -90,6 +94,8 @@ function localRuntime(token: string): DesktopRuntime {
         saveGoal: goal => call('operations/save-goal',goal),
         getHighlights: () => call('operations/get-highlights'),
         saveHighlights: value => call('operations/save-highlights',value),
+        getPictureScale: () => call('operations/get-picture-scale'),
+        savePictureScale: value => call('operations/save-picture-scale',value),
         status: () => call('operations/status'),
         collect: input => call('operations/collect', input),
         stop: id => call('operations/stop',id),

@@ -16,7 +16,8 @@ test('抖音截图宽度只取自报表，旧手机偏好、桌面偏好和定�
       ['month','month',1,1970],['month','month',27,3934],['month','month',31,4462],
     ]) {
       const size=pictureSize(layout,article(period,mode,days))
-      assert.deepEqual([size.width,size.scale,size.maxHeight],[width,2,6200])
+      assert.deepEqual([size.width,size.scale,size.maxHeight],[width,3,6200])
+      for (const scale of [2,3,4]) assert.equal(pictureSize(layout,article(period,mode,days),scale).scale,scale)
     }
   }
   const other=pictureSize(undefined,'<article id="op-page"></article>')
@@ -26,11 +27,12 @@ test('抖音截图宽度只取自报表，旧手机偏好、桌面偏好和定�
 test('Web 截图遇到 Chrome 首帧捕获失败时只重试一次，其他错误照常返回', async t => {
   const { chromium } = await import('playwright-core')
   const { renderWebPicture } = await import('../web/picture.ts')
-  const size = {width:1970, height:5300}
+  const size = {width:1970, height:2400}
   const html=article('month','split',31)
-  const png = Buffer.alloc(24)
-  png.writeUInt32BE(3940,16)
-  png.writeUInt32BE(10600,20)
+  const png = Buffer.alloc(1024)
+  png.write('89504e470d0a1a0a','hex')
+  png.writeUInt32BE(5910,16)
+  png.writeUInt32BE(7200,20)
   const failed = new Error('page.screenshot: Protocol error (Page.captureScreenshot): Unable to capture screenshot')
   let attempts=0, closed=0, failures=[failed]
   const page = {
@@ -61,7 +63,11 @@ test('离屏渲染按抖音周期输出完整宽图，其他报告保持原有�
   const render = readFileSync('electron/main/picture.ts', 'utf8')
   const attachments = readFileSync('src/center/attachments.ts', 'utf8')
   writeFileSync(join(dir, 'attachments.mjs'), stripTypeScriptTypes(attachments))
-  writeFileSync(join(dir, 'picture.mjs'), stripTypeScriptTypes(render).replace('../../src/center/attachments.ts', './attachments.mjs'))
+  const tiles=stripTypeScriptTypes(readFileSync('electron/main/picture-tiles.ts','utf8'))
+    .replace("'playwright-core/lib/utilsBundle'",JSON.stringify(require.resolve('playwright-core/lib/utilsBundle')))
+  writeFileSync(join(dir, 'picture-tiles.mjs'), tiles)
+  writeFileSync(join(dir, 'picture.mjs'), stripTypeScriptTypes(render).replace('../../src/center/attachments.ts', './attachments.mjs')
+    .replace('./picture-tiles.ts','./picture-tiles.mjs'))
   const run = join(dir, 'test.mjs')
   writeFileSync(run, `
     import { app, nativeImage, BrowserWindow } from 'electron'
@@ -72,11 +78,11 @@ test('离屏渲染按抖音周期输出完整宽图，其他报告保持原有�
     app.whenReady().then(async () => {
       const article=${article.toString()}
       for (const [layout,width,height,scale,report=''] of [[undefined,440,1120,3],['phone',1870,1065,2,article('day','day',1)],
-        ['desktop',1970,1065,2,article('week','week',7)],[undefined,1970,5300,2,article('month','split',31)],
+        ['desktop',1970,1065,4,article('week','week',7)],[undefined,1970,5300,3,article('month','split',31)],
         ['desktop',4462,1100,2,article('month','month',31)],[undefined,440,1470,3]]) {
         const html = '<!DOCTYPE html><meta charset="utf-8"><style>body{margin:0;height:600px}' +
           '@media (width:' + width + 'px){body{height:' + height + 'px;background:linear-gradient(#123456 60%,#abcdee 80%)}}</style><body>'+report+'</body>'
-        const png = await renderPicture(html,layout)
+        const png = await renderPicture(html,layout,scale)
         const image = nativeImage.createFromBuffer(png)
         assert.deepEqual(image.getSize(), {width:width * scale, height:height * scale})
         const pixels = image.toBitmap()

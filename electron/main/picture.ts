@@ -1,9 +1,10 @@
 import { BrowserWindow } from 'electron'
-import { pictureSize, type PictureLayout } from '../../src/center/attachments.ts'
+import { pictureSize, type DouyinPictureScale, type PictureLayout } from '../../src/center/attachments.ts'
+import { capturePicture } from './picture-tiles.ts'
 
 // 对独立报告本身做高清整页截图。只加载内嵌资源，截图窗口没有预加载脚本、网络或 Node 权限。
-export async function renderPicture(html: string, layout?: PictureLayout): Promise<Buffer> {
-  const {width,scale,maxHeight}=pictureSize(layout,html)
+export async function renderPicture(html: string, layout?: PictureLayout, pictureScale?: DouyinPictureScale): Promise<Buffer> {
+  const {width,scale,maxHeight}=pictureSize(layout,html,pictureScale)
   const win = new BrowserWindow({
     show: false, width, height: 400, useContentSize: true, backgroundColor: '#ffffff',
     webPreferences: {
@@ -16,7 +17,7 @@ export async function renderPicture(html: string, layout?: PictureLayout): Promi
   let timer: ReturnType<typeof setTimeout> | undefined
   try {
     const timeout = new Promise<never>((_, reject) => {
-      timer = setTimeout(() => reject(new Error('长图生成超时，请重新导出。')), 12000)
+      timer = setTimeout(() => reject(new Error('长图生成超时，请重新导出。')), width>440 ? 90000 : 12000)
     })
     return await Promise.race([capture(), timeout])
   } finally {
@@ -41,13 +42,12 @@ export async function renderPicture(html: string, layout?: PictureLayout): Promi
     if (cssContentSize.width > width || !Number.isFinite(height) || height < 400 || height > maxHeight) {
       throw new Error('报告尺寸超出长图范围，请检查预览或导出 HTML。')
     }
-    const { data } = await remote.sendCommand('Page.captureScreenshot', {
-      format: 'png', captureBeyondViewport: true, fromSurface: true,
-      clip: { x: 0, y: 0, width, height, scale: 1 },
+    return capturePicture(width,height,scale,async clip=>{
+      const { data } = await remote.sendCommand('Page.captureScreenshot', {
+        format: 'png', captureBeyondViewport: true, fromSurface: true,
+        clip: { ...clip, scale: 1 },
+      })
+      return Buffer.from(data, 'base64')
     })
-    const png = Buffer.from(data, 'base64')
-    if (png.length < 1000 || png.readUInt32BE(0) !== 0x89504e47 || png.readUInt32BE(16) !== width * scale
-      || png.readUInt32BE(20) !== height * scale) throw new Error('图片生成不完整，请重新导出。')
-    return png
   }
 }

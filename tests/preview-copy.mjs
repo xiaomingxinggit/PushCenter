@@ -21,7 +21,7 @@ export async function checkPreviewCopy(page, exported) {
       const el=document.querySelector('.center-canvas'),iframe=el.querySelector('iframe')
       if(Math.abs(iframe.clientWidth-width)>1 || document.documentElement.scrollWidth>innerWidth) return false
       return fit ? el.scrollWidth<=el.clientWidth+1 : el.scrollWidth>el.clientWidth && el.scrollHeight>el.clientHeight
-    },{fit,width:exported.readUInt32BE(16)/2},{timeout:4000})
+    },{fit,width:exported.readUInt32BE(16)/3},{timeout:4000})
     if(!fit) {
       await canvas.evaluate(el=>el.scrollTo(el.scrollWidth,el.scrollHeight))
       const edges=await canvas.evaluate(el=>[el.scrollLeft,el.scrollTop])
