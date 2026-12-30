@@ -174,12 +174,12 @@ test('抖音三期全店首列比较上月同期，周月报按日展开并以�
     assert.ok(html.indexOf('class="goalSection"')<html.indexOf('class="overview"'))
     assert.match(html,/<header class="edition-head"><img [^>]*src="data:image\/jpeg;base64,[^>]*><h1>/)
     assert.doesNotMatch(html,/<th[^>]*>完成率<\/th>/)
-    assert.match(html,/月度目标[\s\S]*时间进度[\s\S]*93\.00%[\s\S]*1\.00%[\s\S]*<table/)
-    // 三店累计 93，单店累计 31。日报和周报也应使用本月累计，以三店总目标为分母。
+    assert.match(html,/月度目标[\s\S]*时间进度[\s\S]*93\.00%[\s\S]*class="verdict">−49\.50<\/span>[\s\S]*<table/)
+    // 三店累计 93，单店累计 31。累计 ROI 均为 0.50，与目标 50.00 相差 −49.50。
     const cards=html.split('data-trend-shop=').slice(1)
     assert.equal(html.match(/data-progress="time"/g)?.length,1)
-    for(const card of cards) assert.match(card.split('</section>')[0],/data-progress="gsv"[\s\S]*31\.00%[\s\S]*data-progress="roi"[\s\S]*1\.00%/)
-    assert.match(manual.text,/三店合计[\s\S]*93\.00%[\s\S]*ROI\n综合营销ROI=[\s\S]*1\.00%/)
+    for(const card of cards) assert.match(card.split('</section>')[0],/data-progress="gsv"[\s\S]*31\.00%[\s\S]*data-progress="roi" data-state="low"[\s\S]*class="verdict">−49\.50<\/span>/)
+    assert.match(manual.text,/三店合计[\s\S]*93\.00%[\s\S]*ROI\n综合营销ROI=[\s\S]*累计 0\.50  −49\.50/)
     if(period==='week'){
       assert.match(html,/上周汇总<small>05\/18 – 05\/24<\/small><\/th><th[^>]+><div class="col-pair"><span>本周汇总/)
       assert.match(html,/data-column="previous" data-value="gmv"[^>]*><span class="amount">420\.00<\/span><\/td><td data-column="total"/)

@@ -6,7 +6,7 @@ import { BrandMark, renderDocument } from '../../center/html.tsx'
 import { money, ratio, shortStore, timeStamp } from '../host-performance/display.ts'
 import { comparison, span } from './display.ts'
 import { tradeScopes, tradeSource, type DouyinMetrics, type DouyinReport } from './model.ts'
-import { GoalPanel, goalRows, monthlyProgress, ProgressBars } from './DouyinGoals.tsx'
+import { GoalPanel, monthlyProgress, ProgressBars, type MonthlyProgress } from './DouyinGoals.tsx'
 import type { DouyinGoal } from './goals.ts'
 import { highlightStyle, type DouyinHighlights } from './highlights.ts'
 import css from './douyin.css?raw'
@@ -85,8 +85,8 @@ function Spark({shop,index}:{shop:Shop;index:number}){
     <div><span>{md(days[0].date)}</span><span>{days.length>1?md(days[days.length-1].date):''}</span></div></div>
 }
 
-function Overview(props:Props){
-  const {report,period}=props
+function Overview(props:Props & {progress:MonthlyProgress}){
+  const {report,period,progress}=props
   const label=versus(props)
   return <>
     <div className="strip"><h2>三店概览</h2><span>
@@ -106,7 +106,7 @@ function Overview(props:Props){
         <div className="lower">{metrics.slice(2).map(([key,title,format])=><div key={key}>
           <span>{title}</span><div style={tone(key)}><b>{format(t[key])}</b>{delta(key)}</div>
         </div>)}</div>
-        <ProgressBars rows={monthlyProgress(report,props.goal,shop)}/>
+        <ProgressBars rows={progress.shops[i]} extent={progress.extent}/>
       </div>
     })}</div>
   </>
@@ -229,6 +229,7 @@ function trendNote({month,previous,missing,previousMissing}:DouyinReport['trend'
 
 export function DouyinTables(props:Props){
   const {report,period,goal,monthLayout='split'}=props
+  const progress=monthlyProgress(report,goal)
   const layout=period==='month'?monthLayout:period
   const days=calendarDays(report).length
   return <article id="douyin-page" data-source={tradeSource} data-period={period} data-layout={layout} data-days={days}
@@ -238,8 +239,8 @@ export function DouyinTables(props:Props){
       <h1>{reportTitles.douyin+titles[period]}</h1><span>{span(report).replaceAll('-','.')}{period==='day'?'　'+weekday(report.end):''}</span>
       <div className="byline"><span>抖音电商罗盘</span><span>金额单位　元</span><b>PushCenter</b></div>
     </header>
-    <GoalPanel goal={goal} report={report} highlights={props.highlights}/>
-    <Overview {...props}/>
+    <GoalPanel progress={progress} report={report} highlights={props.highlights}/>
+    <Overview {...props} progress={progress}/>
     <div className="sectionHead"><h2><b>01</b>{period==='day'?'全店成交对照':'全店逐日明细'}</h2>
       <span>{trendNote(report.trend)}</span></div>
     {period==='day'?<DayTable {...props}/>:layout==='split'?
@@ -253,8 +254,11 @@ export function DouyinTables(props:Props){
 
 function reportText(props:Props){
   const {report,period,goal}=props
-  const goalText=goalRows(report,goal).map(row=>row.label+'\n'+row.note+'\n目标 '+row.target+'  累计 '+row.actual+
-    '  完成率 '+row.progress+'  当日 '+row.yesterday+'（'+row.change+'）')
+  const progress=monthlyProgress(report,goal)
+  const result=(row:MonthlyProgress['shops'][number][number])=>
+    row.key==='gsv'?'完成率 '+row.progress:row.progress
+  const goalText=progress.total.map(row=>row.label+'\n'+row.note+'\n目标 '+row.target+'  累计 '+row.actual+
+    '  '+result(row)+'  当日 '+row.yesterday+'（'+row.change+'）')
   type Row=Partial<Shop['total']>
   function amounts(row:Row|null,base?:Row|null,fields:typeof shopMetrics|typeof metrics=shopMetrics){
     return fields.map(([key,label,format])=>label+' '+format(row?.[key]??null)+
@@ -262,8 +266,8 @@ function reportText(props:Props){
   }
   const shops=report.trend.shops.map((shop,i)=>[
     clean(shop.shop),'本月累计  '+amounts(shop.month,shop.previous),
-    '本店月累计对比三店月目标  '+dates(report.trend.month)+'  '+monthlyProgress(report,goal,shop)
-      .map(row=>row.label+' '+row.actual+'  完成率 '+row.progress).join('  '),
+    '本店月累计对比三店月目标  '+dates(report.trend.month)+'  '+progress.shops[i]
+      .map(row=>row.label+' '+row.actual+'  '+result(row)).join('  '),
     ...shop.days.map(day=>md(day.date)+'  '+amounts(day,period==='day'?report.comparison.shops?.[i]??null:undefined)),
     ...(period==='week'?[previousWeekTitle(report)+' '+dates(report.comparison.range)+'  '+amounts(report.comparison.shops?.[i]??null)]:[]),
     ...(period==='day'?[]:[labels[period]+'汇总  '+amounts(shop.total,report.comparison.shops?.[i]??null)]),

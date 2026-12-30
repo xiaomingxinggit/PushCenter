@@ -26,7 +26,7 @@
   .strip>span,.sectionHead>span,footer{font-size:12px;color:var(--sub)}
   .strip>span{gap:5px}
   .overview,.channels,.dayGrid{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:16px}
-  .high{border:1px solid var(--rule);padding:13px 17px 12px;border-radius:8px;background:linear-gradient(112deg,color-mix(in srgb,var(--t) 4%,white),white 80%);min-width:0}
+  .high{border:1px solid var(--rule);padding:13px 17px 1.06em;border-radius:8px;background:linear-gradient(112deg,color-mix(in srgb,var(--t) 4%,white),white 80%);min-width:0}
   .shopHead{font-size:15px;font-weight:700;gap:8px}
   .shopHead>span{color:var(--sub);padding-left:4px;font-size:12px;font-weight:500}
   .dot{display:inline-block;width:9px;height:9px;border-radius:3px;background:var(--t);flex-shrink:0}
@@ -164,25 +164,59 @@
   .goalSection{display:block;padding-top:18px;font:14px/1.35 "Segoe UI","Microsoft YaHei UI","Microsoft YaHei",sans-serif;font-variant-numeric:tabular-nums;--edge:#d8e3f1;--band:28%;background:#fff}
 
   .goalSection .goalBox{display:grid;grid-template-columns:var(--band) 1fr;border:1px solid var(--edge);overflow:hidden;border-radius:.62em;isolation:isolate}
-  .goalSection .goalIntro{display:flex;flex-direction:column;justify-content:center;gap:.72em;padding:.82em 1.38em;color:white;background:linear-gradient(125deg,#122747,#1b427a)}
+  .goalSection .goalIntro{display:flex;flex-direction:column;justify-content:center;gap:.72em;padding:.93em 1.38em;color:white;background:linear-gradient(125deg,#122747,#1b427a)}
   .goalSection .gTitle{display:flex;align-items:center;gap:.9em}
   .goalSection .gTitle strong{font-size:1.36em;letter-spacing:.02em}
   .goalSection .gTitle span{border-radius:.32em;font-size:.78em;line-height:1.8;padding:0 .56em;color:#f8fcff;background:#ffffff20;box-shadow:inset 0 0 0 1px #ffffff42}
   .goalSection .gTitle small{color:#d2e3fb;margin-left:auto;font-size:.91em}
   .goalBars{display:grid;gap:.72em;font-size:1em;line-height:1.25;font-weight:600;font-variant-numeric:tabular-nums}
-  .goalBars>div{display:grid;grid-template-columns:1fr auto;align-items:baseline;gap:.34em .8em;white-space:nowrap}
+  .goalBars>div:not(.bench){display:grid;grid-template-columns:1fr auto;align-items:baseline;gap:.34em .8em;white-space:nowrap}
   .goalBars small{font-size:.93em;margin-left:.55em;font-weight:500}
   .goalBars b{font-size:1.15em;line-height:1.1;letter-spacing:-.01em;font-weight:750}
   .goalBars i,.goalBars u{display:block;border-radius:1em;height:.5em}
   .goalBars i{grid-column:1/-1;background:var(--rail)}
   .goalBars u{background:var(--fill)}
-  .goalIntro .goalBars{--rail:#ffffff30;--fill:#80c4ff;color:#edf5ff;gap:.76em}
+  .goalIntro .goalBars{--rail:#ffffff30;--fill:#80c4ff;color:#edf5ff;gap:.82em}
   .goalIntro .goalBars b{color:white;font-size:1.16em}
   .goalIntro .goalBars :is(i,u){height:.52em}
   .goalIntro [data-progress=time]{--fill:#d4e6ff}
   .goalIntro .met{--fill:#68e4c5}
   .high .goalBars{--rail:color-mix(in srgb,var(--t) 12%,white);--fill:var(--t);color:var(--sub);margin-top:.9em;padding-top:.85em;border-top:1px solid var(--rule)}
   .high .goalBars b{color:var(--t)}
+  .high [data-progress=gsv]>span{color:var(--ink)}
+  .high [data-progress=gsv] small{color:var(--sub)}
+
+  /* 综合营销 ROI 以中线为月目标，合计和各店共用差值配色。 */
+  .bench{--tone:#536883;--paint:#8f9cb3;--shade:#eef2f7;--base:#e7edf6;--pin:#8496af;line-height:1.2;white-space:nowrap}
+  .bench[data-state=low]{--tone:#087c59;--paint:#07966b;--shade:#e4f6ee}
+  .bench[data-state=hit]{--tone:#205bd8;--paint:#2666e4;--shade:#e7f0ff;--pin:var(--paint)}
+  .bench[data-state=over]{--tone:#ca392d;--paint:#e04a3b;--shade:#ffedeb}
+  .bench .delta-row{display:flex;align-items:center;justify-content:space-between;gap:.6em}
+  .bench .readout{display:flex;gap:.55em;align-items:baseline;color:var(--ink)}
+  .bench .readout strong{font-size:1.48em;line-height:1.15;font-weight:700;color:var(--tone);letter-spacing:-.01em}
+  .bench .verdict{min-width:4.1em;text-align:center;color:var(--tone);background:var(--shade);border-radius:.36em;line-height:1.65;padding:0 .6em;font-size:1.025em;font-weight:650}
+  .bench .gauge{position:relative;margin:1em .08em 0;isolation:isolate;border-radius:10em;height:.54em;background:var(--base)}
+  .bench .gauge::before{content:"";position:absolute;inset-block:-.36em;left:50%;width:.14em;min-width:2px;background:var(--pin);border-radius:.14em;z-index:2;transform:translateX(-50%)}
+  .bench .gauge::after{content:"";position:absolute;z-index:1;inset-block:0;background:var(--paint);left:var(--start);width:var(--length);border-radius:inherit}
+  .bench .point{position:absolute;top:50%;left:var(--end);transform:translate(-50%,-50%);z-index:3;background:var(--paint);width:1em;height:1em;border:.14em solid white;border-radius:50%;box-shadow:0 1px 2px #0d23401a}
+  .bench[data-state=hit] .point{width:1.14em;height:1.14em;box-shadow:0 0 0 .23em #2865ec23}
+  .bench[data-state=hit] .gauge::before{inset-block:-.52em}
+  .bench[data-state=empty] .gauge::before,.bench[data-state=empty] .gauge::after,.bench[data-state=empty] .point{display:none}
+  .bench .marks{margin-top:.82em;display:grid;grid-template-columns:1fr 1fr 1fr;text-align:center;font-size:.85em;font-weight:400;color:#60738e}
+  .bench .marks span:first-child{text-align:left}
+  .bench .marks span:last-child{text-align:right}
+  .bench .goal-label{color:#415573;font-weight:600}
+  .bench[data-state=hit] .goal-label{color:var(--tone)}
+  .high .bench{border-top:1px solid var(--rule);padding-top:.92em;margin-top:.35em}
+  .goalIntro .bench{--pin:white;--base:#ffffff45;padding-bottom:.28em}
+  .goalIntro .bench .readout,.goalIntro .bench .readout strong{color:white}
+  .goalIntro .bench .readout strong{font-size:1.24em}
+  .goalIntro .bench .verdict{font-size:.99em;line-height:1.6}
+  .goalIntro .bench .gauge{margin-top:.63em}
+  .goalIntro .bench .marks{display:none}
+  .goalIntro .bench .point{box-shadow:0 0 0 1px #17346130}
+  .goalIntro .bench[data-state=hit] .point{box-shadow:0 0 0 .24em #9bbfff44}
+
   .goalSection table{font-size:1em;line-height:1.3}
   .goalSection :is(td,th){padding:0 12px;border:0;background:white;font-size:1em}
   .goalSection tr>*+*{border-left:1px solid var(--edge)}
